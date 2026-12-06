@@ -73,20 +73,102 @@ func (c *boundedCache[K, V]) getOrCompute(key K, compute func() (V, bool)) V {
 	return v
 }
 
-func rasterizeWhiteSpan(span ui.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
-	span.Color = ui.RGB(255, 255, 255)
-	var measuredW float32
-	tt := ui.NewTester(func(c *ui.Context) {
+type whiteSpanRequest struct {
+	active    bool
+	span      ui.Span
+	pad       int
+	maxW      float32
+	measuredW float32
+}
+
+var (
+	rasterTesterMu sync.Mutex
+	rasterTester   *ui.Tester
+	rasterTesterW  int
+	rasterTesterH  int
+	rasterReq      whiteSpanRequest
+	rasterWarmBmps []*ui.Bitmap
+)
+
+func nextRasterDim(need, cur int) int {
+	dim := max(cur, 256)
+	for dim < need && dim < 2048 {
+		dim *= 2
+	}
+	return min(dim, 2048)
+}
+
+func ensureRasterTesterLocked(cw, ch int) {
+	if rasterTester != nil && cw <= rasterTesterW && ch <= rasterTesterH {
+		return
+	}
+	rasterTesterW = nextRasterDim(cw, rasterTesterW)
+	rasterTesterH = nextRasterDim(ch, rasterTesterH)
+	rasterReq.active = false
+	rasterTester = ui.NewTester(func(c *ui.Context) {
 		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
-			if mw, _ := p.MeasureText(maxW, span); mw > 0 {
-				measuredW = mw
+			if len(rasterWarmBmps) > 0 {
+				for _, b := range rasterWarmBmps {
+					p.Image(b, ui.Rect{W: 1, H: 1}, ui.FillBox)
+				}
+				return
 			}
-			p.RichText(float32(pad), float32(pad), maxW, span)
+			if !rasterReq.active {
+				return
+			}
+			if mw, _ := p.MeasureText(rasterReq.maxW, rasterReq.span); mw > 0 {
+				rasterReq.measuredW = mw
+			}
+			p.RichText(float32(rasterReq.pad), float32(rasterReq.pad), rasterReq.maxW, rasterReq.span)
 		})
-	}, cw, ch)
-	tt.SetScale(1)
-	tt.Frame()
-	return tt.Image(), measuredW
+	}, rasterTesterW, rasterTesterH)
+	rasterTester.SetScale(1)
+}
+
+// WarmBitmaps pre-builds lazy mipmaps synchronously on the shared ui.Tester.
+func WarmBitmaps(bmps []*ui.Bitmap) {
+	if len(bmps) == 0 {
+		return
+	}
+	rasterTesterMu.Lock()
+	defer rasterTesterMu.Unlock()
+
+	ensureRasterTesterLocked(4, 4)
+	rasterReq.active = false
+	rasterWarmBmps = bmps
+	rasterTester.Frame()
+	rasterWarmBmps = nil
+}
+
+func rasterizeWhiteSpan(span ui.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
+	if cw <= 0 || ch <= 0 || cw > 2048 || ch > 2048 {
+		return nil, 0
+	}
+	span.Color = ui.RGB(255, 255, 255)
+
+	rasterTesterMu.Lock()
+	defer rasterTesterMu.Unlock()
+
+	ensureRasterTesterLocked(cw, ch)
+	rasterWarmBmps = nil
+	rasterReq = whiteSpanRequest{active: true, span: span, pad: pad, maxW: maxW}
+	rasterTester.Frame()
+	measuredW := rasterReq.measuredW
+	src := rasterTester.Image()
+	rasterReq.active = false
+	if src == nil {
+		return nil, measuredW
+	}
+	b := src.Bounds()
+	w := min(cw, b.Dx())
+	h := min(ch, b.Dy())
+	out := image.NewRGBA(image.Rect(0, 0, cw, ch))
+	for y := range h {
+		sOff := (b.Min.Y+y-b.Min.Y)*src.Stride + 0
+		dOff := y * out.Stride
+		copy(out.Pix[dOff:dOff+w*4], src.Pix[sOff:sOff+w*4])
+	}
+	return out, measuredW
 }
 
 type measureTextKey struct {

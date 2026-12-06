@@ -9,65 +9,46 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-const gpuTextStrokeShaderSrc = `package main
+const gpuTextStrokeFastShaderSrc = `package main
 
-var Radius float
+var StrokeColor vec4
+var FillColor vec4
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	s := image0Sample(pos * pixelScale())
+	out := vec4(0.0)
+	if StrokeColor.a > 0.0 && s.g > 0.0 {
+		sa := StrokeColor.a * s.g
+		out = vec4(StrokeColor.rgb*sa, sa)
+	}
+	if FillColor.a > 0.0 && s.r > 0.0 {
+		fa := FillColor.a * s.r
+		out = vec4(FillColor.rgb*fa, fa) + out*(1.0-fa)
+	}
+	return out
+}
+`
+
+const gpuTextStrokeShadowShaderSrc = `package main
+
 var StrokeColor vec4
 var FillColor vec4
 var ShadowOffset vec2
 var ShadowBlur float
 var ShadowColor vec4
 
-func sampleRing16(p vec2, r float) float {
-	m := 0.0
-	const stepAng = 0.3926990817
-	for i := 0; i < 16; i++ {
-		a := float(i) * stepAng
-		s := image0Sample(p + vec2(cos(a), sin(a))*r).a
-		if s > m {
-			m = s
-		}
-	}
-	return m
-}
-
-func sampleRing24(p vec2, r float) float {
-	m := 0.0
-	const stepAng = 0.2617993878
-	for i := 0; i < 24; i++ {
-		a := float(i) * stepAng
-		s := image0Sample(p + vec2(cos(a), sin(a))*r).a
-		if s > m {
-			m = s
-		}
-	}
-	return m
-}
-
-func sampleDilated(p vec2, r float) float {
-	dil := image0Sample(p).a
-	if r > 0.25 {
-		d1 := sampleRing16(p, r*0.25)
-		d2 := sampleRing16(p, r*0.50)
-		d3 := sampleRing16(p, r*0.75)
-		d4 := sampleRing24(p, r)
-		dil = max(dil, max(max(d1, d2), max(d3, d4)))
-	}
-	return dil
-}
-
-func sampleShadowAlpha(sp vec2, blur float, r float) float {
+func sampleShadowAlpha(sp vec2, blur float) float {
 	if blur <= 0.5 {
-		return sampleDilated(sp, r)
+		return image0Sample(sp).g
 	}
-	sum := sampleDilated(sp, r) * 0.20
+	sum := image0Sample(sp).g * 0.20
 	rad1, rad2 := blur*0.45, blur*0.90
 	const step6 = 1.0471975512
 	for i := 0; i < 6; i++ {
 		a1 := float(i) * step6
-		sum += sampleDilated(sp+vec2(cos(a1), sin(a1))*rad1, r) * 0.08
+		sum += image0Sample(sp+vec2(cos(a1), sin(a1))*rad1).g * 0.08
 		a2 := a1 + 0.5235987756
-		sum += sampleDilated(sp+vec2(cos(a2), sin(a2))*rad2, r) * 0.0533333
+		sum += image0Sample(sp+vec2(cos(a2), sin(a2))*rad2).g * 0.0533333
 	}
 	return clamp(sum, 0.0, 1.0)
 }
@@ -75,32 +56,35 @@ func sampleShadowAlpha(sp vec2, blur float, r float) float {
 func Fragment(dst vec4, pos vec2) vec4 {
 	sc := pixelScale()
 	p := pos * sc
-	r := max(Radius*sc, 0.0)
 	out := vec4(0.0)
 
 	if ShadowColor.a > 0.0 {
-		shA := ShadowColor.a * sampleShadowAlpha(p-ShadowOffset*sc, max(ShadowBlur*sc, 0.0), r)
+		shA := ShadowColor.a * sampleShadowAlpha(p-ShadowOffset*sc, max(ShadowBlur*sc, 0.0))
 		if shA > 0.0 {
 			out = vec4(ShadowColor.rgb*shA, shA)
 		}
 	}
-	base := image0Sample(p).a
-	dil := sampleDilated(p, r)
-	if StrokeColor.a > 0.0 && dil > 0.0 {
-		sa := StrokeColor.a * dil
+	s := image0Sample(p)
+	if StrokeColor.a > 0.0 && s.g > 0.0 {
+		sa := StrokeColor.a * s.g
 		out = vec4(StrokeColor.rgb*sa, sa) + out*(1.0-sa)
 	}
-	if FillColor.a > 0.0 && base > 0.0 {
-		fa := FillColor.a * base
+	if FillColor.a > 0.0 && s.r > 0.0 {
+		fa := FillColor.a * s.r
 		out = vec4(FillColor.rgb*fa, fa) + out*(1.0-fa)
 	}
 	return out
 }
 `
 
-var getGPUTextStrokeShader = sync.OnceValue(func() *shader.Shader {
-	return shader.MustCompile(gpuTextStrokeShaderSrc)
-})
+var (
+	getGPUTextStrokeFastShader = sync.OnceValue(func() *shader.Shader {
+		return shader.MustCompile(gpuTextStrokeFastShaderSrc)
+	})
+	getGPUTextStrokeShadowShader = sync.OnceValue(func() *shader.Shader {
+		return shader.MustCompile(gpuTextStrokeShadowShaderSrc)
+	})
+)
 
 type textStrokeCacheKey struct {
 	text       string
@@ -109,6 +93,7 @@ type textStrokeCacheKey struct {
 	fontWeight int
 	italic     bool
 	pad        int
+	radiusQ    int
 }
 
 type textStrokeCacheEntry struct {
@@ -117,19 +102,143 @@ type textStrokeCacheEntry struct {
 	tw, th float32
 }
 
-// TextStrokeCache holds process-wide immutable white-glyph *ui.Bitmap masks.
+// TextStrokeCache caches pre-dilated glyph bitmaps (R=fill, G=stroke, A=255).
 type TextStrokeCache struct {
 	cache *boundedCache[textStrokeCacheKey, *textStrokeCacheEntry]
 }
 
 var globalTextStrokeCache = &TextStrokeCache{
-	cache: newBoundedCache[textStrokeCacheKey, *textStrokeCacheEntry](64, 256, true, true),
+	cache: newBoundedCache[textStrokeCacheKey, *textStrokeCacheEntry](256, 4096, true, true),
 }
 
 func NewTextStrokeCache() *TextStrokeCache { return globalTextStrokeCache }
 
-func (tc *TextStrokeCache) getOrRender(span ui.Span, pad int) *textStrokeCacheEntry {
-	key := textStrokeCacheKey{span.Text, span.Font, int(math.Round(float64(span.Size) * 10)), span.Weight, span.Italic, pad}
+type ringOffset struct {
+	dx, dy float64
+}
+
+var ringOffsetsCache sync.Map
+
+func getRingOffsets(radiusQ int) []ringOffset {
+	if v, ok := ringOffsetsCache.Load(radiusQ); ok {
+		return v.([]ringOffset)
+	}
+	r := float64(radiusQ) * 0.25
+	offs := make([]ringOffset, 0, 72)
+	addRing := func(n int, rad float64) {
+		step := 2 * math.Pi / float64(n)
+		for i := range n {
+			a := float64(i) * step
+			offs = append(offs, ringOffset{dx: math.Cos(a) * rad, dy: math.Sin(a) * rad})
+		}
+	}
+	addRing(24, r)
+	addRing(16, r*0.75)
+	addRing(16, r*0.50)
+	addRing(16, r*0.25)
+	actual, _ := ringOffsetsCache.LoadOrStore(radiusQ, offs)
+	return actual.([]ringOffset)
+}
+
+func sampleBilinearAlpha(fill []uint8, cw, ch int, fx, fy float64) uint8 {
+	if fx < 0 || fy < 0 || fx > float64(cw-1) || fy > float64(ch-1) {
+		if fx < 0 {
+			fx = 0
+		} else if fx > float64(cw-1) {
+			fx = float64(cw - 1)
+		}
+		if fy < 0 {
+			fy = 0
+		} else if fy > float64(ch-1) {
+			fy = float64(ch - 1)
+		}
+	}
+	x0 := int(fx)
+	y0 := int(fy)
+	x1 := min(x0+1, cw-1)
+	y1 := min(y0+1, ch-1)
+	tx := fx - float64(x0)
+	ty := fy - float64(y0)
+	r0 := y0 * cw
+	r1 := y1 * cw
+	v00 := float64(fill[r0+x0])
+	v10 := float64(fill[r0+x1])
+	v01 := float64(fill[r1+x0])
+	v11 := float64(fill[r1+x1])
+	top := v00 + (v10-v00)*tx
+	bot := v01 + (v11-v01)*tx
+	v := int(math.Round(top + (bot-top)*ty))
+	if v > 255 {
+		return 255
+	}
+	if v < 0 {
+		return 0
+	}
+	return uint8(v)
+}
+
+func dilateAlphaCircular(fill []uint8, cw, ch, radiusQ int) []uint8 {
+	dil := make([]uint8, len(fill))
+	copy(dil, fill)
+	if radiusQ <= 1 {
+		return dil
+	}
+	minX, minY, maxX, maxY := cw, ch, -1, -1
+	for y := range ch {
+		row := y * cw
+		for x := range cw {
+			if fill[row+x] > 0 {
+				if x < minX {
+					minX = x
+				}
+				if x > maxX {
+					maxX = x
+				}
+				if y < minY {
+					minY = y
+				}
+				if y > maxY {
+					maxY = y
+				}
+			}
+		}
+	}
+	if maxX < 0 {
+		return dil
+	}
+	ir := int(math.Ceil(float64(radiusQ)*0.25)) + 1
+	xStart := max(0, minX-ir)
+	xEnd := min(cw-1, maxX+ir)
+	yStart := max(0, minY-ir)
+	yEnd := min(ch-1, maxY+ir)
+	offs := getRingOffsets(radiusQ)
+
+	for y := yStart; y <= yEnd; y++ {
+		row := y * cw
+		fy := float64(y)
+		for x := xStart; x <= xEnd; x++ {
+			m := fill[row+x]
+			if m == 255 {
+				continue
+			}
+			fx := float64(x)
+			for _, o := range offs {
+				s := sampleBilinearAlpha(fill, cw, ch, fx+o.dx, fy+o.dy)
+				if s > m {
+					m = s
+					if m == 255 {
+						break
+					}
+				}
+			}
+			dil[row+x] = m
+		}
+	}
+	return dil
+}
+
+func (tc *TextStrokeCache) getOrRender(span ui.Span, pad, radiusQ int) *textStrokeCacheEntry {
+	key := textStrokeCacheKey{span.Text, span.Font, int(math.Round(float64(span.Size) * 10)), span.Weight, span.Italic, pad, radiusQ}
 	return tc.cache.getOrCompute(key, func() (*textStrokeCacheEntry, bool) {
 		tw, th := MeasureTextCached(span.Text, span.Font, span.Size, span.Weight, span.Italic)
 		if tw < 1 {
@@ -150,28 +259,45 @@ func (tc *TextStrokeCache) getOrRender(span ui.Span, pad int) *textStrokeCacheEn
 		if measuredW > 0 {
 			tw = measuredW
 		}
-		rgba := image.NewRGBA(image.Rect(0, 0, cw, ch))
+		fill := make([]uint8, cw*ch)
 		b := capImg.Bounds()
-		for y := range min(ch, b.Dy()) {
-			for x := range min(cw, b.Dx()) {
-				c := capImg.RGBAAt(b.Min.X+x, b.Min.Y+y)
-				if a := max(c.R, max(c.G, c.B)); a > 0 {
-					off := y*rgba.Stride + x*4
-					rgba.Pix[off], rgba.Pix[off+1], rgba.Pix[off+2], rgba.Pix[off+3] = a, a, a, a
+		h := min(ch, b.Dy())
+		w := min(cw, b.Dx())
+		for y := range h {
+			sRow := y * capImg.Stride
+			dRow := y * cw
+			for x := range w {
+				sOff := sRow + x*4
+				a := max(capImg.Pix[sOff], max(capImg.Pix[sOff+1], capImg.Pix[sOff+2]))
+				if a > 0 {
+					fill[dRow+x] = a
 				}
+			}
+		}
+		dil := dilateAlphaCircular(fill, cw, ch, radiusQ)
+		rgba := image.NewRGBA(image.Rect(0, 0, cw, ch))
+		for y := range ch {
+			sRow := y * cw
+			dRow := y * rgba.Stride
+			for x := range cw {
+				off := dRow + x*4
+				rgba.Pix[off] = fill[sRow+x]
+				rgba.Pix[off+1] = dil[sRow+x]
+				rgba.Pix[off+2] = 0
+				rgba.Pix[off+3] = 255
 			}
 		}
 		return &textStrokeCacheEntry{bmp: ui.NewBitmap(rgba), w: cw, h: ch, tw: tw, th: th}, true
 	})
 }
 
-// DrawGPUTextStroke renders stroked (and optionally filled) text using a
-// cached white-glyph *ui.Bitmap + circular morphological dilate Kage shader.
+// DrawGPUTextStroke renders stroked text using a cached pre-dilated glyph bitmap.
 func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	if !c.HasStroke || c.StrokeW <= 0 || c.Text == "" {
 		return false
 	}
 	radius := c.StrokeW * 0.5
+	radiusQ := max(1, int(math.Round(float64(radius)*4)))
 	extraPad := float64(radius)
 	if c.HasShadow {
 		extraPad = max(extraPad, max(math.Abs(float64(c.ShadowX)), math.Abs(float64(c.ShadowY)))+float64(c.ShadowBlur)+float64(radius))
@@ -180,24 +306,32 @@ func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	if cache == nil {
 		cache = globalTextStrokeCache
 	}
-	ent := cache.getOrRender(c.baseSpan(), pad)
+	ent := cache.getOrRender(c.baseSpan(), pad, radiusQ)
 	if ent == nil || ent.bmp == nil {
 		return false
 	}
 	tx := alignOffsetX(c.X0, ent.tw, c.Align)
 	dstRect := ui.Rect{X: tx - float32(pad), Y: c.Y0 - float32(pad), W: float32(ent.w), H: float32(ent.h)}
 
-	var shCol [4]float32
-	var shOff [2]float32
-	var shBlur float32
-	if c.HasShadow {
-		shCol, shOff, shBlur = colorToVec4(c.ShadowCol), [2]float32{c.ShadowX, c.ShadowY}, c.ShadowBlur
+	if !c.HasShadow {
+		getGPUTextStrokeFastShader().Draw(p, dstRect, shader.Options{
+			Images: [4]*ui.Bitmap{ent.bmp},
+			Uniforms: map[string]any{
+				"StrokeColor": colorToVec4(c.StrokeCol),
+				"FillColor":   colorToVec4(c.Color),
+			},
+		})
+		return true
 	}
-	getGPUTextStrokeShader().Draw(p, dstRect, shader.Options{
+
+	getGPUTextStrokeShadowShader().Draw(p, dstRect, shader.Options{
 		Images: [4]*ui.Bitmap{ent.bmp},
 		Uniforms: map[string]any{
-			"Radius": radius, "StrokeColor": colorToVec4(c.StrokeCol), "FillColor": colorToVec4(c.Color),
-			"ShadowOffset": shOff, "ShadowBlur": shBlur, "ShadowColor": shCol,
+			"StrokeColor":  colorToVec4(c.StrokeCol),
+			"FillColor":    colorToVec4(c.Color),
+			"ShadowOffset": [2]float32{c.ShadowX, c.ShadowY},
+			"ShadowBlur":   c.ShadowBlur,
+			"ShadowColor":  colorToVec4(c.ShadowCol),
 		},
 	})
 	return true
