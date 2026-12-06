@@ -335,6 +335,9 @@ func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts V
 	if opts.Encoder == render.FFmpeg {
 		return e.renderVideoFastFFmpeg(ctx, path, opts)
 	}
+	if handled, err := e.tryRenderVideoChunkedSystem(ctx, path, opts); handled {
+		return err
+	}
 	from, to := e.clampFrameRange(opts.From, opts.To)
 	videoOpts := opts.Options
 	if e.spec.MotionBlur.Samples <= 1 {
@@ -398,12 +401,15 @@ func (e *Engine) renderFrame(c *ui.Context, f render.Frame) {
 	e.recordErr(vm.render(c, f))
 }
 
-func (e *Engine) renderChunkFrameWithVM(vm *workerVM, c *ui.Context, frameIdx int, skipCanvas bool) {
+func (e *Engine) renderChunkFrameWithVM(vm *workerVM, c *ui.Context, frameIdx int, skipCanvas bool, pf *precompFrame) {
 	if e.Err() != nil {
 		return
 	}
-	vm.audioOnly, vm.skipCanvas, vm.precomp = false, skipCanvas, nil
-	defer func() { vm.skipCanvas = false }()
+	vm.audioOnly, vm.skipCanvas, vm.precomp = false, skipCanvas, pf
+	defer func() {
+		vm.skipCanvas = false
+		vm.precomp = nil
+	}()
 	e.recordErr(vm.render(c, render.Frame{Index: frameIdx, Count: e.spec.Frames, FPS: e.spec.FPS}))
 }
 

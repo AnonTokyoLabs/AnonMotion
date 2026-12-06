@@ -46,6 +46,7 @@ const (
 	envFFmpegBin       = "ANONMOTION_FFMPEG_BIN"
 	envFFmpegPreArgs   = "ANONMOTION_FFMPEG_PRE_ARGS"
 	envFFmpegVideoArgs = "ANONMOTION_FFMPEG_VIDEO_ARGS"
+	envEncWorkers      = "ANONMOTION_ENC_WORKERS"
 )
 
 // InitFFmpegProxy enables zero-copy BGRA hardware-encoder argument rewriting
@@ -224,7 +225,7 @@ func (e *Engine) renderVideoFastFFmpeg(ctx context.Context, outPath string, opts
 			canChunk := nWorkers > 1 && e.spec.MotionBlur.Samples <= 1 && e.assets.VideoCount() == 0 &&
 				totalFrames >= nWorkers*24 && (isMP4 || isWebM || ext == ".mov")
 			if canChunk {
-				return e.renderVideoChunkedFFmpeg(ctx, comp, from, to, nWorkers, selfExe, ffmpegPath, preArgs, videoArgs, isWebM, isMP4, outPath, opts)
+				return e.renderVideoChunked(ctx, comp, from, to, nWorkers, nWorkers, render.FFmpeg, selfExe, ffmpegPath, preArgs, videoArgs, isWebM, isMP4, outPath, opts)
 			}
 
 			preJSON, _ := json.Marshal(preArgs)
@@ -247,9 +248,58 @@ func (e *Engine) renderVideoFastFFmpeg(ctx context.Context, outPath string, opts
 	return e.renderVideoAsyncFFmpeg(ctx, outPath, opts)
 }
 
-func (e *Engine) renderVideoChunkedFFmpeg(
-	ctx context.Context, comp render.Composition, from, to, nWorkers int,
-	selfExe, ffmpegPath string, preArgs, videoArgs []string,
+// tryRenderVideoChunkedSystem runs multiple concurrent render.System sessions
+// (e.g. zero-copy NVENC, VideoToolbox, Media Foundation) with decoupled JS
+// prefetch workers and losslessly concatenates the resulting chunks via ffmpeg
+// -c:v copy. This saturates multi-engine hardware encoders (1/2/3 NVENC chips,
+// Apple Silicon media engines) while staying safely below GeForce's 8-session
+// concurrent NVENC cap.
+func (e *Engine) tryRenderVideoChunkedSystem(ctx context.Context, outPath string, opts VideoEncodeOptions) (bool, error) {
+	if opts.Encoder != render.System || e.spec.MotionBlur.Samples > 1 || e.assets.VideoCount() != 0 {
+		return false, nil
+	}
+	ext := strings.ToLower(filepath.Ext(outPath))
+	isMP4 := ext == ".mp4" || ext == ".m4v"
+	if !isMP4 && ext != ".mov" {
+		return false, nil
+	}
+	ffmpegPath, err := resolveFFmpegBin(opts.FFmpeg)
+	if err != nil {
+		return false, nil
+	}
+	from, to := e.clampFrameRange(opts.From, opts.To)
+	totalFrames := to - from
+	totalWorkers := opts.Workers
+	if totalWorkers <= 0 {
+		totalWorkers = min(runtime.GOMAXPROCS(0), 8)
+	}
+	if totalWorkers <= 1 {
+		return false, nil
+	}
+	comp := e.Composition()
+	maxEnc := 6 // cleanly divides 1/2/3 NVENC engines and stays under 8-session GeForce cap
+	if totalWorkers < 12 || comp.Width*comp.Height > 1920*1080 {
+		maxEnc = 4
+	}
+	if raw := strings.TrimSpace(os.Getenv(envEncWorkers)); raw != "" {
+		if v, err := strconv.Atoi(raw); err == nil {
+			if v <= 1 {
+				return false, nil
+			}
+			maxEnc = v
+		}
+	}
+	encWorkers := min(totalWorkers, maxEnc)
+	encWorkers = min(encWorkers, totalFrames/90)
+	if encWorkers <= 1 {
+		return false, nil
+	}
+	return true, e.renderVideoChunked(ctx, comp, from, to, encWorkers, totalWorkers, render.System, "", ffmpegPath, nil, nil, false, isMP4, outPath, opts)
+}
+
+func (e *Engine) renderVideoChunked(
+	ctx context.Context, comp render.Composition, from, to, encWorkers, totalJSWorkers int,
+	chunkEncoder render.Encoder, selfExe, ffmpegPath string, preArgs, videoArgs []string,
 	isWebM, isMP4 bool, outPath string, opts VideoEncodeOptions,
 ) error {
 	total := to - from
@@ -296,26 +346,33 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 		warmup = min(int(math.Ceil(max(comp.FPS, 1))), 30)
 	}
 
-	preJSON, _ := json.Marshal(preArgs)
-	argsJSON, _ := json.Marshal(videoArgs)
-	restore := withTempEnv(map[string]string{
-		envFFmpegProxy: "1", envFFmpegBin: ffmpegPath,
-		envFFmpegPreArgs: string(preJSON), envFFmpegVideoArgs: string(argsJSON),
-	})
-	defer restore()
+	if chunkEncoder == render.FFmpeg {
+		preJSON, _ := json.Marshal(preArgs)
+		argsJSON, _ := json.Marshal(videoArgs)
+		restore := withTempEnv(map[string]string{
+			envFFmpegProxy: "1", envFFmpegBin: ffmpegPath,
+			envFFmpegPreArgs: string(preJSON), envFFmpegVideoArgs: string(argsJSON),
+		})
+		defer restore()
+	}
 
 	chunksPerWorker := 2
 	minChunkFrames := 120
+	if chunkEncoder == render.System {
+		minChunkFrames = 150
+	}
 	if warmup > 0 {
 		minChunkFrames = max(warmup*4, 150)
-	} else if total >= nWorkers*360 {
+	} else if chunkEncoder == render.FFmpeg && total >= encWorkers*360 {
 		chunksPerWorker = 3
 	}
-	numChunks := min(nWorkers*chunksPerWorker, max(nWorkers, total/minChunkFrames))
+	numChunks := min(encWorkers*chunksPerWorker, max(encWorkers, total/minChunkFrames))
 	numChunks = min(numChunks, total)
 	if numChunks < 1 {
 		numChunks = 1
 	}
+
+	needsPrefetch := e.NeedsPrefetchPool() && totalJSWorkers > encWorkers
 
 	chunkPaths := make([]string, numChunks)
 	var nextChunk atomic.Int64
@@ -338,7 +395,11 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 	}
 
 	var wg sync.WaitGroup
-	for range nWorkers {
+	for workerID := range encWorkers {
+		prefetchCount := 0
+		if needsPrefetch {
+			prefetchCount = max(1, (totalJSWorkers+workerID)/encWorkers)
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -346,6 +407,18 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 			if err != nil {
 				setChunkErr(err)
 				return
+			}
+			var prefetchVMs []*workerVM
+			if prefetchCount > 0 {
+				prefetchVMs = make([]*workerVM, prefetchCount)
+				for k := range prefetchCount {
+					pvm, err := e.newBoundVM(defaultWorkerMemoryLimit)
+					if err != nil {
+						setChunkErr(err)
+						return
+					}
+					prefetchVMs[k] = pvm
+				}
 			}
 			for {
 				idx := int(nextChunk.Add(1) - 1)
@@ -365,6 +438,11 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 				cPath := filepath.Join(chunkDir, fmt.Sprintf("chunk_%04d%s", idx, ext))
 				chunkPaths[idx] = cPath
 
+				var pool *prefetchPool
+				if len(prefetchVMs) > 0 {
+					pool = startPrefetchPoolWithVMs(renderCtx, cFrom, cTo, prefetchVMs)
+				}
+
 				vm.offscreenCanvases = nil
 				var audioCtx atomic.Pointer[ui.Context]
 				subComp := comp
@@ -378,7 +456,16 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 						return
 					}
 					realIdx := (cFrom - cWarmup) + f.Index
-					e.renderChunkFrameWithVM(vm, c, realIdx, f.Index < cWarmup)
+					isWarmup := f.Index < cWarmup
+					var pf *precompFrame
+					if !isWarmup && pool != nil {
+						pf = pool.take(realIdx)
+						if pf != nil && pf.err != nil {
+							e.recordErr(pf.err)
+							return
+						}
+					}
+					e.renderChunkFrameWithVM(vm, c, realIdx, isWarmup, pf)
 				}
 				prevDone := 0
 				chunkOpts := opts.Options
@@ -386,8 +473,10 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 				chunkOpts.To = cWarmup + cLen
 				chunkOpts.Workers = 1
 				chunkOpts.ConstantFrameRate = true
-				chunkOpts.Encoder = render.FFmpeg
-				chunkOpts.FFmpeg = selfExe
+				chunkOpts.Encoder = chunkEncoder
+				if chunkEncoder == render.FFmpeg {
+					chunkOpts.FFmpeg = selfExe
+				}
 				if opts.Progress != nil {
 					chunkOpts.Progress = func(p render.Progress) {
 						delta := p.Done - prevDone
@@ -407,7 +496,11 @@ func (e *Engine) renderVideoChunkedFFmpeg(
 						progMu.Unlock()
 					}
 				}
-				if err := render.Video(renderCtx, subComp, cPath, chunkOpts); err != nil {
+				err := render.Video(renderCtx, subComp, cPath, chunkOpts)
+				if pool != nil {
+					pool.close()
+				}
+				if err != nil {
 					setChunkErr(err)
 					return
 				}

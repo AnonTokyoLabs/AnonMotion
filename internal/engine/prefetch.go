@@ -7,9 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 )
 
 // precompFrame holds pure-JS heavy visual outputs (recorded Canvas draw lists
@@ -148,6 +148,62 @@ func startPrefetchPool(parent context.Context, e *Engine, from, to, workers int)
 				} else {
 					p.slots[frameIdx-from] <- vm.precomputeFrame(frameIdx)
 				}
+			}
+		}()
+	}
+
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		defer close(jobs)
+		for i := from; i < to; i++ {
+			select {
+			case p.sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case jobs <- i:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return p
+}
+
+// startPrefetchPoolWithVMs evaluates frames [from, to) using caller-owned
+// pre-bound workerVMs so chunked encoders can reuse VMs across chunks without
+// paying repeated JS runtime initialization cost.
+func startPrefetchPoolWithVMs(parent context.Context, from, to int, vms []*workerVM) *prefetchPool {
+	total := to - from
+	if total <= 0 || len(vms) == 0 {
+		return nil
+	}
+	workers := min(len(vms), total)
+	window := min(max(workers*2, 4), total)
+
+	ctx, cancel := context.WithCancel(parent)
+	p := &prefetchPool{
+		from: from, to: to, cancel: cancel,
+		slots: make([]chan *precompFrame, total),
+		sem:   make(chan struct{}, window),
+	}
+	for i := range total {
+		p.slots[i] = make(chan *precompFrame, 1)
+	}
+
+	jobs := make(chan int, window)
+	for i := range workers {
+		vm := vms[i]
+		p.wg.Add(1)
+		go func() {
+			defer p.wg.Done()
+			for frameIdx := range jobs {
+				if ctx.Err() != nil {
+					continue
+				}
+				p.slots[frameIdx-from] <- vm.precomputeFrame(frameIdx)
 			}
 		}()
 	}
