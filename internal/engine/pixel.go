@@ -72,7 +72,7 @@ func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (
 // nearest-neighbor scaling or an optional user-supplied GPU shader pass
 // (binding the pixel buffer as image0 with SrcW/SrcH uniforms).
 func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, propsObj *engine.Object) (ui.Element, error) {
-	if vm.audioOnly {
+	if vm.audioOnly || vm.skipCanvas {
 		return ui.Box(c), nil
 	}
 	pw, ph := pixelDims(r, propsObj)

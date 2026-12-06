@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/ui"
 )
 
 // VideoEncodeOptions extends render.Options with AnonMotion's async decoupled
@@ -28,12 +29,14 @@ import (
 type VideoEncodeOptions struct {
 	render.Options
 	HWEncoder       string
+	Preset          string
 	SelectedEncoder *string
 }
 
 var (
 	ffmpegEncodersCache  sync.Map // map[ffmpegPath]string
 	hwProbeCache         sync.Map // map["path|encName"]bool
+	vaapiProbeCache      sync.Map
 	ffmpegProxySupported atomic.Bool
 	ffmpegProxyEnvMu     sync.Mutex
 )
@@ -41,6 +44,7 @@ var (
 const (
 	envFFmpegProxy     = "ANONMOTION_FFMPEG_PROXY"
 	envFFmpegBin       = "ANONMOTION_FFMPEG_BIN"
+	envFFmpegPreArgs   = "ANONMOTION_FFMPEG_PRE_ARGS"
 	envFFmpegVideoArgs = "ANONMOTION_FFMPEG_VIDEO_ARGS"
 )
 
@@ -55,16 +59,20 @@ func InitFFmpegProxy() bool {
 	if realBin == "" {
 		realBin = "ffmpeg"
 	}
-	var newVideoArgs []string
+	var preArgs, newVideoArgs []string
+	if raw := os.Getenv(envFFmpegPreArgs); raw != "" {
+		_ = json.Unmarshal([]byte(raw), &preArgs)
+	}
 	if raw := os.Getenv(envFFmpegVideoArgs); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &newVideoArgs)
 	}
-	cmd := exec.Command(realBin, rewriteFFmpegVideoArgs(os.Args[1:], newVideoArgs)...)
+	cmd := exec.Command(realBin, rewriteFFmpegAllArgs(os.Args[1:], preArgs, newVideoArgs)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	env := os.Environ()
 	cleanEnv := make([]string, 0, len(env))
 	for _, kv := range env {
-		if strings.HasPrefix(kv, envFFmpegProxy+"=") || strings.HasPrefix(kv, envFFmpegBin+"=") || strings.HasPrefix(kv, envFFmpegVideoArgs+"=") {
+		if strings.HasPrefix(kv, envFFmpegProxy+"=") || strings.HasPrefix(kv, envFFmpegBin+"=") ||
+			strings.HasPrefix(kv, envFFmpegPreArgs+"=") || strings.HasPrefix(kv, envFFmpegVideoArgs+"=") {
 			continue
 		}
 		cleanEnv = append(cleanEnv, kv)
@@ -79,6 +87,25 @@ func InitFFmpegProxy() bool {
 	}
 	os.Exit(0)
 	return true
+}
+
+func rewriteFFmpegAllArgs(inArgs, preArgs, newVideoArgs []string) []string {
+	args := rewriteFFmpegVideoArgs(inArgs, newVideoArgs)
+	if len(preArgs) == 0 {
+		return args
+	}
+	insertAt := 0
+	for i, a := range args {
+		if a == "-f" || a == "-i" {
+			insertAt = i
+			break
+		}
+	}
+	out := make([]string, 0, len(args)+len(preArgs))
+	out = append(out, args[:insertAt]...)
+	out = append(out, preArgs...)
+	out = append(out, args[insertAt:]...)
+	return out
 }
 
 func rewriteFFmpegVideoArgs(inArgs, newVideoArgs []string) []string {
@@ -171,10 +198,10 @@ func (e *Engine) renderVideoFastFFmpeg(ctx context.Context, outPath string, opts
 		return err
 	}
 	comp := e.Composition()
-	codec, _, _ := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
+	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
 	alpha := comp.Transparent && (codec == render.ProRes4444 || codec == render.VP9)
 
-	encName, videoArgs, err := probeHWEncoderWithInput(ffmpegPath, codec, opts.HWEncoder, opts.Bitrate, alpha, "bgra")
+	encName, preArgs, videoArgs, err := probeHWEncoderFull(ffmpegPath, codec, opts.HWEncoder, opts.Preset, opts.Bitrate, alpha, "bgra")
 	if err != nil {
 		return err
 	}
@@ -184,15 +211,32 @@ func (e *Engine) renderVideoFastFFmpeg(ctx context.Context, outPath string, opts
 
 	if ffmpegProxySupported.Load() {
 		if selfExe, exeErr := os.Executable(); exeErr == nil {
-			argsJSON, _ := json.Marshal(videoArgs)
 			from, to := e.clampFrameRange(opts.From, opts.To)
+			nWorkers := opts.Workers
+			if nWorkers <= 0 {
+				nWorkers = min(runtime.GOMAXPROCS(0), 8)
+			}
+			totalFrames := to - from
+			if totalFrames >= 48 {
+				nWorkers = min(nWorkers, max(1, totalFrames/24))
+			}
+			ext := strings.ToLower(filepath.Ext(outPath))
+			canChunk := nWorkers > 1 && e.spec.MotionBlur.Samples <= 1 && e.assets.VideoCount() == 0 &&
+				totalFrames >= nWorkers*24 && (isMP4 || isWebM || ext == ".mov")
+			if canChunk {
+				return e.renderVideoChunkedFFmpeg(ctx, comp, from, to, nWorkers, selfExe, ffmpegPath, preArgs, videoArgs, isWebM, isMP4, outPath, opts)
+			}
+
+			preJSON, _ := json.Marshal(preArgs)
+			argsJSON, _ := json.Marshal(videoArgs)
 			videoOpts := opts.Options
 			videoOpts.Encoder, videoOpts.FFmpeg = render.FFmpeg, selfExe
 			if e.spec.MotionBlur.Samples <= 1 {
 				videoOpts.Workers = 1
 			}
 			restore := withTempEnv(map[string]string{
-				envFFmpegProxy: "1", envFFmpegBin: ffmpegPath, envFFmpegVideoArgs: string(argsJSON),
+				envFFmpegProxy: "1", envFFmpegBin: ffmpegPath,
+				envFFmpegPreArgs: string(preJSON), envFFmpegVideoArgs: string(argsJSON),
 			})
 			defer restore()
 			return e.withVideoPass(ctx, from, to, opts.Workers, true, func() error {
@@ -203,26 +247,271 @@ func (e *Engine) renderVideoFastFFmpeg(ctx context.Context, outPath string, opts
 	return e.renderVideoAsyncFFmpeg(ctx, outPath, opts)
 }
 
+func (e *Engine) renderVideoChunkedFFmpeg(
+	ctx context.Context, comp render.Composition, from, to, nWorkers int,
+	selfExe, ffmpegPath string, preArgs, videoArgs []string,
+	isWebM, isMP4 bool, outPath string, opts VideoEncodeOptions,
+) error {
+	total := to - from
+	e.assets.WarmImages()
+	outDir := filepath.Dir(outPath)
+	if outDir == "" {
+		outDir = "."
+	}
+	chunkDir, err := os.MkdirTemp(outDir, ".anonmotion-chunks-*")
+	if err != nil {
+		return fmt.Errorf("anonmotion: create chunk temp dir: %w", err)
+	}
+	defer os.RemoveAll(chunkDir)
+
+	ext := filepath.Ext(outPath)
+	if ext == "" {
+		ext = ".mp4"
+	}
+
+	renderCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	type audioRes struct {
+		file string
+		err  error
+	}
+	audioCh := make(chan audioRes, 1)
+	go func() {
+		if !e.HasAudio() {
+			audioCh <- audioRes{}
+			return
+		}
+		pcm, err := e.MixSoundtrackPCM(from, to)
+		if err != nil || len(pcm) == 0 {
+			audioCh <- audioRes{err: err}
+			return
+		}
+		sf, err := writeTempSoundPCM(chunkDir, pcm)
+		audioCh <- audioRes{file: sf, err: err}
+	}()
+
+	warmup := 0
+	if e.HasStatefulUI() {
+		warmup = min(int(math.Ceil(max(comp.FPS, 1))), 30)
+	}
+
+	preJSON, _ := json.Marshal(preArgs)
+	argsJSON, _ := json.Marshal(videoArgs)
+	restore := withTempEnv(map[string]string{
+		envFFmpegProxy: "1", envFFmpegBin: ffmpegPath,
+		envFFmpegPreArgs: string(preJSON), envFFmpegVideoArgs: string(argsJSON),
+	})
+	defer restore()
+
+	chunksPerWorker := 2
+	minChunkFrames := 120
+	if warmup > 0 {
+		minChunkFrames = max(warmup*4, 150)
+	} else if total >= nWorkers*360 {
+		chunksPerWorker = 3
+	}
+	numChunks := min(nWorkers*chunksPerWorker, max(nWorkers, total/minChunkFrames))
+	numChunks = min(numChunks, total)
+	if numChunks < 1 {
+		numChunks = 1
+	}
+
+	chunkPaths := make([]string, numChunks)
+	var nextChunk atomic.Int64
+	var doneFrames atomic.Int64
+	var progMu sync.Mutex
+	startTime := time.Now()
+
+	var errMu sync.Mutex
+	var firstChunkErr error
+	setChunkErr := func(err error) {
+		if err == nil {
+			return
+		}
+		errMu.Lock()
+		if firstChunkErr == nil {
+			firstChunkErr = err
+			cancel()
+		}
+		errMu.Unlock()
+	}
+
+	var wg sync.WaitGroup
+	for range nWorkers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
+			if err != nil {
+				setChunkErr(err)
+				return
+			}
+			for {
+				idx := int(nextChunk.Add(1) - 1)
+				if idx >= numChunks || renderCtx.Err() != nil {
+					return
+				}
+				cFrom := from + (total*idx)/numChunks
+				cTo := from + (total*(idx+1))/numChunks
+				cLen := cTo - cFrom
+				if cLen <= 0 {
+					continue
+				}
+				cWarmup := 0
+				if cFrom > 0 && warmup > 0 {
+					cWarmup = min(warmup, cFrom)
+				}
+				cPath := filepath.Join(chunkDir, fmt.Sprintf("chunk_%04d%s", idx, ext))
+				chunkPaths[idx] = cPath
+
+				vm.offscreenCanvases = nil
+				var audioCtx atomic.Pointer[ui.Context]
+				subComp := comp
+				subComp.Frames = cWarmup + cLen
+				subComp.View = func(c *ui.Context, f render.Frame) {
+					if cur := audioCtx.Load(); cur == nil {
+						if audioCtx.CompareAndSwap(nil, c) {
+							return
+						}
+					} else if cur == c {
+						return
+					}
+					realIdx := (cFrom - cWarmup) + f.Index
+					e.renderChunkFrameWithVM(vm, c, realIdx, f.Index < cWarmup)
+				}
+				prevDone := 0
+				chunkOpts := opts.Options
+				chunkOpts.From = cWarmup
+				chunkOpts.To = cWarmup + cLen
+				chunkOpts.Workers = 1
+				chunkOpts.ConstantFrameRate = true
+				chunkOpts.Encoder = render.FFmpeg
+				chunkOpts.FFmpeg = selfExe
+				if opts.Progress != nil {
+					chunkOpts.Progress = func(p render.Progress) {
+						delta := p.Done - prevDone
+						if delta <= 0 {
+							return
+						}
+						prevDone = p.Done
+						totalDone := int(doneFrames.Add(int64(delta)))
+						progMu.Lock()
+						opts.Progress(render.Progress{
+							Frame:    from + totalDone - 1,
+							Done:     totalDone,
+							Frames:   total,
+							Elapsed:  time.Since(startTime),
+							Renderer: p.Renderer,
+						})
+						progMu.Unlock()
+					}
+				}
+				if err := render.Video(renderCtx, subComp, cPath, chunkOpts); err != nil {
+					setChunkErr(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	ares := <-audioCh
+	if firstChunkErr != nil {
+		return firstChunkErr
+	}
+	if ares.err != nil {
+		return ares.err
+	}
+	if jsErr := e.Err(); jsErr != nil {
+		return jsErr
+	}
+
+	var listBuf strings.Builder
+	for _, cp := range chunkPaths {
+		if cp == "" {
+			continue
+		}
+		escaped := strings.ReplaceAll(filepath.Base(cp), "'", "'\\''")
+		fmt.Fprintf(&listBuf, "file '%s'\n", escaped)
+	}
+	listPath := filepath.Join(chunkDir, "concat.txt")
+	if err := os.WriteFile(listPath, []byte(listBuf.String()), 0o600); err != nil {
+		return fmt.Errorf("anonmotion: write concat list: %w", err)
+	}
+
+	tmpFile, err := os.CreateTemp(outDir, ".anonmotion-out-*"+ext)
+	if err != nil {
+		return fmt.Errorf("anonmotion: create temp output: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	args := []string{
+		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+		"-f", "concat", "-safe", "0", "-i", listPath,
+	}
+	if ares.file != "" {
+		audioBitrate, audioCodec := opts.AudioBitrate, "aac"
+		if audioBitrate <= 0 {
+			audioBitrate = 192000
+		}
+		if isWebM {
+			audioCodec = "libopus"
+		}
+		args = append(args,
+			"-f", "s16le", "-ar", strconv.Itoa(playerSampleRate), "-ac", "2", "-i", ares.file,
+			"-map", "0:v:0", "-map", "1:a:0",
+			"-c:v", "copy", "-c:a", audioCodec, "-b:a", strconv.Itoa(audioBitrate),
+		)
+	} else {
+		args = append(args, "-c:v", "copy")
+	}
+	if isMP4 {
+		args = append(args, "-movflags", "+faststart")
+	}
+	args = append(args, tmpPath)
+
+	var stderrBuf bytes.Buffer
+	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
+	cmd.Stderr = &stderrBuf
+	if err := cmd.Run(); err != nil {
+		return ffmpegErr("ffmpeg concat", &stderrBuf, err)
+	}
+	if err := atomicRename(tmpPath, outPath); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
+}
+
 // ProbeHWEncoder probes the host machine's FFmpeg installation and GPU drivers
 // to select the fastest supported encoder for the given codec and request mode.
 func ProbeHWEncoder(ffmpegPath string, codec render.Codec, requested string, bitrate int, alpha bool) (string, []string, error) {
-	return probeHWEncoderWithInput(ffmpegPath, codec, requested, bitrate, alpha, "yuv420p")
+	name, _, args, err := probeHWEncoderFull(ffmpegPath, codec, requested, "", bitrate, alpha, "yuv420p")
+	return name, args, err
 }
 
-func probeHWEncoderWithInput(ffmpegPath string, codec render.Codec, requested string, bitrate int, alpha bool, rawInputPixFmt string) (string, []string, error) {
+func probeHWEncoderFull(ffmpegPath string, codec render.Codec, requested, preset string, bitrate int, alpha bool, rawInputPixFmt string) (string, []string, []string, error) {
 	req := strings.ToLower(strings.TrimSpace(requested))
 	if req == "" {
 		req = "auto"
 	}
 	switch codec {
 	case render.ProRes:
-		return "prores_ks", []string{"-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"}, nil
+		return "prores_ks", nil, []string{"-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"}, nil
 	case render.ProRes4444:
 		pf := "yuv444p10le"
 		if alpha {
 			pf = "yuva444p10le"
 		}
-		return "prores_ks", []string{"-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", pf}, nil
+		return "prores_ks", nil, []string{"-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", pf}, nil
 	case render.VP9:
 		pf := "yuv420p"
 		if alpha {
@@ -234,26 +523,39 @@ func probeHWEncoderWithInput(ffmpegPath string, codec render.Codec, requested st
 		} else {
 			args = append(args, "-crf", "31", "-b:v", "0")
 		}
-		return "libvpx-vp9", args, nil
+		return "libvpx-vp9", nil, args, nil
 	}
 
 	isHEVC := codec == render.HEVC
 	if req == "none" || req == "cpu" || req == "software" || req == "sw" {
-		return softwareEncoderArgs(isHEVC, bitrate)
+		enc, args, err := softwareEncoderArgs(ffmpegPath, isHEVC, preset, bitrate)
+		return enc, nil, args, err
 	}
 	candidates := hwCandidates(isHEVC, req)
 	if len(candidates) == 0 {
-		return "", nil, fmt.Errorf("anonmotion: unknown -hwenc mode %q (expected auto, nvenc, qsv, amf, videotoolbox, or none)", requested)
+		return "", nil, nil, fmt.Errorf("anonmotion: unknown -hwenc mode %q (expected auto, nvenc, qsv, vaapi, amf, videotoolbox, or none)", requested)
 	}
 	for _, enc := range candidates {
+		if strings.HasSuffix(enc, "_vaapi") {
+			dev := findVAAPIDevice()
+			if dev == "" {
+				continue
+			}
+			if vf, ok := probeVAAPIEncoder(ffmpegPath, enc, dev, rawInputPixFmt); ok {
+				pre := []string{"-init_hw_device", "vaapi=va:" + dev, "-filter_hw_device", "va"}
+				return enc, pre, vaapiEncoderArgs(enc, isHEVC, bitrate, vf), nil
+			}
+			continue
+		}
 		if probeEncoderAvailable(ffmpegPath, enc) {
-			return enc, hwEncoderArgs(enc, isHEVC, bitrate, rawInputPixFmt), nil
+			return enc, nil, hwEncoderArgs(enc, isHEVC, bitrate, rawInputPixFmt), nil
 		}
 	}
 	if req != "auto" {
-		return "", nil, fmt.Errorf("anonmotion: requested hardware encoder %q (%s) is not supported by this machine's GPU/FFmpeg", requested, strings.Join(candidates, ", "))
+		return "", nil, nil, fmt.Errorf("anonmotion: requested hardware encoder %q (%s) is not supported by this machine's GPU/FFmpeg", requested, strings.Join(candidates, ", "))
 	}
-	return softwareEncoderArgs(isHEVC, bitrate)
+	enc, args, err := softwareEncoderArgs(ffmpegPath, isHEVC, preset, bitrate)
+	return enc, nil, args, err
 }
 
 func hwCandidates(isHEVC bool, req string) []string {
@@ -266,8 +568,11 @@ func hwCandidates(isHEVC bool, req string) []string {
 		if runtime.GOOS == "darwin" {
 			return []string{prefix + "videotoolbox"}
 		}
+		if runtime.GOOS == "linux" {
+			return []string{prefix + "nvenc", prefix + "vaapi", prefix + "qsv", prefix + "amf"}
+		}
 		return []string{prefix + "nvenc", prefix + "qsv", prefix + "amf"}
-	case "nvenc", "qsv", "amf":
+	case "nvenc", "qsv", "vaapi", "amf":
 		return []string{prefix + req}
 	case "videotoolbox", "vt":
 		return []string{prefix + "videotoolbox"}
@@ -276,12 +581,22 @@ func hwCandidates(isHEVC bool, req string) []string {
 	}
 }
 
-func softwareEncoderArgs(isHEVC bool, bitrate int) (string, []string, error) {
+func softwareEncoderArgs(ffmpegPath string, isHEVC bool, preset string, bitrate int) (string, []string, error) {
+	if preset == "" {
+		preset = "fast"
+	}
+	if !isHEVC && !ffmpegEncoderListed(ffmpegPath, "libx264") && ffmpegEncoderListed(ffmpegPath, "libopenh264") {
+		bv := bitrate
+		if bv <= 0 {
+			bv = 16000000
+		}
+		return "libopenh264", []string{"-c:v", "libopenh264", "-pix_fmt", "yuv420p", "-b:v", strconv.Itoa(bv)}, nil
+	}
 	enc, crf := "libx264", "18"
-	args := []string{"-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p"}
+	args := []string{"-c:v", "libx264", "-preset", preset, "-pix_fmt", "yuv420p"}
 	if isHEVC {
 		enc, crf = "libx265", "22"
-		args = []string{"-c:v", "libx265", "-preset", "fast", "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}
+		args = []string{"-c:v", "libx265", "-preset", preset, "-pix_fmt", "yuv420p", "-tag:v", "hvc1"}
 	}
 	if bitrate > 0 {
 		args = append(args, "-b:v", strconv.Itoa(bitrate))
@@ -289,6 +604,91 @@ func softwareEncoderArgs(isHEVC bool, bitrate int) (string, []string, error) {
 		args = append(args, "-crf", crf)
 	}
 	return enc, args, nil
+}
+
+func findVAAPIDevice() string {
+	if runtime.GOOS != "linux" {
+		return ""
+	}
+	const primary = "/dev/dri/renderD128"
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if matches, err := filepath.Glob("/dev/dri/renderD*"); err == nil && len(matches) > 0 {
+		return matches[0]
+	}
+	return ""
+}
+
+func vaapiEncoderArgs(enc string, isHEVC bool, bitrate int, vf string) []string {
+	q := "18"
+	if isHEVC {
+		q = "22"
+	}
+	args := []string{"-vf", vf, "-c:v", enc}
+	if bitrate > 0 {
+		args = append(args, "-b:v", strconv.Itoa(bitrate))
+	} else {
+		args = append(args, "-qp", q)
+	}
+	if isHEVC {
+		args = append(args, "-tag:v", "hvc1")
+	}
+	return args
+}
+
+func ffmpegEncoderListed(ffmpegPath, encName string) bool {
+	var encList string
+	if cachedList, ok := ffmpegEncodersCache.Load(ffmpegPath); ok {
+		encList = cachedList.(string)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, _ := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-encoders").Output()
+		cancel()
+		encList = string(out)
+		ffmpegEncodersCache.Store(ffmpegPath, encList)
+	}
+	return strings.Contains(encList, " "+encName+" ")
+}
+
+func probeVAAPIEncoder(ffmpegPath, encName, dev, rawInputPixFmt string) (string, bool) {
+	key := ffmpegPath + "|" + encName + "|" + dev + "|" + rawInputPixFmt
+	if v, ok := vaapiProbeCache.Load(key); ok {
+		vf := v.(string)
+		return vf, vf != ""
+	}
+	if !ffmpegEncoderListed(ffmpegPath, encName) {
+		vaapiProbeCache.Store(key, "")
+		return "", false
+	}
+	pixFmt := rawInputPixFmt
+	if pixFmt != "bgra" && pixFmt != "rgba" {
+		pixFmt = "nv12"
+	}
+	candidates := []string{
+		"hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv",
+		"format=nv12,hwupload",
+	}
+	if pixFmt == "nv12" {
+		candidates = []string{"format=nv12,hwupload"}
+	}
+	for _, vf := range candidates {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ok := exec.CommandContext(ctx, ffmpegPath,
+			"-hide_banner", "-loglevel", "error", "-nostdin",
+			"-init_hw_device", "vaapi=va:"+dev, "-filter_hw_device", "va",
+			"-f", "rawvideo", "-pix_fmt", pixFmt, "-s", "256x256", "-r", "30",
+			"-i", "/dev/zero", "-frames:v", "1",
+			"-vf", vf, "-c:v", encName, "-qp", "18", "-f", "null", "-",
+		).Run() == nil
+		cancel()
+		if ok {
+			vaapiProbeCache.Store(key, vf)
+			return vf, true
+		}
+	}
+	vaapiProbeCache.Store(key, "")
+	return "", false
 }
 
 func hwEncoderArgs(enc string, isHEVC bool, bitrate int, rawInputPixFmt string) []string {
@@ -342,17 +742,7 @@ func probeEncoderAvailable(ffmpegPath, encName string) bool {
 	if cached, ok := hwProbeCache.Load(key); ok {
 		return cached.(bool)
 	}
-	var encList string
-	if cachedList, ok := ffmpegEncodersCache.Load(ffmpegPath); ok {
-		encList = cachedList.(string)
-	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		out, _ := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-encoders").Output()
-		cancel()
-		encList = string(out)
-		ffmpegEncodersCache.Store(ffmpegPath, encList)
-	}
-	if !strings.Contains(encList, " "+encName+" ") {
+	if !ffmpegEncoderListed(ffmpegPath, encName) {
 		hwProbeCache.Store(key, false)
 		return false
 	}
@@ -478,7 +868,7 @@ func (e *Engine) renderVideoAsyncFFmpeg(ctx context.Context, outPath string, opt
 
 	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
 	alpha := comp.Transparent && (codec == render.ProRes4444 || codec == render.VP9)
-	encName, videoArgs, err := probeHWEncoderWithInput(ffmpegPath, codec, opts.HWEncoder, opts.Bitrate, alpha, "rgba")
+	encName, preArgs, videoArgs, err := probeHWEncoderFull(ffmpegPath, codec, opts.HWEncoder, opts.Preset, opts.Bitrate, alpha, "rgba")
 	if err != nil {
 		return err
 	}
@@ -516,11 +906,14 @@ func (e *Engine) renderVideoAsyncFFmpeg(ctx context.Context, outPath string, opt
 	num, den := fpsFraction(comp.FPS)
 	args := []string{
 		"-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+	}
+	args = append(args, preArgs...)
+	args = append(args,
 		"-f", "rawvideo", "-pix_fmt", "rgba",
 		"-s", fmt.Sprintf("%dx%d", comp.Width, comp.Height),
 		"-framerate", fmt.Sprintf("%d/%d", num, den),
 		"-i", "pipe:0",
-	}
+	)
 	if soundFile != "" {
 		audioBitrate, audioCodec := opts.AudioBitrate, "aac"
 		if audioBitrate <= 0 {

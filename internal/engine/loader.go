@@ -9,9 +9,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/MoeForge/moejs"
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
+	"github.com/MoeForge/moejs"
 	"github.com/evanw/esbuild/pkg/api"
 )
 
@@ -103,6 +103,7 @@ type LoadedBundle struct {
 	Files          []string
 	HasAudio       bool
 	HasPrecompWork bool
+	HasStatefulUI  bool
 }
 
 type transformedFile struct {
@@ -201,10 +202,11 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 		}
 	}
 
-	bundleHasAudio, bundleHasPrecomp := false, false
+	bundleHasAudio, bundleHasPrecomp, bundleHasStateful := false, false, false
 	for p, tf := range transformed {
 		bundleHasAudio = bundleHasAudio || reachesAudio[p]
 		bundleHasPrecomp = bundleHasPrecomp || (!tf.isJSON && moduleMayNeedPrecomp(tf.code))
+		bundleHasStateful = bundleHasStateful || (!tf.isJSON && moduleUsesStatefulUI(tf.code))
 	}
 
 	compiled := make(map[string]*moejs.Module, len(transformed))
@@ -262,7 +264,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 	}
 	return &LoadedBundle{
 		EntryPath: absEntry, RootDir: rootDir, Module: linked, Files: files,
-		HasAudio: bundleHasAudio, HasPrecompWork: bundleHasPrecomp,
+		HasAudio: bundleHasAudio, HasPrecompWork: bundleHasPrecomp, HasStatefulUI: bundleHasStateful,
 	}, nil
 }
 
@@ -274,6 +276,7 @@ func LoadModuleSource(name, source string) (*LoadedBundle, error) {
 	}
 	hasAudio := !isJSON && moduleDirectlyTouchesAudio(code)
 	hasPrecomp := !isJSON && moduleMayNeedPrecomp(code)
+	hasStateful := !isJSON && moduleUsesStatefulUI(code)
 	if !isJSON && !hasAudio {
 		code = appendNoAudioTags(code)
 	}
@@ -291,7 +294,7 @@ func LoadModuleSource(name, source string) (*LoadedBundle, error) {
 		return nil, fmt.Errorf("anonmotion: link %s: %w", name, err)
 	}
 	return &LoadedBundle{
-		EntryPath: name, RootDir: ".", Module: linked, HasAudio: hasAudio, HasPrecompWork: hasPrecomp,
+		EntryPath: name, RootDir: ".", Module: linked, HasAudio: hasAudio, HasPrecompWork: hasPrecomp, HasStatefulUI: hasStateful,
 	}, nil
 }
 
@@ -340,8 +343,14 @@ func tryPruneProjectEntry(absEntry, compositionID string) (string, bool) {
 	return fmt.Sprintf("import { defineProject } from \"@anonmotion/core\";\nimport __amTargetComp from %q;\nexport default defineProject([__amTargetComp]);\n", matchedSpec), true
 }
 
+var reStatefulUI = regexp.MustCompile(`\b(?:transition|contentTransition|pose|motion)\s*:`)
+
 func moduleMayNeedPrecomp(jsCode string) bool {
 	return strings.Contains(jsCode, "Canvas") || strings.Contains(jsCode, "PixelCanvas") || strings.Contains(jsCode, "Video")
+}
+
+func moduleUsesStatefulUI(jsCode string) bool {
+	return reStatefulUI.MatchString(jsCode)
 }
 
 func transformToJS(filename, source string) (code string, isJSON bool, err error) {

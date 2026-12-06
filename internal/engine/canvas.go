@@ -6,17 +6,17 @@ import (
 	"math"
 	"strings"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/ui"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 )
 
 // buildCanvasElement creates a Box and invokes draw(ctx) during the build pass
 // to record pure-Go draw commands, which are replayed draw-only on GPU Painter.
 func (vm *workerVM) buildCanvasElement(r *engine.Realm, c *ui.Context, propsObj *engine.Object, wrapped bool) (ui.Element, error) {
 	el := ui.Box(c)
-	if vm.audioOnly || propsObj == nil {
+	if vm.audioOnly || vm.skipCanvas || propsObj == nil {
 		return el, nil
 	}
 	drawFn, ok := propVal(r, propsObj, engine.InternKey("draw"))

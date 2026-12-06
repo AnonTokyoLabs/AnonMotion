@@ -11,9 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
 )
@@ -240,6 +240,9 @@ func (e *Engine) HasAudio() bool {
 func (e *Engine) NeedsPrefetchPool() bool {
 	return (e.bundle != nil && e.bundle.HasPrecompWork) || e.assets.VideoCount() > 0
 }
+func (e *Engine) HasStatefulUI() bool {
+	return e.bundle != nil && e.bundle.HasStatefulUI
+}
 
 func (e *Engine) clampFrameRange(from, to int) (int, int) {
 	from = max(from, 0)
@@ -373,20 +376,35 @@ func (e *Engine) renderFrame(c *ui.Context, f render.Frame) {
 			e.recordErr(vm.render(c, f))
 			return
 		}
+		if f.Index < ps.from {
+			vm.audioOnly, vm.skipCanvas, vm.precomp = false, true, nil
+			defer func() { vm.skipCanvas = false }()
+			e.recordErr(vm.render(c, f))
+			return
+		}
 		if e.spec.MotionBlur.Samples <= 1 {
 			pf := ps.takePrecomp(e, f.Index)
 			if pf != nil && pf.err != nil {
 				e.recordErr(pf.err)
 				return
 			}
-			vm.audioOnly, vm.precomp = false, pf
+			vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, pf
 			defer func() { vm.precomp = nil }()
 			e.recordErr(vm.render(c, f))
 			return
 		}
 	}
-	vm.audioOnly, vm.precomp = false, nil
+	vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, nil
 	e.recordErr(vm.render(c, f))
+}
+
+func (e *Engine) renderChunkFrameWithVM(vm *workerVM, c *ui.Context, frameIdx int, skipCanvas bool) {
+	if e.Err() != nil {
+		return
+	}
+	vm.audioOnly, vm.skipCanvas, vm.precomp = false, skipCanvas, nil
+	defer func() { vm.skipCanvas = false }()
+	e.recordErr(vm.render(c, render.Frame{Index: frameIdx, Count: e.spec.Frames, FPS: e.spec.FPS}))
 }
 
 func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
@@ -430,6 +448,7 @@ type workerVM struct {
 	stacks            []siblingStack
 	rootFrameIdx      int
 	audioOnly         bool
+	skipCanvas        bool
 	audioCollector    *soundtrackCollector
 	precomp           *precompFrame
 	precompOut        *precompFrame
@@ -666,9 +685,9 @@ func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 			return newJSObj(r, map[string]engine.Value{
 				"__amAsset": moejs.String("gif"), "id": moejs.Int(id),
 				"width": moejs.Int(int64(gc.Width)), "height": moejs.Int(int64(gc.Height)),
-				"frameCount": moejs.Int(int64(len(gc.Frames))),
+				"frameCount":        moejs.Int(int64(len(gc.Frames))),
 				"durationInSeconds": moejs.Number(gc.DurationMs / 1000.0),
-				"loopCount": moejs.Int(int64(gc.LoopCount)),
+				"loopCount":         moejs.Int(int64(gc.LoopCount)),
 			}), nil
 		}),
 		"googleFont": strArgFn(func(r *engine.Realm, famName string, args []engine.Value) (engine.Value, error) {

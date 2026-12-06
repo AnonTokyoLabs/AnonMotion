@@ -11,12 +11,13 @@ import (
 	"sync"
 	"sync/atomic"
 
+	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
-	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
-	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 )
 
 type VideoOptions = ammedia.VideoOptions
@@ -32,14 +33,36 @@ type AssetRegistry struct {
 	rootDir string
 	nextID  atomic.Int64
 
-	mu       sync.RWMutex
-	sounds   map[int64]*render.Sound
-	soundPCM map[int64]*amaudio.PCM
-	images   map[int64]*ui.Bitmap
-	gifs     map[int64]*GifClip
-	videos   map[int64]*VideoClip
-	shaders  map[int64]*shader.Shader
-	paths    map[string]*ui.Path
+	mu           sync.RWMutex
+	sounds       map[int64]*render.Sound
+	soundPCM     map[int64]*amaudio.PCM
+	images       map[int64]*ui.Bitmap
+	imagesWarmed bool
+	gifs         map[int64]*GifClip
+	videos       map[int64]*VideoClip
+	shaders      map[int64]*shader.Shader
+	paths        map[string]*ui.Path
+}
+
+// WarmImages pre-generates image mipmaps synchronously before multi-worker rendering.
+func (a *AssetRegistry) WarmImages() {
+	a.mu.Lock()
+	if a.imagesWarmed || len(a.images) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	bmps := make([]*ui.Bitmap, 0, len(a.images))
+	for _, b := range a.images {
+		if b != nil {
+			bmps = append(bmps, b)
+		}
+	}
+	a.imagesWarmed = true
+	a.mu.Unlock()
+	if len(bmps) == 0 {
+		return
+	}
+	amcanvas.WarmBitmaps(bmps)
 }
 
 func newAssetRegistry(rootDir string) *AssetRegistry {
@@ -195,14 +218,14 @@ func (a *AssetRegistry) LoadImage(path string) (int64, error) {
 	return regPut(a, a.images, bmp), nil
 }
 
-func (a *AssetRegistry) Sound(id int64) (*render.Sound, bool) { return regGet(a, a.sounds, id) }
+func (a *AssetRegistry) Sound(id int64) (*render.Sound, bool)   { return regGet(a, a.sounds, id) }
 func (a *AssetRegistry) SoundPCM(id int64) (*amaudio.PCM, bool) { return regGet(a, a.soundPCM, id) }
-func (a *AssetRegistry) Image(id int64) (*ui.Bitmap, bool)    { return regGet(a, a.images, id) }
-func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)        { return regGet(a, a.gifs, id) }
-func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)    { return regGet(a, a.videos, id) }
+func (a *AssetRegistry) Image(id int64) (*ui.Bitmap, bool)      { return regGet(a, a.images, id) }
+func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)          { return regGet(a, a.gifs, id) }
+func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)      { return regGet(a, a.videos, id) }
 func (a *AssetRegistry) Shader(id int64) (*shader.Shader, bool) { return regGet(a, a.shaders, id) }
-func (a *AssetRegistry) SoundCount() int                      { return regLen(a, a.sounds) }
-func (a *AssetRegistry) VideoCount() int                      { return regLen(a, a.videos) }
+func (a *AssetRegistry) SoundCount() int                        { return regLen(a, a.sounds) }
+func (a *AssetRegistry) VideoCount() int                        { return regLen(a, a.videos) }
 
 func (a *AssetRegistry) ImageSize(id int64) (int, int, bool) {
 	bmp, ok := a.Image(id)

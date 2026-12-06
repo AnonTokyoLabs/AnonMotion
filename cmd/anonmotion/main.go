@@ -82,7 +82,8 @@ Render flags:
   -renderer NAME  auto, gpu, cpu (default "auto")
   -workers N      Parallel frame workers (0 = auto)
   -ffmpeg         Encode using async ffmpeg pipeline instead of system encoder
-  -hwenc MODE     Hardware encoder for -ffmpeg: auto, nvenc, qsv, amf, videotoolbox, none (default "auto")
+  -hwenc MODE     Hardware encoder for -ffmpeg: auto, nvenc, qsv, vaapi, amf, videotoolbox, none (default "auto")
+  -preset NAME    Software x264/x265 preset for -ffmpeg (default "fast")
 
 Still flags:
   -frame N        Frame index to render (default 0)
@@ -165,7 +166,8 @@ func runRender(args []string) error {
 	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
 	workers := fs.Int("workers", 0, "parallel workers (0 = auto)")
 	useFFmpeg := fs.Bool("ffmpeg", false, "encode using async ffmpeg pipeline")
-	hwenc := fs.String("hwenc", "auto", "hardware encoder when using -ffmpeg: auto, nvenc, qsv, amf, videotoolbox, none")
+	hwenc := fs.String("hwenc", "auto", "hardware encoder when using -ffmpeg: auto, nvenc, qsv, vaapi, amf, videotoolbox, none")
+	preset := fs.String("preset", "", "software x264/x265 preset when using -ffmpeg (default fast)")
 	cpuProf := fs.String("cpuprofile", "", "write CPU profile to file")
 
 	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
@@ -211,7 +213,7 @@ func runRender(args []string) error {
 	}
 	hwencSet := false
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "hwenc" {
+		if f.Name == "hwenc" || f.Name == "preset" {
 			hwencSet = true
 		}
 	})
@@ -228,7 +230,7 @@ func runRender(args []string) error {
 		err = render.Images(context.Background(), comp, *out, ro)
 	} else {
 		err = eng.RenderVideoWithOptions(context.Background(), *out, engine.VideoEncodeOptions{
-			Options: ro, HWEncoder: *hwenc, SelectedEncoder: &selectedEnc,
+			Options: ro, HWEncoder: *hwenc, Preset: *preset, SelectedEncoder: &selectedEnc,
 		})
 	}
 	fmt.Println()
