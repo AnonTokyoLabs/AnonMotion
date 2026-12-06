@@ -86,6 +86,12 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 	var cur [][2]float32
 	var cx, cy float32
 	hasCur := false
+	initCurCap := min(max((end-pc)/3+1, 8), 256)
+	startCur := func(x, y float32) {
+		cur = make([][2]float32, 1, initCurCap)
+		cur[0] = [2]float32{x, y}
+		hasCur = true
+	}
 
 	appendPt := func(x, y float32) {
 		if closedFill && len(cur) > 0 {
@@ -114,7 +120,7 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 			cur, hasCur = nil, false
 		} else {
 			if len(cur) >= 2 {
-				out = append(out, SimplifyCollinear(cur))
+				out = append(out, simplifyCollinearInPlace(cur))
 			}
 			cur = nil
 		}
@@ -165,7 +171,7 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 			flush()
 			cx, cy = data[i], data[i+1]
 			i += 2
-			cur, hasCur = [][2]float32{{cx, cy}}, true
+			startCur(cx, cy)
 		case PathL:
 			if i+1 >= end {
 				i = end
@@ -174,7 +180,7 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 			x, y := data[i], data[i+1]
 			i += 2
 			if !hasCur {
-				cur, hasCur = [][2]float32{{x, y}}, true
+				startCur(x, y)
 			} else {
 				appendPt(x, y)
 			}
@@ -187,7 +193,8 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 			x1, y1, x2, y2 := data[i], data[i+1], data[i+2], data[i+3]
 			i += 4
 			if !hasCur && !closedFill {
-				cur, cx, cy, hasCur = [][2]float32{{x1, y1}}, x1, y1, true
+				cx, cy = x1, y1
+				startCur(x1, y1)
 			}
 			if hasCur {
 				flatQuad(cx, cy, x1, y1, x2, y2, 0)
@@ -201,7 +208,8 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 			x1, y1, x2, y2, x3, y3 := data[i], data[i+1], data[i+2], data[i+3], data[i+4], data[i+5]
 			i += 6
 			if !hasCur && !closedFill {
-				cur, cx, cy, hasCur = [][2]float32{{x1, y1}}, x1, y1, true
+				cx, cy = x1, y1
+				startCur(x1, y1)
 			}
 			if hasCur {
 				flatCubic(cx, cy, x1, y1, x2, y2, x3, y3, 0)
@@ -341,6 +349,30 @@ func DetectAxisAlignedRect(rings [][][2]float32) (ui.Rect, bool) {
 		return ui.Rect{}, false
 	}
 	return ui.Rect{X: b.minX, Y: b.minY, W: w, H: h}, true
+}
+
+func simplifyCollinearInPlace(pts [][2]float32) [][2]float32 {
+	if len(pts) <= 2 {
+		return pts
+	}
+	const tolSq = 0.08 * 0.08
+	w := 1
+	anchor := pts[0]
+	for i := 1; i < len(pts)-1; i++ {
+		next := pts[i+1]
+		dx, dy := next[0]-anchor[0], next[1]-anchor[1]
+		lenSq := dx*dx + dy*dy
+		if lenSq < 1e-6 {
+			continue
+		}
+		if cross := (pts[i][0]-anchor[0])*dy - (pts[i][1]-anchor[1])*dx; cross*cross > tolSq*lenSq {
+			pts[w] = pts[i]
+			w++
+			anchor = pts[i]
+		}
+	}
+	pts[w] = pts[len(pts)-1]
+	return pts[:w+1]
 }
 
 func SimplifyCollinear(pts [][2]float32) [][2]float32 {

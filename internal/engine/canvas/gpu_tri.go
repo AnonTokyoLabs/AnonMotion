@@ -173,10 +173,10 @@ const (
 )
 
 type GradSpec struct {
-	Mode               GradMode
-	X0, Y0, X1, Y1     float32 // linear: x1, radial: x1, conic: startAngleRad
-	R0, R1             float32
-	Stops              []ui.GradientStop
+	Mode           GradMode
+	X0, Y0, X1, Y1 float32 // linear: x1, radial: x1, conic: startAngleRad
+	R0, R1         float32
+	Stops          []ui.GradientStop
 }
 
 func (s GradSpec) isOpaque() bool {
@@ -254,14 +254,69 @@ func (g *TriGradBatch) Draw(p *ui.Painter) {
 	})
 }
 
+type triStyle struct {
+	rgba   [4]float32
+	opaque bool
+}
+
+func makeTriStyle(c ui.Color) triStyle {
+	s := c.SRGB()
+	return triStyle{
+		rgba:   [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0},
+		opaque: s.A == 255,
+	}
+}
+
+func triEdgeMode(isExt, opaque bool, pa, pb [2]float32) float32 {
+	if isExt {
+		return 1.0
+	}
+	if opaque {
+		return 0.0
+	}
+	if pa[1] < pb[1] || (pa[1] == pb[1] && pa[0] < pb[0]) {
+		return -1.0
+	}
+	return -2.0
+}
+
 type TriBatch struct {
 	Quads []ui.Rect
 	data  []float32
 }
 
-func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, col ui.Color) {
+func (b *TriBatch) reserve(extraTris int) {
+	if extraTris <= 0 {
+		return
+	}
+	if needQ := len(b.Quads) + extraTris; cap(b.Quads) < needQ {
+		newCap := max(needQ, cap(b.Quads)*2)
+		if newCap < 64 {
+			newCap = 64
+		}
+		nq := make([]ui.Rect, len(b.Quads), newCap)
+		copy(nq, b.Quads)
+		b.Quads = nq
+	}
+	if needD := len(b.data) + extraTris*triInstanceStride; cap(b.data) < needD {
+		newCap := max(needD, cap(b.data)*2)
+		if newCap < 64*triInstanceStride {
+			newCap = 64 * triInstanceStride
+		}
+		nd := make([]float32, len(b.data), newCap)
+		copy(nd, b.data)
+		b.data = nd
+	}
+}
+
+func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, style triStyle) {
+	b.addTriangleDepth(p0, p1, p2, ext0, ext1, ext2, style, 0)
+}
+
+func (b *TriBatch) addTriangleDepth(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, style triStyle, depth int) {
 	area2 := (p1[0]-p0[0])*(p2[1]-p0[1]) - (p1[1]-p0[1])*(p2[0]-p0[0])
-	if math.Abs(float64(area2)) < 1e-4 {
+	absArea2 := float32(math.Abs(float64(area2)))
+	if absArea2 < 1e-4 {
 		return
 	}
 	if area2 < 0 {
@@ -275,25 +330,38 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, col
 	if maxX <= minX || maxY <= minY {
 		return
 	}
-	c := colorToVec4(col)
-	opaque := col.SRGB().A == 255
-	edgeMode := func(isExt bool, pa, pb [2]float32) float32 {
-		if isExt {
-			return 1.0
+	if depth < 3 {
+		bboxArea := (maxX - minX) * (maxY - minY)
+		triArea := absArea2 * 0.5
+		if bboxArea > 16000 && bboxArea > triArea*4.5 {
+			d01 := (p1[0]-p0[0])*(p1[0]-p0[0]) + (p1[1]-p0[1])*(p1[1]-p0[1])
+			d12 := (p2[0]-p1[0])*(p2[0]-p1[0]) + (p2[1]-p1[1])*(p2[1]-p1[1])
+			d20 := (p0[0]-p2[0])*(p0[0]-p2[0]) + (p0[1]-p2[1])*(p0[1]-p2[1])
+			if d01 >= d12 && d01 >= d20 {
+				m := [2]float32{0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])}
+				b.addTriangleDepth(p0, m, p2, ext0, false, ext2, style, depth+1)
+				b.addTriangleDepth(m, p1, p2, ext0, ext1, false, style, depth+1)
+				return
+			}
+			if d12 >= d20 {
+				m := [2]float32{0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])}
+				b.addTriangleDepth(p0, p1, m, ext0, ext1, false, style, depth+1)
+				b.addTriangleDepth(p0, m, p2, false, ext1, ext2, style, depth+1)
+				return
+			}
+			m := [2]float32{0.5 * (p2[0] + p0[0]), 0.5 * (p2[1] + p0[1])}
+			b.addTriangleDepth(p0, p1, m, ext0, false, ext2, style, depth+1)
+			b.addTriangleDepth(m, p1, p2, false, ext1, ext2, style, depth+1)
+			return
 		}
-		if opaque {
-			return 0.0
-		}
-		if pa[1] < pb[1] || (pa[1] == pb[1] && pa[0] < pb[0]) {
-			return -1.0
-		}
-		return -2.0
 	}
+	c := style.rgba
+	opaque := style.opaque
 	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		p0[0]-minX, p0[1]-minY, p1[0]-minX, p1[1]-minY, p2[0]-minX, p2[1]-minY,
 		c[0], c[1], c[2], c[3],
-		edgeMode(ext0, p0, p1), edgeMode(ext1, p1, p2), edgeMode(ext2, p2, p0),
+		triEdgeMode(ext0, opaque, p0, p1), triEdgeMode(ext1, opaque, p1, p2), triEdgeMode(ext2, opaque, p2, p0),
 	)
 }
 
@@ -301,20 +369,6 @@ func (b *TriBatch) Draw(p *ui.Painter) {
 	if len(b.Quads) > 0 {
 		getGPUTriShader().DrawInstances(p, shader.Instances{Rects: b.Quads, Data: b.data, Stride: triInstanceStride}, shader.Options{})
 	}
-}
-
-func appendTriBatchCmd(cmds *[]DrawCmd, tmp *TriBatch) {
-	if len(tmp.Quads) == 0 {
-		return
-	}
-	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdTriBatch {
-		prev := (*cmds)[n-1].Tris
-		prev.Quads = append(prev.Quads, tmp.Quads...)
-		prev.data = append(prev.data, tmp.data...)
-		return
-	}
-	cp := *tmp
-	*cmds = append(*cmds, DrawCmd{Kind: CmdTriBatch, Tris: &cp})
 }
 
 func appendTriGradBatchCmd(cmds *[]DrawCmd, tmp TriBatch, grad GradSpec) {
@@ -482,11 +536,20 @@ func bridgeHoleIntoContour(outer [][2]float32, outerExt []bool, hole [][2]float3
 	return combined, edgeExt, true
 }
 
-func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col ui.Color) bool {
-	return triangulateRingWithFlagsInto(dst, ring, nil, col)
+type triScratch struct {
+	idx     []int
+	edgeExt []bool
 }
 
-func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt []bool, col ui.Color) bool {
+var triScratchPool = sync.Pool{
+	New: func() any { return &triScratch{} },
+}
+
+func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col ui.Color) bool {
+	return triangulateRingWithFlagsInto(dst, ring, nil, makeTriStyle(col))
+}
+
+func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt []bool, style triStyle) bool {
 	n := len(ring)
 	if n < 3 {
 		return true
@@ -496,7 +559,7 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 		if len(initEdgeExt) == 3 {
 			e0, e1, e2 = initEdgeExt[0], initEdgeExt[1], initEdgeExt[2]
 		}
-		dst.addTriangle(ring[0], ring[1], ring[2], e0, e1, e2, col)
+		dst.addTriangle(ring[0], ring[1], ring[2], e0, e1, e2, style)
 		return true
 	}
 	area2 := ringSignedArea2(ring)
@@ -509,24 +572,46 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 			p1, p3 = p3, p1
 		}
 		if cross2D(p0, p1, p2) >= 0 && cross2D(p1, p2, p3) >= 0 && cross2D(p2, p3, p0) >= 0 && cross2D(p3, p0, p1) >= 0 {
-			dst.addTriangle(p0, p1, p2, true, true, false, col)
-			dst.addTriangle(p0, p2, p3, false, true, true, col)
+			dst.addTriangle(p0, p1, p2, true, true, false, style)
+			dst.addTriangle(p0, p2, p3, false, true, true, style)
 			return true
 		}
 	}
 
-	idx := make([]int, n)
-	edgeExt := makeAllTrue(n)
+	dst.reserve(n - 2)
+	sc := triScratchPool.Get().(*triScratch)
+	if cap(sc.idx) < n {
+		sc.idx = make([]int, n)
+	} else {
+		sc.idx = sc.idx[:n]
+	}
+	if cap(sc.edgeExt) < n {
+		sc.edgeExt = make([]bool, n)
+	} else {
+		sc.edgeExt = sc.edgeExt[:n]
+	}
+	idx := sc.idx
+	edgeExt := sc.edgeExt
+	defer func() {
+		if cap(sc.idx) <= 4096 && cap(sc.edgeExt) <= 4096 {
+			triScratchPool.Put(sc)
+		}
+	}()
+
 	for i := range n {
 		if area2 > 0 {
 			idx[i] = i
 			if len(initEdgeExt) == n {
 				edgeExt[i] = initEdgeExt[i]
+			} else {
+				edgeExt[i] = true
 			}
 		} else {
 			idx[i] = n - 1 - i
 			if len(initEdgeExt) == n {
 				edgeExt[i] = initEdgeExt[(n-2-i+n)%n]
+			} else {
+				edgeExt[i] = true
 			}
 		}
 	}
@@ -544,7 +629,10 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 	}
 
 	for guard := m * 3; m > 3 && guard > 0; guard-- {
-		earFound, bestRelaxIdx, bestRelaxCr := false, -1, float32(-1)
+		bestEarIdx, bestEarPrev, bestEarNext := -1, 0, 0
+		bestEarArea := float32(math.MaxFloat32)
+		bestRelaxIdx, bestRelaxCr := -1, float32(-1)
+		removedCollinear := false
 		for i := range m {
 			prev, next := (i-1+m)%m, (i+1)%m
 			pa, pb, pc := ring[idx[prev]], ring[idx[i]], ring[idx[next]]
@@ -552,7 +640,7 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 			if cr <= 1e-5 {
 				if cr >= -1e-5 && edgeExt[prev] && edgeExt[i] && (pb[0]-pa[0])*(pc[0]-pb[0])+(pb[1]-pa[1])*(pc[1]-pb[1]) > 0 {
 					removeVert(i, prev, true)
-					earFound = true
+					removedCollinear = true
 					break
 				}
 				continue
@@ -561,6 +649,10 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 				bestRelaxCr, bestRelaxIdx = cr, i
 			}
 			tb := ringBBox{min(pa[0], pb[0], pc[0]), min(pa[1], pb[1], pc[1]), max(pa[0], pb[0], pc[0]), max(pa[1], pb[1], pc[1])}
+			earArea := (tb.maxX - tb.minX + 3) * (tb.maxY - tb.minY + 3)
+			if earArea >= bestEarArea {
+				continue
+			}
 			hasInside := false
 			for j := range m {
 				if j == prev || j == i || j == next {
@@ -575,28 +667,34 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 			if hasInside {
 				continue
 			}
-			dst.addTriangle(pa, pb, pc, edgeExt[prev], edgeExt[i], false, col)
-			removeVert(i, prev, false)
-			earFound = true
-			break
+			bestEarArea = earArea
+			bestEarIdx, bestEarPrev, bestEarNext = i, prev, next
 		}
-		if !earFound {
+		if removedCollinear {
+			continue
+		}
+		if bestEarIdx >= 0 {
+			pa, pb, pc := ring[idx[bestEarPrev]], ring[idx[bestEarIdx]], ring[idx[bestEarNext]]
+			dst.addTriangle(pa, pb, pc, edgeExt[bestEarPrev], edgeExt[bestEarIdx], false, style)
+			removeVert(bestEarIdx, bestEarPrev, false)
+		} else {
 			i := max(0, bestRelaxIdx)
 			prev, next := (i-1+m)%m, (i+1)%m
-			dst.addTriangle(ring[idx[prev]], ring[idx[i]], ring[idx[next]], edgeExt[prev], edgeExt[i], false, col)
+			dst.addTriangle(ring[idx[prev]], ring[idx[i]], ring[idx[next]], edgeExt[prev], edgeExt[i], false, style)
 			removeVert(i, prev, false)
 		}
 	}
 	if m == 3 {
-		dst.addTriangle(ring[idx[0]], ring[idx[1]], ring[idx[2]], edgeExt[0], edgeExt[1], edgeExt[2], col)
+		dst.addTriangle(ring[idx[0]], ring[idx[1]], ring[idx[2]], edgeExt[0], edgeExt[1], edgeExt[2], style)
 	}
 	return true
 }
 
 func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col ui.Color, evenOdd bool) bool {
+	style := makeTriStyle(col)
 	if len(rawRings) <= 1 {
 		if len(rawRings) == 1 {
-			return TriangulateRingInto(dst, rawRings[0], col)
+			return triangulateRingWithFlagsInto(dst, rawRings[0], nil, style)
 		}
 		return true
 	}
@@ -616,14 +714,14 @@ func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col ui.Color, 
 	}
 	if len(metas) <= 1 {
 		if len(metas) == 1 {
-			return TriangulateRingInto(dst, metas[0].pts, col)
+			return triangulateRingWithFlagsInto(dst, metas[0].pts, nil, style)
 		}
 		return true
 	}
 
 	triAll := func() bool {
 		for _, m := range metas {
-			TriangulateRingInto(dst, m.pts, col)
+			triangulateRingWithFlagsInto(dst, m.pts, nil, style)
 		}
 		return true
 	}
@@ -683,7 +781,7 @@ func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col ui.Color, 
 		}
 		holes := holesByParent[i]
 		if len(holes) == 0 {
-			TriangulateRingInto(dst, metas[i].pts, col)
+			triangulateRingWithFlagsInto(dst, metas[i].pts, nil, style)
 			continue
 		}
 		outer := metas[i].pts
@@ -695,20 +793,45 @@ func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col ui.Color, 
 		for _, hi := range holes {
 			outer, outerExt, _ = bridgeHoleIntoContour(outer, outerExt, metas[hi].pts)
 		}
-		triangulateRingWithFlagsInto(dst, outer, outerExt, col)
+		triangulateRingWithFlagsInto(dst, outer, outerExt, style)
 	}
 	return true
+}
+
+func estimateRingTris(rings [][][2]float32) int {
+	est := 0
+	for _, r := range rings {
+		if len(r) >= 3 {
+			est += len(r) - 2
+		}
+	}
+	return est
 }
 
 func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col ui.Color, evenOdd bool) bool {
 	if len(rings) == 0 {
 		return true
 	}
-	var tmp TriBatch
-	if !TriangulateRingsInto(&tmp, rings, col, evenOdd) {
+	est := estimateRingTris(rings)
+	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdTriBatch {
+		dst := (*cmds)[n-1].Tris
+		prevQ, prevD := len(dst.Quads), len(dst.data)
+		dst.reserve(est)
+		if !TriangulateRingsInto(dst, rings, col, evenOdd) {
+			dst.Quads = dst.Quads[:prevQ]
+			dst.data = dst.data[:prevD]
+			return false
+		}
+		return true
+	}
+	dst := &TriBatch{}
+	dst.reserve(est)
+	if !TriangulateRingsInto(dst, rings, col, evenOdd) {
 		return false
 	}
-	appendTriBatchCmd(cmds, &tmp)
+	if len(dst.Quads) > 0 {
+		*cmds = append(*cmds, DrawCmd{Kind: CmdTriBatch, Tris: dst})
+	}
 	return true
 }
 
@@ -720,6 +843,7 @@ func TryEmitGPUFillRingsGrad(cmds *[]DrawCmd, rings [][][2]float32, grad GradSpe
 		return true
 	}
 	var tmp TriBatch
+	tmp.reserve(estimateRingTris(rings))
 	if !TriangulateRingsInto(&tmp, rings, gradDummyColor(grad), evenOdd) {
 		return false
 	}

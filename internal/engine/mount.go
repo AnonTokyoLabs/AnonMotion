@@ -5,37 +5,53 @@ import (
 	"math"
 	"strings"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 )
 
 var (
-	keyZIndex        = engine.InternKey("zIndex")
-	keyFill          = engine.InternKey("fill")
-	keyFillWidth     = engine.InternKey("fillWidth")
-	keyFillHeight    = engine.InternKey("fillHeight")
-	keyAbsolute      = engine.InternKey("absolute")
-	keyTop           = engine.InternKey("top")
-	keyRight         = engine.InternKey("right")
-	keyBottom        = engine.InternKey("bottom")
-	keyLeft          = engine.InternKey("left")
-	keyMargin        = engine.InternKey("margin")
-	keyM             = engine.InternKey("m")
-	keyW             = engine.InternKey("w")
-	keyH             = engine.InternKey("h")
-	keySize          = engine.InternKey("size")
-	keyWidthPercent  = engine.InternKey("widthPercent")
-	keyHeightPercent = engine.InternKey("heightPercent")
-	keyGap           = engine.InternKey("gap")
-	keyPadding       = engine.InternKey("padding")
-	keyP             = engine.InternKey("p")
-	keyAlign         = engine.InternKey("align")
-	keyAlignItems    = engine.InternKey("alignItems")
-	keyJustify       = engine.InternKey("justify")
+	keyZIndex            = engine.InternKey("zIndex")
+	keyFill              = engine.InternKey("fill")
+	keyFillWidth         = engine.InternKey("fillWidth")
+	keyFillHeight        = engine.InternKey("fillHeight")
+	keyAbsolute          = engine.InternKey("absolute")
+	keyTop               = engine.InternKey("top")
+	keyRight             = engine.InternKey("right")
+	keyBottom            = engine.InternKey("bottom")
+	keyLeft              = engine.InternKey("left")
+	keyMargin            = engine.InternKey("margin")
+	keyM                 = engine.InternKey("m")
+	keyW                 = engine.InternKey("w")
+	keyH                 = engine.InternKey("h")
+	keySize              = engine.InternKey("size")
+	keyWidthPercent      = engine.InternKey("widthPercent")
+	keyHeightPercent     = engine.InternKey("heightPercent")
+	keyGap               = engine.InternKey("gap")
+	keyPadding           = engine.InternKey("padding")
+	keyP                 = engine.InternKey("p")
+	keyAlign             = engine.InternKey("align")
+	keyAlignItems        = engine.InternKey("alignItems")
+	keyJustify           = engine.InternKey("justify")
+	keyOpacity           = engine.InternKey("opacity")
+	keyContentTransition = engine.InternKey("contentTransition")
 )
+
+func isInvisibleStatic(r *engine.Realm, propsObj *engine.Object) bool {
+	if propsObj == nil {
+		return false
+	}
+	op, ok := propFloat(r, propsObj, keyOpacity)
+	if !ok || op > 0 {
+		return false
+	}
+	return !hasPropKey(r, propsObj, keyTransition) &&
+		!hasPropKey(r, propsObj, keyContentTransition) &&
+		!hasPropKey(r, propsObj, keyPose) &&
+		!hasPropKey(r, propsObj, keyMotion)
+}
 
 type siblingStack struct {
 	band       int
@@ -383,15 +399,21 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		return vm.mountPrecompTag(r, tag, propsObj, childrenVal)
 	}
 
-	effectsChain, err := collectEffectsProp(vm, propsObj)
-	if err != nil {
-		return err
-	}
 	overlayFill := vm.shouldOverlayFill(r, propsObj)
 	isAbs := overlayFill || (propsObj != nil && propBoolOr(r, propsObj, "absolute", false))
 	userZ, hasUserZ := 0, false
 	if propsObj != nil {
 		userZ, hasUserZ = propInt(r, propsObj, keyZIndex)
+	}
+	if isAbs && isInvisibleStatic(r, propsObj) {
+		el := ui.Box(vm.ctxWithKey(r, keyVal)).Absolute().Width(0).Height(0)
+		vm.assignSiblingZ(el, userZ, hasUserZ, true)
+		return nil
+	}
+
+	effectsChain, err := collectEffectsProp(vm, propsObj)
+	if err != nil {
+		return err
 	}
 
 	mountInner := func(innerCtx *ui.Context, singleEffect *ui.Effect, wrapped, fillW, fillH bool) error {
@@ -696,13 +718,18 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 	if vm.audioOnly || vm.precompOut != nil {
 		return vm.mountValue(childrenVal)
 	}
-	effectsChain, err := collectEffectsProp(vm, propsObj)
-	if err != nil {
-		return err
-	}
 	userZ, hasUserZ := 0, false
 	if propsObj != nil {
 		userZ, hasUserZ = propInt(r, propsObj, keyZIndex)
+	}
+	if isInvisibleStatic(r, propsObj) {
+		el := render.Layer(vm.ctxWithKey(r, keyVal))
+		vm.assignSiblingZ(el, userZ, hasUserZ, true)
+		return nil
+	}
+	effectsChain, err := collectEffectsProp(vm, propsObj)
+	if err != nil {
+		return err
 	}
 	isStage := !hasExplicitFlexLayoutProps(r, propsObj)
 	var mountLayered func(idx int, curCtx *ui.Context) error
