@@ -1,4 +1,5 @@
 // MV-style backdrops: night gradient + drifting bokeh + hand-drawn chain-link fence + floor light.
+import { Path2D } from "@anonmotion/canvas";
 import { hs, hr, wobble, clamp, type Ctx } from "./sketch";
 import { W, H } from "./timing";
 
@@ -88,9 +89,61 @@ export function drawBG(ctx: Ctx, t: number, pal: Palette, o: BGOpts = {}) {
   if ((o.fence ?? 0) > 0) fence(ctx, pal.fence ?? "#07061C", o.fence ?? 0, o.b ?? 0, o.wire ?? true);
 }
 
+interface FenceCacheEntry {
+  b: number;
+  main: Path2D;
+  wires: Path2D | null;
+  barbs: Path2D | null;
+}
+
+let fenceCacheWire: FenceCacheEntry | null = null;
+let fenceCacheNoWire: FenceCacheEntry | null = null;
+
+function buildFenceCache(b: number, wire: boolean): FenceCacheEntry {
+  const gap = 74;
+  const y0 = wire ? 120 : -40, y1 = H * 0.8 + 10;
+  const span = y1 - y0;
+  const main = new Path2D();
+  let k = 0;
+  for (let x = -span; x < W + span; x += gap, k++) {
+    for (let d = 0; d < 2; d++) {
+      const dir = d === 0 ? 1 : -1;
+      const pts = wobble([[x, y0], [x + dir * span, y1]], k * 7 + (dir > 0 ? 0 : 3) + b * 0.37, 2.4, 40);
+      main.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) main.lineTo(pts[i][0], pts[i][1]);
+    }
+  }
+  let wires: Path2D | null = null;
+  let barbs: Path2D | null = null;
+  if (wire) {
+    wires = new Path2D();
+    barbs = new Path2D();
+    const ys = [118, 64, 18];
+    for (let yi = 0; yi < ys.length; yi++) {
+      const yy = ys[yi];
+      const pts = wobble([[-20, yy], [W + 20, yy + 6]], yy + b * 0.3, 3, 60);
+      wires.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) wires.lineTo(pts[i][0], pts[i][1]);
+      for (let x = 40; x < W; x += 140) {
+        const jj = hr(-8, 8, x, yy);
+        barbs.moveTo(x - 10 + jj, yy - 10);
+        barbs.lineTo(x + 10 + jj, yy + 10);
+        barbs.moveTo(x + 10 + jj, yy - 10);
+        barbs.lineTo(x - 10 + jj, yy + 10);
+      }
+    }
+  }
+  return { b, main, wires, barbs };
+}
+
 /** Hand-drawn diamond chain-link fence (wobbly wires that boil at 12 fps). */
 export function fence(ctx: Ctx, color: string, alpha: number, b: number, wire = true) {
-  const gap = 74;
+  let entry = wire ? fenceCacheWire : fenceCacheNoWire;
+  if (!entry || entry.b !== b) {
+    entry = buildFenceCache(b, wire);
+    if (wire) fenceCacheWire = entry;
+    else fenceCacheNoWire = entry;
+  }
   const y0 = wire ? 120 : -40, y1 = H * 0.8 + 10;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -100,41 +153,16 @@ export function fence(ctx: Ctx, color: string, alpha: number, b: number, wire = 
   ctx.beginPath();
   ctx.rect(0, y0, W, y1 - y0);
   ctx.clip();
-  const span = y1 - y0;
-  let k = 0;
-  for (let x = -span; x < W + span; x += gap, k++) {
-    for (const dir of [1, -1]) {
-      const pts = wobble([[x, y0], [x + dir * span, y1]], k * 7 + (dir > 0 ? 0 : 3) + b * 0.37, 2.4, 40);
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.stroke();
-    }
-  }
+  ctx.stroke(entry.main);
   ctx.restore();
   if (wire) {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineWidth = 7;
-    for (const yy of [118, 64, 18]) {
-      const pts = wobble([[-20, yy], [W + 20, yy + 6]], yy + b * 0.3, 3, 60);
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0], pts[0][1]);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-      ctx.stroke();
-      ctx.lineWidth = 3.5;
-      for (let x = 40; x < W; x += 140) {
-        const jj = hr(-8, 8, x, yy);
-        ctx.beginPath();
-        ctx.moveTo(x - 10 + jj, yy - 10);
-        ctx.lineTo(x + 10 + jj, yy + 10);
-        ctx.moveTo(x + 10 + jj, yy - 10);
-        ctx.lineTo(x - 10 + jj, yy + 10);
-        ctx.stroke();
-      }
-      ctx.lineWidth = 7;
-    }
+    ctx.stroke(entry.wires!);
+    ctx.lineWidth = 3.5;
+    ctx.stroke(entry.barbs!);
     ctx.restore();
   }
 }

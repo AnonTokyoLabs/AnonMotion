@@ -58,13 +58,41 @@ export interface StrokeOpts {
   progress?: number; closed?: boolean; alpha?: number; step?: number; b?: number;
 }
 
+const wobbleLineCache = new Map<string, P2[]>();
+
 /** Displace a polyline perpendicular to itself with smooth seeded noise. */
 export function wobble(pts: P2[], seed: number, amp: number, step = 16, closed = false): P2[] {
-  const src = closed ? [...pts, pts[0]] : pts;
+  const lenPts = pts.length;
+  if (lenPts === 2 && !closed) {
+    const a = pts[0], b = pts[1];
+    const ax = a[0], ay = a[1], bx = b[0], by = b[1];
+    const key = ax + "|" + ay + "|" + bx + "|" + by + "|" + seed + "|" + amp + "|" + step;
+    const cached = wobbleLineCache.get(key);
+    if (cached !== undefined) return cached;
+    const dx = bx - ax, dy = by - ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    const n = Math.max(1, Math.ceil(len / step));
+    const seedX = seed * 3.17, seedY = seed * 1.31;
+    const out: P2[] = new Array(n + 1);
+    for (let k = 0; k < n; k++) {
+      const t = k / n;
+      const o = noise2D(7, len * t * 0.012 + seedX, seedY) * amp;
+      out[k] = [ax + dx * t + nx * o, ay + dy * t + ny * o];
+    }
+    const oLast = noise2D(7, len * 0.012 + seedX, seedY) * amp;
+    out[n] = [bx, by + oLast * 0.3];
+    if (wobbleLineCache.size > 512) wobbleLineCache.clear();
+    wobbleLineCache.set(key, out);
+    return out;
+  }
+  const segCount = closed ? lenPts : lenPts - 1;
   const out: P2[] = [];
+  const seedX = seed * 3.17, seedY = seed * 1.31;
   let s = 0;
-  for (let i = 0; i < src.length - 1; i++) {
-    const [ax, ay] = src[i], [bx, by] = src[i + 1];
+  for (let i = 0; i < segCount; i++) {
+    const a = pts[i], b = pts[i + 1 < lenPts ? i + 1 : 0];
+    const ax = a[0], ay = a[1], bx = b[0], by = b[1];
     const dx = bx - ax, dy = by - ay;
     const len = Math.hypot(dx, dy) || 1;
     const nx = -dy / len, ny = dx / len;
@@ -72,13 +100,13 @@ export function wobble(pts: P2[], seed: number, amp: number, step = 16, closed =
     for (let k = 0; k < n; k++) {
       const t = k / n;
       const ss = s + len * t;
-      const o = noise2D(7, ss * 0.012 + seed * 3.17, seed * 1.31) * amp;
+      const o = noise2D(7, ss * 0.012 + seedX, seedY) * amp;
       out.push([ax + dx * t + nx * o, ay + dy * t + ny * o]);
     }
     s += len;
   }
-  const last = src[src.length - 1];
-  const o = noise2D(7, s * 0.012 + seed * 3.17, seed * 1.31) * amp;
+  const last = closed ? pts[0] : pts[lenPts - 1];
+  const o = noise2D(7, s * 0.012 + seedX, seedY) * amp;
   out.push([last[0], last[1] + o * 0.3]);
   return out;
 }
