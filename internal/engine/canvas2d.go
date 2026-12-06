@@ -1,0 +1,546 @@
+package engine
+
+import (
+	"errors"
+	"math"
+	"strings"
+
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/engine"
+	"github.com/egoist/mygo/ui"
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+)
+
+// Flat Float32Array command buffer opcodes shared with stdlib/canvas.ts.
+const (
+	c2dPushMat     = 1
+	c2dPopMat      = 2
+	c2dFillRRect   = 3
+	c2dStrokeRRect = 4
+	c2dFillPath    = 5
+	c2dStrokePath  = 6
+	c2dClipPath    = 7
+	c2dPopClip     = 8
+	c2dDrawText    = 9
+	c2dDrawImage   = 10
+	c2dClipRRect   = 11
+)
+
+func parseGPUGradSpec(raw any, alpha float64) (amcanvas.GradSpec, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return amcanvas.GradSpec{}, false
+	}
+	stops, _ := parseGradientStopsAlpha(m["stops"], alpha, false)
+	if len(stops) == 0 {
+		return amcanvas.GradSpec{}, false
+	}
+	gKind, _ := asString(m["__amGrad"])
+	f32 := func(k string) float32 { v, _ := asFloat(m[k]); return float32(v) }
+	switch gKind {
+	case "linear":
+		return amcanvas.GradSpec{Mode: amcanvas.GradLinear, X0: f32("x0"), Y0: f32("y0"), X1: f32("x1"), Y1: f32("y1"), Stops: stops}, true
+	case "radial":
+		return amcanvas.GradSpec{Mode: amcanvas.GradRadial, X0: f32("x0"), Y0: f32("y0"), X1: f32("x1"), Y1: f32("y1"), R0: f32("r0"), R1: f32("r1"), Stops: stops}, true
+	case "conic":
+		return amcanvas.GradSpec{Mode: amcanvas.GradConic, X0: f32("x"), Y0: f32("y"), X1: f32("angle"), Stops: stops}, true
+	}
+	return amcanvas.GradSpec{}, false
+}
+
+func appendGradRectCmd(cmds *[]amcanvas.DrawCmd, g amcanvas.GradSpec, rect ui.Rect, rad float32) {
+	normCenter := func(cx, cy float32) ui.Point {
+		if (rect.W > 2 || rect.H > 2) && (cx < 0 || cx > 1 || cy < 0 || cy > 1) {
+			return ui.Point{X: (cx - rect.X) / max(rect.W, 1), Y: (cy - rect.Y) / max(rect.H, 1)}
+		}
+		return ui.Point{X: cx, Y: cy}
+	}
+	switch g.Mode {
+	case amcanvas.GradLinear:
+		ang := float32(math.Atan2(float64(g.X1-g.X0), float64(-(g.Y1-g.Y0))) * 180.0 / math.Pi)
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillGradRect, Rect: rect, Radius: rad, LinGrad: ui.LinearGradient{Angle: ang, Stops: g.Stops}})
+	case amcanvas.GradRadial:
+		stops := g.Stops
+		if g.R0 > 0 && g.R1 > g.R0 {
+			remapped := make([]ui.GradientStop, 0, len(stops)+1)
+			remapped = append(remapped, ui.GradientStop{At: 0, Color: stops[0].Color})
+			for _, st := range stops {
+				remapped = append(remapped, ui.GradientStop{At: (g.R0 + st.At*(g.R1-g.R0)) / g.R1, Color: st.Color})
+			}
+			stops = remapped
+		}
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRadialRect, Rect: rect, Radius: rad, RadGrad: ui.RadialGradient{Center: normCenter(g.X1, g.Y1), Radius: g.R1, Stops: stops}})
+	case amcanvas.GradConic:
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillConicRect, Rect: rect, Radius: rad, ConicGrad: ui.ConicGradient{Center: normCenter(g.X0, g.Y0), Angle: float32(float64(g.X1)*180.0/math.Pi) + 90, Stops: g.Stops}})
+	}
+}
+
+func normalizeRect(x, y, w, h float32) ui.Rect {
+	if w < 0 {
+		x, w = x+w, -w
+	}
+	if h < 0 {
+		y, h = y+h, -h
+	}
+	return ui.Rect{X: x, Y: y, W: w, H: h}
+}
+
+// recordCanvas2DCommands invokes the user's Canvas 2D draw(ctx) callback and
+// decodes its zero-copy Float32Array flat command buffer into GPU Painter commands.
+func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.DrawCmd, error) {
+	var cmds []amcanvas.DrawCmd
+	alive := true
+	defer func() { alive = false }()
+
+	commitFn := guardedVoid(&alive, "Canvas 2D context used after draw() callback returned", func(r *engine.Realm, args []engine.Value) error {
+		bufVal, objsVal := moejs.Arg(args, 0), moejs.Arg(args, 2)
+		n := int(argNum(r, args, 1, 0))
+		if n <= 0 || !bufVal.IsObject() {
+			return nil
+		}
+		rawElems, ok := bufVal.AsObject().TypedArrayElements()
+		data, ok2 := rawElems.([]float32)
+		if !ok || !ok2 {
+			return errors.New("Canvas 2D commit expects a Float32Array")
+		}
+		n = min(n, len(data))
+
+		var objsObj *engine.Object
+		if objsVal.IsObject() {
+			objsObj = objsVal.AsObject()
+		}
+		getObj := func(idx int) engine.Value {
+			if objsObj == nil || idx < 0 {
+				return moejs.Undefined()
+			}
+			v, err := objsObj.Get(r, engine.IndexKey(uint32(idx)), objsVal)
+			if err != nil {
+				return moejs.Undefined()
+			}
+			return v
+		}
+		appendShadow := func(shIdx int, rect ui.Rect, radius float32, alpha float64) {
+			shVal := getObj(shIdx)
+			if !shVal.IsObject() {
+				return
+			}
+			if rawSh, err := vm.rt.ToGo(shVal); err == nil {
+				if sm, ok := rawSh.(map[string]any); ok {
+					if ox, oy, blur, sc, ok := parseShadowMap(sm, alpha); ok && (blur > 0 || ox != 0 || oy != 0) {
+						cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdShadow, Rect: rect, Radius: radius, X0: ox, Y0: oy, Blur: blur, Color: sc})
+					}
+				}
+			}
+		}
+		resolvePathStream := func(svgIdx, start, end int) ([]float32, int, int) {
+			if svgIdx >= 0 {
+				s, _ := r.ToString(getObj(svgIdx))
+				st := amcanvas.ParseSVGPathToStream(s.GoString())
+				return st, 0, len(st)
+			}
+			return data, start, end
+		}
+		decodeClipPath := func(svgIdx, pc, end int, evenOdd bool) (*ui.Path, error) {
+			if svgIdx >= 0 {
+				s, _ := r.ToString(getObj(svgIdx))
+				base, err := vm.eng.assets.CachedPath(s.GoString())
+				if err != nil {
+					return nil, err
+				}
+				if evenOdd {
+					p := base.Trim(0, 1)
+					p.FillRule(ui.EvenOdd)
+					return p, nil
+				}
+				return base, nil
+			}
+			if end <= pc {
+				return nil, nil
+			}
+			p := &ui.Path{}
+			for i := pc; i < end; {
+				op := int(data[i])
+				i++
+				switch op {
+				case amcanvas.PathM:
+					if i+1 >= end {
+						i = end
+					} else {
+						p.MoveTo(data[i], data[i+1])
+						i += 2
+					}
+				case amcanvas.PathL:
+					if i+1 >= end {
+						i = end
+					} else {
+						p.LineTo(data[i], data[i+1])
+						i += 2
+					}
+				case amcanvas.PathQ:
+					if i+3 >= end {
+						i = end
+					} else {
+						p.QuadTo(data[i], data[i+1], data[i+2], data[i+3])
+						i += 4
+					}
+				case amcanvas.PathC:
+					if i+5 >= end {
+						i = end
+					} else {
+						p.CubeTo(data[i], data[i+1], data[i+2], data[i+3], data[i+4], data[i+5])
+						i += 6
+					}
+				case amcanvas.PathZ:
+					p.Close()
+				default:
+					i = end
+				}
+			}
+			if evenOdd {
+				p.FillRule(ui.EvenOdd)
+			}
+			return p, nil
+		}
+
+		if cap(cmds) < n/8 {
+			cmds = make([]amcanvas.DrawCmd, 0, n/8)
+		}
+		pc := 0
+		need := func(k int) bool {
+			if pc+k > n {
+				pc = n
+				return false
+			}
+			return true
+		}
+
+		for pc < n {
+			op := int(data[pc])
+			pc++
+			switch op {
+			case c2dPushMat:
+				if !need(6) {
+					break
+				}
+				cmds = append(cmds, amcanvas.DrawCmd{
+					Kind: amcanvas.CmdPushTransform,
+					Transform: amcanvas.AffineMatrixToTransform(
+						float64(data[pc]), float64(data[pc+1]), float64(data[pc+2]),
+						float64(data[pc+3]), float64(data[pc+4]), float64(data[pc+5]),
+					),
+				})
+				pc += 6
+
+			case c2dPopMat:
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPopTransform})
+
+			case c2dFillRRect:
+				if !need(12) {
+					break
+				}
+				rect := normalizeRect(data[pc], data[pc+1], data[pc+2], data[pc+3])
+				rad, styleIdx := data[pc+4], int(data[pc+5])
+				cr, cg, cb, ca, alpha, shIdx := data[pc+6], data[pc+7], data[pc+8], data[pc+9], float64(data[pc+10]), int(data[pc+11])
+				pc += 12
+				if rect.W <= 0 || rect.H <= 0 || alpha <= 0 {
+					continue
+				}
+				appendShadow(shIdx, rect, rad, alpha)
+				if styleIdx < 0 {
+					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+				} else {
+					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
+					if cs, ok := rawStyle.(string); ok {
+						if col, err := parseColor(cs); err == nil {
+							cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: scaleColorAlpha(col, alpha)})
+						}
+					} else if g, ok := parseGPUGradSpec(rawStyle, alpha); ok {
+						appendGradRectCmd(&cmds, g, rect, rad)
+					}
+				}
+
+			case c2dStrokeRRect:
+				if !need(11) {
+					break
+				}
+				rect := normalizeRect(data[pc], data[pc+1], data[pc+2], data[pc+3])
+				rad, lw := data[pc+4], data[pc+5]
+				cr, cg, cb, ca, alpha := data[pc+6], data[pc+7], data[pc+8], data[pc+9], float64(data[pc+10])
+				pc += 11
+				if rect.W <= 0 || rect.H <= 0 || lw <= 0 || alpha <= 0 {
+					continue
+				}
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdStrokeRect, Rect: rect, Radius: rad, Width: lw, Color: ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+
+			case c2dFillPath:
+				if !need(10) {
+					break
+				}
+				evenOdd, styleIdx := data[pc] != 0, int(data[pc+1])
+				cr, cg, cb, ca, alpha, shIdx, svgIdx, pCount := data[pc+2], data[pc+3], data[pc+4], data[pc+5], float64(data[pc+6]), int(data[pc+7]), int(data[pc+8]), int(data[pc+9])
+				pc += 10
+				pathEnd := min(pc+pCount, n)
+				stream, s0, s1 := resolvePathStream(svgIdx, pc, pathEnd)
+				pc = pathEnd
+				if alpha <= 0 || s1 <= s0 {
+					continue
+				}
+				rings := amcanvas.FlattenFillRings(stream, s0, s1)
+				if len(rings) == 0 {
+					continue
+				}
+				if shIdx >= 0 {
+					appendShadow(shIdx, amcanvas.RingsBounds(rings), 0, alpha)
+				}
+				if styleIdx < 0 {
+					amcanvas.TryEmitGPUFillRings(&cmds, rings, ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)), evenOdd)
+				} else {
+					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
+					if cs, ok := rawStyle.(string); ok {
+						if solid, err := parseColor(cs); err == nil {
+							amcanvas.TryEmitGPUFillRings(&cmds, rings, scaleColorAlpha(solid, alpha), evenOdd)
+						}
+					} else if grad, ok := parseGPUGradSpec(rawStyle, alpha); ok {
+						amcanvas.TryEmitGPUFillRingsGrad(&cmds, rings, grad, evenOdd)
+					}
+				}
+
+			case c2dStrokePath:
+				if !need(14) {
+					break
+				}
+				lw, capCode, joinCode, miter := data[pc], int(data[pc+1]), int(data[pc+2]), data[pc+3]
+				dashIdx, dashOff, styleIdx := int(data[pc+4]), data[pc+5], int(data[pc+6])
+				cr, cg, cb, ca, alpha, svgIdx, pCount := data[pc+7], data[pc+8], data[pc+9], data[pc+10], float64(data[pc+11]), int(data[pc+12]), int(data[pc+13])
+				pc += 14
+				pathEnd := min(pc+pCount, n)
+				stream, s0, s1 := resolvePathStream(svgIdx, pc, pathEnd)
+				pc = pathEnd
+				if lw <= 0 || alpha <= 0 || s1 <= s0 {
+					continue
+				}
+				var dashLens []float32
+				if dashIdx >= 0 {
+					if rawDash, err := vm.rt.ToGo(getObj(dashIdx)); err == nil {
+						if ds, ok := rawDash.([]any); ok {
+							for _, d := range ds {
+								if fv, ok := asFloat(d); ok && fv >= 0 {
+									dashLens = append(dashLens, float32(fv))
+								}
+							}
+						}
+					}
+				}
+				polys := amcanvas.FlattenStrokePolys(stream, s0, s1)
+				if len(dashLens) > 0 {
+					polys = amcanvas.DashPolys(polys, dashLens, dashOff)
+				}
+				if len(polys) == 0 {
+					continue
+				}
+				emitSolidStroke := func(col ui.Color) {
+					if col.SRGB().A == 255 && lw <= 3.5 && capCode == 1 && joinCode == 1 {
+						amcanvas.EmitGPUStrokePolys(&cmds, polys, lw, col)
+					} else {
+						amcanvas.TryEmitGPUStrokeRibbon(&cmds, polys, lw, capCode, joinCode, miter, col)
+					}
+				}
+				if styleIdx < 0 {
+					emitSolidStroke(ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)))
+				} else {
+					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
+					if cs, ok := rawStyle.(string); ok {
+						if solid, err := parseColor(cs); err == nil {
+							emitSolidStroke(scaleColorAlpha(solid, alpha))
+						}
+					} else if grad, ok := parseGPUGradSpec(rawStyle, alpha); ok {
+						amcanvas.TryEmitGPUStrokeRibbonGrad(&cmds, polys, lw, capCode, joinCode, miter, grad)
+					}
+				}
+
+			case c2dClipPath:
+				if !need(3) {
+					break
+				}
+				evenOdd, svgIdx, pCount := data[pc] != 0, int(data[pc+1]), int(data[pc+2])
+				pc += 3
+				pathEnd := min(pc+pCount, n)
+				if svgIdx < 0 && pCount > 0 {
+					if rClip, ok := amcanvas.DetectAxisAlignedRect(amcanvas.FlattenFillRings(data, pc, pathEnd)); ok {
+						cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClip, Rect: rClip})
+						pc = pathEnd
+						continue
+					}
+				}
+				p, err := decodeClipPath(svgIdx, pc, pathEnd, evenOdd)
+				pc = pathEnd
+				if err != nil {
+					return err
+				}
+				if p != nil {
+					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClipPath, Path: p})
+				}
+
+			case c2dClipRRect:
+				if !need(5) {
+					break
+				}
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClip, Rect: ui.Rect{X: data[pc], Y: data[pc+1], W: data[pc+2], H: data[pc+3]}, Radius: data[pc+4]})
+				pc += 5
+
+			case c2dPopClip:
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPopClip})
+
+			case c2dDrawText:
+				if !need(4) {
+					break
+				}
+				x, y, strIdx, optsIdx := data[pc], data[pc+1], int(data[pc+2]), int(data[pc+3])
+				pc += 4
+				strV, _ := r.ToString(getObj(strIdx))
+				rawOpts, err := vm.rt.ToGo(getObj(optsIdx))
+				if err != nil {
+					return err
+				}
+				m, _ := rawOpts.(map[string]any)
+				alpha := 1.0
+				if v, ok := asFloat(m["alpha"]); ok {
+					alpha = v
+				}
+				if alpha <= 0 {
+					continue
+				}
+				fontSize := float32(16)
+				if v, ok := asFloat(m["fontSize"]); ok && v > 0 {
+					fontSize = float32(v)
+				}
+				fontWeight := 400
+				if v, ok := asInt(m["fontWeight"]); ok && v > 0 {
+					fontWeight = v
+				}
+				italic, _ := m["italic"].(bool)
+				family, _ := asString(m["fontFamily"])
+				align := ui.Start
+				if aStr, ok := asString(m["align"]); ok {
+					if a, ok := parseAlign(aStr); ok && (a == ui.Center || a == ui.End) {
+						align = a
+					}
+				}
+				textStr := strV.GoString()
+				fm := amcanvas.FontLineMetricsCached(textStr, family, fontSize, fontWeight, italic)
+				yAdj := y
+				switch strings.ToLower(func() string { s, _ := asString(m["baseline"]); return s }()) {
+				case "top", "hanging":
+					if lead := fm.Baseline - fontSize*0.88; lead > 0 {
+						yAdj -= lead
+					}
+				case "middle":
+					yAdj -= fm.Baseline - fontSize*0.37
+				case "bottom", "ideographic":
+					yAdj -= fm.Baseline + fm.Descent
+				default:
+					yAdj -= fm.Baseline
+				}
+				cmd := amcanvas.DrawCmd{
+					Kind: amcanvas.CmdText, Text: textStr, X0: x, Y0: yAdj,
+					FontSize: fontSize, FontWeight: fontWeight, Italic: italic, FontFamily: family, Align: align,
+				}
+				if fillStr, ok := asString(m["fillColor"]); ok && fillStr != "" {
+					if fc, err := parseColor(fillStr); err == nil {
+						cmd.Color = scaleColorAlpha(fc, alpha)
+					}
+				} else if gm, ok := m["fillColor"].(map[string]any); ok {
+					if stops, _ := parseGradientStopsAlpha(gm["stops"], alpha, false); len(stops) > 0 {
+						cmd.Color = stops[0].Color
+					}
+				}
+				if strokeStr, ok := asString(m["strokeColor"]); ok && strokeStr != "" {
+					if sc, err := parseColor(strokeStr); err == nil {
+						cmd.StrokeCol, cmd.StrokeW, cmd.HasStroke = scaleColorAlpha(sc, alpha), 1, true
+						if sw, ok := asFloat(m["strokeWidth"]); ok && sw > 0 {
+							cmd.StrokeW = float32(sw)
+						}
+					}
+				}
+				if sh, ok := m["shadow"].(map[string]any); ok {
+					if ox, oy, bl, sc, ok := parseShadowMap(sh, alpha); ok {
+						cmd.ShadowX, cmd.ShadowY, cmd.ShadowBlur, cmd.ShadowCol, cmd.HasShadow = ox, oy, bl, sc, true
+					}
+				}
+				cmds = append(cmds, cmd)
+
+			case c2dDrawImage:
+				if !need(10) {
+					break
+				}
+				imgIdx := int(data[pc])
+				sx, sy, sw, sh := data[pc+1], data[pc+2], data[pc+3], data[pc+4]
+				dx, dy, dw, dh, alpha := data[pc+5], data[pc+6], data[pc+7], data[pc+8], data[pc+9]
+				pc += 10
+				if alpha <= 0 || sw <= 0 || sh <= 0 || dw == 0 || dh == 0 {
+					continue
+				}
+				kind, id, ok := extractAssetHandle(r, getObj(imgIdx))
+				if !ok {
+					continue
+				}
+				var bmp *ui.Bitmap
+				if kind == "image" {
+					bmp, _ = vm.eng.assets.Image(id)
+				} else if kind == "gif" {
+					if gc, found := vm.eng.assets.Gif(id); found {
+						sec := 0.0
+						if f, ok := vm.currentFrame(); ok {
+							fps := f.FPS
+							if fps <= 0 {
+								fps = 30
+							}
+							sec = float64(f.Index) / fps
+						}
+						bmp = gc.FrameAtSeconds(sec, true)
+					}
+				}
+				if bmp != nil {
+					cmds = append(cmds, amcanvas.DrawCmd{
+						Kind: amcanvas.CmdImageRegion, Bmp: bmp, Rect: ui.Rect{X: dx, Y: dy, W: dw, H: dh},
+						X0: sx, Y0: sy, X1: sw, Y1: sh, Color: ui.RGBA(255, 255, 255, alpha),
+					})
+				}
+
+			default:
+				pc = n
+			}
+		}
+		return nil
+	})
+
+	commitVal, err := vm.rt.FromGo(commitFn)
+	if err != nil {
+		return nil, err
+	}
+	r := vm.rt.Realm()
+	wrapperKey := engine.InternKey("__amWrapCanvas2D")
+	wrapperFn, err := r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
+	if err != nil || !engine.IsCallable(wrapperFn) {
+		if loadErr := ensureCanvas2DRuntime(vm.rt); loadErr != nil {
+			return nil, loadErr
+		}
+		wrapperFn, err = r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
+		if err != nil || !engine.IsCallable(wrapperFn) {
+			return nil, errors.New("anonmotion: __amWrapCanvas2D runtime helper not initialized")
+		}
+	}
+	ctx2d, err := vm.rt.CallFunction(wrapperFn, moejs.Undefined(), commitVal)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := vm.rt.CallFunction(drawFn, moejs.Undefined(), ctx2d); err != nil {
+		return nil, err
+	}
+	if flushFn, err := vm.rt.Get(ctx2d, "__flush"); err == nil && engine.IsCallable(flushFn) {
+		if _, err := vm.rt.CallFunction(flushFn, ctx2d); err != nil {
+			return nil, err
+		}
+	}
+	return cmds, nil
+}

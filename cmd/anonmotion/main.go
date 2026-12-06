@@ -1,0 +1,510 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"image/png"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime/pprof"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/studio"
+	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
+	"github.com/egoist/mygo/plugins/render"
+)
+
+func main() {
+	if engine.InitFFmpegProxy() {
+		return
+	}
+	log.SetFlags(0)
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	cmd, args := os.Args[1], os.Args[2:]
+	var err error
+	switch cmd {
+	case "render":
+		err = runRender(args)
+	case "still":
+		err = runStill(args)
+	case "preview", "studio":
+		err = runPreview(args)
+	case "list", "ls":
+		err = runList(args)
+	case "stdlib", "modules":
+		runStdlib()
+		return
+	case "init":
+		err = runInit(args)
+	case "-h", "--help", "help":
+		usage()
+		return
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
+		usage()
+		os.Exit(2)
+	}
+	if err != nil {
+		log.Fatalf("error: %v", err)
+	}
+}
+
+func usage() {
+	fmt.Print(`AnonMotion — Remotion-like video rendering engine powered by MyGo + MoeJS
+
+Usage:
+  anonmotion render  [flags] <entry.tsx>   Render composition to video (.mp4/.mov/.webm) or images (frames/%04d.png)
+  anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
+  anonmotion preview [flags] <entry.tsx>   Open native Studio preview window with hot reload
+  anonmotion list    <entry.tsx>           List compositions in a single file or defineProject() registry
+  anonmotion stdlib                        List built-in AnonMotion standard library modules & aliases
+  anonmotion init    <dir>                 Scaffold an engineered multi-file AnonMotion video project
+
+Common flags:
+  -id ID          Select composition id from a defineProject([...]) entry file
+  -props JSON     Override composition defaultProps (e.g. '{"title":"Hello"}')
+
+Render flags:
+  -o PATH         Output path (default "out.mp4"; supports .mp4/.mov/.webm/.gif/.webp/.wav/.mp3 or frames/%04d.png)
+  -frames RANGE   Optional frame range: START-END (inclusive, e.g. 60-180) or single frame N
+  -codec NAME     h264, hevc, prores, prores4444, vp9
+  -renderer NAME  auto, gpu, cpu (default "auto")
+  -workers N      Parallel frame workers (0 = auto)
+  -ffmpeg         Encode using async ffmpeg pipeline instead of system encoder
+  -hwenc MODE     Hardware encoder for -ffmpeg: auto, nvenc, qsv, amf, videotoolbox, none (default "auto")
+
+Still flags:
+  -frame N        Frame index to render (default 0)
+  -o PATH         Output PNG path (default "still.png")
+  -renderer NAME  auto, gpu, cpu (default "auto")
+
+Preview / Player flags:
+  -frame N        Initial frame (default 0)
+  -in N           Optional inFrame trim start (-1 = unset)
+  -out N          Optional outFrame trim end (-1 = unset)
+  -rate F         Playback rate multiplier, e.g. 0.5, 1, 2, -1 (default 1)
+  -autoplay       Auto-start playback (default true)
+  -loop           Loop playback within [in, out] (default true)
+  -muted          Start muted
+  -no-controls    Hide built-in transport controls
+`)
+}
+
+func bindCommonFlags(fs *flag.FlagSet) (compID, propsRaw *string) {
+	return fs.String("id", "", "composition id when loading a defineProject() entry"),
+		fs.String("props", "", "JSON object overriding defaultProps")
+}
+
+func parseEntryAndOpts(fs *flag.FlagSet, args []string, compID, propsRaw *string) (string, engine.Options, error) {
+	if err := fs.Parse(args); err != nil {
+		return "", engine.Options{}, err
+	}
+	if fs.NArg() != 1 {
+		return "", engine.Options{}, fmt.Errorf("%s expects exactly one entry script path", fs.Name())
+	}
+	props, err := parsePropsJSON(*propsRaw)
+	if err != nil {
+		return "", engine.Options{}, err
+	}
+	return fs.Arg(0), engine.Options{CompositionID: *compID, Props: props}, nil
+}
+
+func ensureParentDir(path string) error {
+	if dir := filepath.Dir(path); dir != "" && dir != "." {
+		return os.MkdirAll(dir, 0o755)
+	}
+	return nil
+}
+
+func runStdlib() {
+	fmt.Println("AnonMotion Built-in Standard Library Modules:")
+	for _, m := range stdlib.Modules {
+		if m.Internal {
+			continue
+		}
+		aliases := ""
+		if len(m.Aliases) > 0 {
+			aliases = "  [aliases: " + strings.Join(m.Aliases, ", ") + "]"
+		}
+		fmt.Printf("  %-26s %s%s\n", m.Canonical, m.Summary, aliases)
+	}
+}
+
+func runList(args []string) error {
+	if len(args) != 1 {
+		return fmt.Errorf("list expects exactly one entry script path")
+	}
+	specs, err := engine.ListCompositions(args[0])
+	if err != nil {
+		return err
+	}
+	for i, s := range specs {
+		fmt.Printf("%2d. %-24s %4dx%-4d  %2.0ffps  %3d frames (%.2fs)\n",
+			i+1, s.ID, s.Width, s.Height, s.FPS, s.Frames, float64(s.Frames)/max(s.FPS, 1))
+	}
+	return nil
+}
+
+func runRender(args []string) error {
+	fs := flag.NewFlagSet("render", flag.ExitOnError)
+	compID, propsRaw := bindCommonFlags(fs)
+	out := fs.String("o", "out.mp4", "output file (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3 or image pattern frames/%04d.png)")
+	framesRange := fs.String("frames", "", "optional frame range START-END (inclusive, e.g. 60-180) or single frame N")
+	codec := fs.String("codec", "", "video codec: h264, hevc, prores, prores4444, vp9")
+	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
+	workers := fs.Int("workers", 0, "parallel workers (0 = auto)")
+	useFFmpeg := fs.Bool("ffmpeg", false, "encode using async ffmpeg pipeline")
+	hwenc := fs.String("hwenc", "auto", "hardware encoder when using -ffmpeg: auto, nvenc, qsv, amf, videotoolbox, none")
+	cpuProf := fs.String("cpuprofile", "", "write CPU profile to file")
+
+	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
+	if err != nil {
+		return err
+	}
+	if *cpuProf != "" {
+		pf, err := os.Create(*cpuProf)
+		if err != nil {
+			return err
+		}
+		if err := pprof.StartCPUProfile(pf); err != nil {
+			pf.Close()
+			return err
+		}
+		defer func() { pprof.StopCPUProfile(); pf.Close() }()
+	}
+
+	loadStart := time.Now()
+	eng, err := engine.LoadFile(entry, engOpts)
+	if err != nil {
+		return err
+	}
+	loadDur := time.Since(loadStart)
+	comp, spec := eng.Composition(), eng.Spec()
+
+	fromFrame, toFrame, err := parseFrameRange(*framesRange, spec.Frames)
+	if err != nil {
+		return err
+	}
+	ro := render.Options{
+		Renderer: parseRenderer(*renderer), Codec: parseCodec(*codec),
+		Workers: *workers, From: fromFrame, To: toFrame,
+		Progress: func(p render.Progress) {
+			if p.Done%max(int(spec.FPS/2), 1) == 0 || p.Done == p.Frames {
+				rate := 0.0
+				if p.Elapsed > 0 {
+					rate = float64(p.Done) / p.Elapsed.Seconds()
+				}
+				fmt.Printf("\r[%s] %d/%d frames (%.1f fps)", p.Renderer, p.Done, p.Frames, rate)
+			}
+		},
+	}
+	hwencSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "hwenc" {
+			hwencSet = true
+		}
+	})
+	if *useFFmpeg || hwencSet {
+		ro.Encoder = render.FFmpeg
+	}
+	if err := ensureParentDir(*out); err != nil {
+		return err
+	}
+
+	var selectedEnc string
+	start := time.Now()
+	if strings.Contains(*out, "%") {
+		err = render.Images(context.Background(), comp, *out, ro)
+	} else {
+		err = eng.RenderVideoWithOptions(context.Background(), *out, engine.VideoEncodeOptions{
+			Options: ro, HWEncoder: *hwenc, SelectedEncoder: &selectedEnc,
+		})
+	}
+	fmt.Println()
+	if err != nil {
+		return err
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		return fmt.Errorf("JS error during render: %w", jsErr)
+	}
+	abs, _ := filepath.Abs(*out)
+	encInfo := ""
+	if selectedEnc != "" {
+		encInfo = ", encoder: " + selectedEnc
+	}
+	renderedCount := toFrame - fromFrame
+	if renderedCount <= 0 {
+		renderedCount = spec.Frames
+	}
+	fmt.Printf("Rendered %s (%s: %dx%d, %d frames @ %.0ffps%s) in %v (load/setup: %v)\n",
+		abs, spec.ID, spec.Width, spec.Height, renderedCount, spec.FPS, encInfo,
+		time.Since(start).Round(time.Millisecond), loadDur.Round(time.Millisecond))
+	return nil
+}
+
+func runStill(args []string) error {
+	fs := flag.NewFlagSet("still", flag.ExitOnError)
+	compID, propsRaw := bindCommonFlags(fs)
+	frameIdx := fs.Int("frame", 0, "frame index to render")
+	out := fs.String("o", "still.png", "output PNG path")
+	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
+
+	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
+	if err != nil {
+		return err
+	}
+	eng, err := engine.LoadFile(entry, engOpts)
+	if err != nil {
+		return err
+	}
+	img, err := render.Still(eng.Composition(), *frameIdx, render.Options{Renderer: parseRenderer(*renderer)})
+	if err != nil {
+		return err
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		return fmt.Errorf("JS error during still render: %w", jsErr)
+	}
+	if err := ensureParentDir(*out); err != nil {
+		return err
+	}
+	f, err := os.Create(*out)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		return err
+	}
+	abs, _ := filepath.Abs(*out)
+	fmt.Printf("Rendered %s frame %d -> %s (%dx%d)\n", eng.Spec().ID, *frameIdx, abs, img.Bounds().Dx(), img.Bounds().Dy())
+	return nil
+}
+
+func runPreview(args []string) error {
+	fs := flag.NewFlagSet("preview", flag.ExitOnError)
+	compID, propsRaw := bindCommonFlags(fs)
+	initFrame := fs.Int("frame", 0, "initial frame on mount")
+	inFrame := fs.Int("in", -1, "optional inFrame trim start (-1 = unset)")
+	outFrame := fs.Int("out", -1, "optional outFrame trim end (-1 = unset)")
+	rate := fs.Float64("rate", 1.0, "playback rate (-10..10, non-zero)")
+	autoPlay := fs.Bool("autoplay", true, "auto-start playback on open")
+	loop := fs.Bool("loop", true, "loop playback")
+	muted := fs.Bool("muted", false, "start muted")
+	noControls := fs.Bool("no-controls", false, "hide transport controls")
+
+	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
+	if err != nil {
+		return err
+	}
+	pOpts := studio.DefaultPlayerOptions()
+	pOpts.InitialFrame, pOpts.PlaybackRate = *initFrame, *rate
+	pOpts.AutoPlay, pOpts.Loop, pOpts.InitiallyMuted, pOpts.Controls = *autoPlay, *loop, *muted, !*noControls
+	if *inFrame >= 0 {
+		pOpts.InFrame = player.Int(*inFrame)
+	}
+	if *outFrame >= 0 {
+		pOpts.OutFrame = player.Int(*outFrame)
+	}
+	return studio.RunWithOptions(entry, studio.Options{Engine: engOpts, Player: pOpts})
+}
+
+func runInit(args []string) error {
+	dir := "."
+	if len(args) > 0 {
+		dir = args[0]
+	}
+	files := map[string]string{
+		"src/theme.ts": `export const theme = {
+  bg: "#0b1120",
+  surface: "#111827",
+  text: "#f8fafc",
+  muted: "#94a3b8",
+  accent: "#22d3ee",
+};
+`,
+		"src/cues.json": `{
+  "fps": 30,
+  "durationInFrames": 150,
+  "introDuration": 75,
+  "outroOverlap": -15,
+  "outroDuration": 90
+}
+`,
+		"src/audio.ts": `import type { AssetsLoader } from "@anonmotion/core";
+import cues from "./cues.json";
+
+export function buildSoundtrack(assets: AssetsLoader) {
+  return assets.track(cues.durationInFrames / cues.fps, (t) => {
+    t.chord(0, [261.63, 329.63, 392.0], { wave: "sine", duration: 2.2, gain: 0.16 });
+    t.pop(0.15, 580, 0.25);
+    t.whoosh(2.0, 0.35, 0.2);
+    t.sparkle(2.5, 0.2);
+  });
+}
+`,
+		"src/scenes/Intro.tsx": `import { useFrame } from "@anonmotion/core";
+import { Column, Text } from "@anonmotion/ui";
+import { spring, interpolate } from "@anonmotion/animation";
+import { Easing } from "@anonmotion/easing";
+import { glow } from "@anonmotion/effects";
+import { theme } from "../theme";
+
+export function Intro({ title }: { title: string }) {
+  const f = useFrame();
+  const s = spring({ preset: "bouncy" });
+  const subAlpha = interpolate(f.exact, [10, 24], [0, 1], { easing: Easing.out(Easing.cubic) });
+  return (
+    <Column fill align="center" justify="center" gap={12}>
+      <Text
+        fontSize={84}
+        bold
+        color={theme.text}
+        scale={0.7 + 0.3 * s}
+        effects={[glow({ radius: 14, intensity: 0.4, threshold: 0.5, color: theme.accent })]}
+      >
+        {title}
+      </Text>
+      <Text fontSize={24} color={theme.muted} opacity={subAlpha}>
+        Modular AnonMotion Film
+      </Text>
+    </Column>
+  );
+}
+`,
+		"src/index.tsx": `import { defineComposition, Layer, audio, useFrame } from "@anonmotion/core";
+import { Column, Text } from "@anonmotion/ui";
+import { interpolate } from "@anonmotion/animation";
+import { TransitionSeries, linearTiming, fade } from "@anonmotion/transitions";
+import { vignette } from "@anonmotion/effects";
+import { theme } from "./theme";
+import cues from "./cues.json";
+import { buildSoundtrack } from "./audio";
+import { Intro } from "./scenes/Intro";
+
+function Outro() {
+  const f = useFrame();
+  return (
+    <Column fill align="center" justify="center" opacity={interpolate(f.exact, [0, 15], [0, 1])}>
+      <Text fontSize={54} bold color={theme.accent}>Ready to Render</Text>
+    </Column>
+  );
+}
+
+export default defineComposition({
+  id: "my-film",
+  width: 1920,
+  height: 1080,
+  fps: cues.fps,
+  durationInFrames: cues.durationInFrames,
+  scale: 2,
+  dark: true,
+  background: theme.bg,
+  defaultProps: { title: "Hello AnonMotion" },
+  setup(assets) {
+    return { bgm: buildSoundtrack(assets) };
+  },
+  render(props, res) {
+    audio(res.bgm, { volume: 0.9 });
+    return (
+      <Layer effects={[vignette({ amount: 0.3, radius: 0.55, softness: 0.6 })]}>
+        <TransitionSeries>
+          <TransitionSeries.Sequence durationInFrames={cues.introDuration}>
+            <Intro title={props.title} />
+          </TransitionSeries.Sequence>
+          <TransitionSeries.Transition
+            presentation={fade()}
+            timing={linearTiming({ durationInFrames: Math.abs(cues.outroOverlap) })}
+          />
+          <TransitionSeries.Sequence durationInFrames={cues.outroDuration}>
+            <Outro />
+          </TransitionSeries.Sequence>
+        </TransitionSeries>
+      </Layer>
+    );
+  },
+});
+`,
+	}
+	for rel, content := range files {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := ensureParentDir(full); err != nil {
+			return err
+		}
+		if err := os.WriteFile(full, []byte(content), 0o644); err != nil {
+			return err
+		}
+	}
+	abs, _ := filepath.Abs(dir)
+	fmt.Printf("Scaffolded modular AnonMotion project in %s\n", abs)
+	return nil
+}
+
+func parseFrameRange(raw string, totalFrames int) (from, to int, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, totalFrames, nil
+	}
+	if aStr, bStr, ok := strings.Cut(raw, "-"); ok {
+		a, e1 := strconv.Atoi(strings.TrimSpace(aStr))
+		b, e2 := strconv.Atoi(strings.TrimSpace(bStr))
+		if e1 != nil || e2 != nil {
+			return 0, 0, fmt.Errorf("invalid -frames %q: expected START-END or N", raw)
+		}
+		a, b = max(0, a), min(b, totalFrames-1)
+		if a > b {
+			return 0, 0, fmt.Errorf("invalid -frames %q: start %d > end %d (total %d)", raw, a, b, totalFrames)
+		}
+		return a, b + 1, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid -frames %q: expected START-END or N", raw)
+	}
+	if n < 0 || n >= totalFrames {
+		return 0, 0, fmt.Errorf("invalid -frames %q: out of range [0, %d)", raw, totalFrames)
+	}
+	return n, n + 1, nil
+}
+
+func parsePropsJSON(raw string) (map[string]any, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(raw), &m); err != nil {
+		return nil, fmt.Errorf("parse -props JSON: %w", err)
+	}
+	return m, nil
+}
+
+var rendererMap = map[string]render.Renderer{"gpu": render.GPU, "cpu": render.CPU}
+var codecMap = map[string]render.Codec{
+	"h264": render.H264, "hevc": render.HEVC, "h265": render.HEVC,
+	"prores": render.ProRes, "prores4444": render.ProRes4444, "vp9": render.VP9,
+}
+
+func parseRenderer(s string) render.Renderer {
+	if r, ok := rendererMap[strings.ToLower(s)]; ok {
+		return r
+	}
+	return render.Auto
+}
+
+func parseCodec(s string) render.Codec {
+	if c, ok := codecMap[strings.ToLower(s)]; ok {
+		return c
+	}
+	return render.DefaultCodec
+}

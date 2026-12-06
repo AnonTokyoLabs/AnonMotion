@@ -1,0 +1,16 @@
+{
+  "assets": {
+    "banner": "SETUP:override-title:36",
+    "resolvedProps": {
+      "computedTag": "override-title:36",
+      "scaleFactor": 1,
+      "title": "override-title",
+      "trackDuration": 1.5
+    }
+  },
+  "fps": 24,
+  "frames": 36,
+  "height": 180,
+  "id": "meta-test",
+  "width": 320
+}

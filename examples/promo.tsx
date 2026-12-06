@@ -1,0 +1,235 @@
+import { defineComposition, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
+import { Column, Row, Box, Text, Spacer, Badge, Button, PrimaryButton, Switch, Slider, Progress, Path } from "@anonmotion/ui";
+import { interpolate, interpolateColor, spring } from "@anonmotion/animation";
+import { Easing } from "@anonmotion/easing";
+import { TransitionSeries, linearTiming, slide, fade } from "@anonmotion/transitions";
+import { glow, shine, vignette } from "@anonmotion/effects";
+
+const INK = "#0b1120";
+const CARD_BG = "#111827";
+const MUTED = "#94a3b8";
+const ACCENT = "#22d3ee";
+
+export default defineComposition({
+  id: "anonmotion-promo",
+  width: 1920,
+  height: 1080,
+  fps: 30,
+  durationInFrames: 180,
+  scale: 2,
+  dark: true,
+  background: INK,
+
+  defaultProps: {
+    brand: "AnonMotion",
+    tagline: "MyGo Native GPU Motion + MoeJS TSX",
+  },
+
+  setup(assets) {
+    return {
+      pluckHigh: assets.pluck({ freq: 523.25, duration: 0.45, gain: 0.25 }),
+      pluckMid: assets.pluck({ freq: 440, duration: 0.5, gain: 0.22 }),
+      pluckLow: assets.pluck({ freq: 329.63, duration: 0.55, gain: 0.24 }),
+    };
+  },
+
+  render(props, res) {
+    return (
+      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+        <TransitionSeries>
+          {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
+          <TransitionSeries.Sequence durationInFrames={75}>
+            <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
+          </TransitionSeries.Sequence>
+
+          <TransitionSeries.Transition
+            presentation={slide({ direction: "from-right" })}
+            timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
+          />
+
+          {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
+          <TransitionSeries.Sequence durationInFrames={80}>
+            <WidgetCardScene sound={res.pluckMid} />
+          </TransitionSeries.Sequence>
+
+          <TransitionSeries.Transition
+            presentation={fade()}
+            timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
+          />
+
+          {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
+          <TransitionSeries.Sequence durationInFrames={50}>
+            <OutroScene sound={res.pluckLow} />
+          </TransitionSeries.Sequence>
+        </TransitionSeries>
+      </Layer>
+    );
+  },
+});
+
+function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string; sound: SoundHandle }) {
+  const f = useFrame();
+  audio(sound, { volume: 0.85 });
+
+  const pop = spring({ preset: "bouncy" });
+  const subOpacity = interpolate(f.exact, [12, 26], [0, 1]);
+  const subY = interpolate(f.exact, [12, 26], [22, 0], { easing: Easing.out(Easing.cubic) });
+
+  // Keynote-style character Morph triggered at frame 34!
+  const headline = f.index < 34 ? brand : "Native GPU Video";
+
+  return (
+    <Column fill align="center" justify="center" gap={16}>
+      <Text
+        key="hero-title"
+        fontSize={88}
+        bold
+        letterSpacing={-2.5}
+        scale={0.65 + 0.35 * pop}
+        opacity={Math.min(pop * 1.5, 1)}
+        color={interpolateColor(f.exact, [28, 46], ["#f8fafc", "#38bdf8"], { oklab: true })}
+        contentTransition={{ morph: true, spring: "snappy" }}
+        effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.55, color: "#38bdf8" })]}
+      >
+        {headline}
+      </Text>
+      <Text
+        fontSize={24}
+        color={MUTED}
+        opacity={subOpacity}
+        translateY={subY}
+      >
+        {tagline}
+      </Text>
+    </Column>
+  );
+}
+
+function WidgetCardScene({ sound }: { sound: SoundHandle }) {
+  const f = useFrame();
+  audio(sound, { volume: 0.7 });
+
+  const level = interpolate(f.exact, [10, 56], [0.12, 0.92], { easing: Easing.inOut(Easing.cubic) });
+  const done = interpolate(f.exact, [18, 68], [0, 1], { easing: Easing.out(Easing.cubic) });
+  const sheenProgress = interpolate(f.exact, [18, 54], [0, 1], { easing: Easing.inOut(Easing.cubic) });
+  const gpuEnabled = f.index >= 28;
+  const pct = Math.round(level * 100);
+
+  return (
+    <Column fill align="center" justify="center">
+      <Column
+        key="export-card"
+        width={480}
+        padding={28}
+        gap={18}
+        radius={24}
+        background={CARD_BG}
+        shadow={{ x: 0, y: 24, blur: 60, color: "rgba(0,0,0,0.55)" }}
+        effects={[shine({ progress: sheenProgress, width: 0.22, intensity: 0.22, angle: 32, color: "#bae6fd" })]}
+        // Imperative MyGo Motion escape hatch: Timeline + Oklab AnimateColor!
+        motion={(el) => {
+          const tl = el.timeline("card-intro");
+          const riseY = tl.tween({ from: 76, to: 0, durationMs: 420, ease: "easeOut" });
+          const alpha = tl.tween({ from: 0, to: 1, durationMs: 260 }, { withPreviousMs: 0 });
+          const borderCol = el.animateColor(
+            "border",
+            gpuEnabled ? "#22d3ee" : "#1f2937",
+            { durationMs: 320, oklab: true }
+          );
+          return {
+            translateY: riseY,
+            opacity: alpha,
+            border: { width: 1.5, color: borderCol },
+          };
+        }}
+      >
+        <Row align="center">
+          <Text fontSize={24} bold>Hardware Render</Text>
+          <Spacer />
+          {/* Real MyGo Switch — animates smoothly at frame 28 via virtual clock */}
+          <Switch key="gpu-switch" checked={gpuEnabled} />
+        </Row>
+
+        <Row align="center" gap={8}>
+          <Text color={MUTED}>Bitrate Quality</Text>
+          <Spacer />
+          <Text
+            key="pct-counter"
+            bold
+            color={ACCENT}
+            contentTransition={{ numeric: true, spring: "snappy" }}
+          >
+            {`${pct}%`}
+          </Text>
+        </Row>
+
+        <Slider value={level} min={0} max={1} />
+        <Progress value={done} textColor={ACCENT} />
+
+        <Row gap={10} align="center">
+          <Badge>{`frame ${f.index}`}</Badge>
+          <Spacer />
+          <Button>Cancel</Button>
+          <PrimaryButton>Export MP4</PrimaryButton>
+        </Row>
+      </Column>
+    </Column>
+  );
+}
+
+function OutroScene({ sound }: { sound: SoundHandle }) {
+  const f = useFrame();
+  audio(sound, { volume: 0.75 });
+
+  const checkDraw = interpolate(f.exact, [0, 22], [0, 1], { easing: Easing.out(Easing.cubic) });
+  const titleOpacity = interpolate(f.exact, [4, 16], [0, 1]);
+  const badges = ["Metal", "Direct3D 11", "OpenGL", "CPU", "MoeJS"];
+
+  return (
+    <Column fill align="center" justify="center" gap={20}>
+      <Path
+        width={64}
+        height={64}
+        d="M8 34 L24 50 L56 14"
+        trim={[0, checkDraw]}
+        stroke={ACCENT}
+        strokeWidth={5}
+        effects={[glow({ radius: 14, intensity: 0.85, threshold: 0.2, color: ACCENT })]}
+      />
+      <Text fontSize={50} bold opacity={titleOpacity}>
+        Zero Browser. Pure Go + TSX.
+      </Text>
+      <Row gap={12}>
+        {badges.map((name, i) => {
+          const s = spring({ frame: f.exact - (6 + i * 4), preset: "snappy" });
+          return (
+            <Box
+              key={name}
+              padding={[10, 18]}
+              radius={14}
+              background="rgba(34, 211, 238, 0.12)"
+              border={{ width: 1, color: "rgba(34, 211, 238, 0.35)" }}
+              opacity={Math.min(s * 2, 1)}
+              translateY={28 * (1 - s)}
+            >
+              <Text fontSize={20} bold color={ACCENT}>{name}</Text>
+            </Box>
+          );
+        })}
+      </Row>
+      <Sequence from={18} duration={32} layout="none">
+        <OutroFootnote />
+      </Sequence>
+    </Column>
+  );
+}
+
+function OutroFootnote() {
+  const f = useFrame();
+  const alpha = interpolate(f.exact, [0, 12], [0, 1]);
+  return (
+    <Text fontSize={16} color={MUTED} opacity={alpha}>
+      github.com/egoist/mygo + github.com/MoeForge/moejs
+    </Text>
+  );
+}

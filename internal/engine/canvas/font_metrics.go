@@ -1,0 +1,225 @@
+package canvas
+
+import (
+	"image"
+	"math"
+	"sync"
+
+	"github.com/egoist/mygo/ui"
+)
+
+type fontKey struct {
+	family   string
+	sizeBits uint32
+	weight   int
+	italic   bool
+}
+
+func makeFontKey(family string, size float32, weight int, italic bool) fontKey {
+	return fontKey{family: family, sizeBits: math.Float32bits(size), weight: weight, italic: italic}
+}
+
+type boundedCache[K comparable, V any] struct {
+	mu          sync.RWMutex
+	computeMu   sync.Mutex
+	m           map[K]V
+	order       []K
+	maxEntries  int
+	fifo        bool
+	singleEntry bool
+}
+
+func newBoundedCache[K comparable, V any](initCap, maxEntries int, fifo, singleEntry bool) *boundedCache[K, V] {
+	return &boundedCache[K, V]{m: make(map[K]V, initCap), maxEntries: maxEntries, fifo: fifo, singleEntry: singleEntry}
+}
+
+func (c *boundedCache[K, V]) getOrCompute(key K, compute func() (V, bool)) V {
+	c.mu.RLock()
+	if v, ok := c.m[key]; ok {
+		c.mu.RUnlock()
+		return v
+	}
+	c.mu.RUnlock()
+
+	if c.singleEntry {
+		c.computeMu.Lock()
+		defer c.computeMu.Unlock()
+		c.mu.RLock()
+		if v, ok := c.m[key]; ok {
+			c.mu.RUnlock()
+			return v
+		}
+		c.mu.RUnlock()
+	}
+
+	v, store := compute()
+	if !store {
+		return v
+	}
+	c.mu.Lock()
+	if c.maxEntries > 0 {
+		if c.fifo {
+			if len(c.order) >= c.maxEntries {
+				delete(c.m, c.order[0])
+				c.order = c.order[1:]
+			}
+			c.order = append(c.order, key)
+		} else if len(c.m) >= c.maxEntries {
+			clear(c.m)
+		}
+	}
+	c.m[key] = v
+	c.mu.Unlock()
+	return v
+}
+
+func rasterizeWhiteSpan(span ui.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
+	span.Color = ui.RGB(255, 255, 255)
+	var measuredW float32
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+			if mw, _ := p.MeasureText(maxW, span); mw > 0 {
+				measuredW = mw
+			}
+			p.RichText(float32(pad), float32(pad), maxW, span)
+		})
+	}, cw, ch)
+	tt.SetScale(1)
+	tt.Frame()
+	return tt.Image(), measuredW
+}
+
+type measureTextKey struct {
+	text string
+	fontKey
+}
+
+type measureTextSize struct{ w, h float32 }
+
+var measureTextCache = newBoundedCache[measureTextKey, measureTextSize](512, 8192, false, false)
+
+// MeasureTextCached returns cached width and height for text shaped with the given font.
+func MeasureTextCached(text, family string, size float32, weight int, italic bool) (float32, float32) {
+	sz := measureTextCache.getOrCompute(measureTextKey{text, makeFontKey(family, size, weight, italic)}, func() (measureTextSize, bool) {
+		w, h := ui.ShapeText(text, ui.Font{Family: family, Size: size, Weight: weight, Italic: italic}, 0).Size()
+		return measureTextSize{w: w, h: h}, true
+	})
+	return sz.w, sz.h
+}
+
+type fontMetricsKey struct {
+	fontKey
+	hasCJK bool
+}
+
+// FontLineMetrics stores real DirectWrite/CoreText line metrics for a font+size.
+type FontLineMetrics struct {
+	Baseline, Ascent, Descent, Height float32
+}
+
+var fontMetricsCache = newBoundedCache[fontMetricsKey, FontLineMetrics](128, 1024, false, false)
+
+func stringHasCJK(s string) bool {
+	for _, r := range s {
+		if r >= 0x2E80 {
+			return true
+		}
+	}
+	return false
+}
+
+// FontLineMetricsCached queries real DirectWrite/CoreText line metrics once per unique font+size.
+func FontLineMetricsCached(text, family string, size float32, weight int, italic bool) FontLineMetrics {
+	cjk := stringHasCJK(text)
+	return fontMetricsCache.getOrCompute(fontMetricsKey{makeFontKey(family, size, weight, italic), cjk}, func() (FontLineMetrics, bool) {
+		probe := "Hg"
+		if cjk {
+			probe = "中"
+		}
+		layout := ui.ShapeText(probe, ui.Font{Family: family, Size: size, Weight: weight, Italic: italic}, 0)
+		_, h := layout.Size()
+		m := FontLineMetrics{Baseline: size * 0.88, Ascent: size * 0.88, Descent: size * 0.24, Height: h}
+		if lines := layout.Lines(); len(lines) > 0 {
+			ln := lines[0]
+			if ln.Baseline > 0 {
+				m.Baseline = ln.Baseline
+			}
+			if ln.Ascent > 0 {
+				m.Ascent = ln.Ascent
+			}
+			if ln.Descent > 0 {
+				m.Descent = ln.Descent
+			}
+			if ln.Rect.H > 0 {
+				m.Height = ln.Rect.H
+			}
+		}
+		if m.Height <= 0 {
+			m.Height = m.Baseline + m.Descent
+		}
+		return m, true
+	})
+}
+
+// GlyphMask is a cached 1-bit rasterized glyph bitmap for crisp pixel-art text.
+type GlyphMask struct {
+	W, H       int
+	Adv        int
+	MinY, MaxY int
+	Mask       []uint8
+}
+
+type glyphCacheKey struct {
+	fontFamily string
+	size       int
+	threshold  uint8
+	ch         string
+}
+
+var glyphCache = newBoundedCache[glyphCacheKey, *GlyphMask](64, 0, false, true)
+
+// RasterizeGlyph renders a single character headlessly and thresholds its alpha into a 1-bit mask.
+func RasterizeGlyph(ch string, size int, fontFamily string, threshold uint8) *GlyphMask {
+	if size <= 0 {
+		size = 12
+	}
+	if threshold == 0 {
+		threshold = 105
+	}
+	return glyphCache.getOrCompute(glyphCacheKey{fontFamily, size, threshold, ch}, func() (*GlyphMask, bool) {
+		cw, chH := max(size*2, 16), max(size*2, 16)
+		img, measuredW := rasterizeWhiteSpan(ui.Span{Text: ch, Size: float32(size), Weight: 700, Font: fontFamily}, cw, chH, 0, float32(cw*2))
+		minX, minY, maxX, maxY := cw, chH, -1, -1
+		if img != nil {
+			b := img.Bounds()
+			for y := range min(chH, b.Dy()) {
+				for x := range min(cw, b.Dx()) {
+					c := img.RGBAAt(b.Min.X+x, b.Min.Y+y)
+					if max(c.R, max(c.G, c.B)) >= threshold {
+						minX, maxX = min(minX, x), max(maxX, x)
+						minY, maxY = min(minY, y), max(maxY, y)
+					}
+				}
+			}
+		}
+		adv := int(math.Round(float64(measuredW)))
+		if adv < 1 {
+			adv = max(size/2, 4)
+		}
+		if maxX < minX || maxY < minY {
+			return &GlyphMask{Adv: adv}, true
+		}
+		w, h := maxX-minX+1, maxY-minY+1
+		mask := make([]uint8, w*h)
+		b := img.Bounds()
+		for y := range h {
+			for x := range w {
+				c := img.RGBAAt(b.Min.X+minX+x, b.Min.Y+minY+y)
+				if max(c.R, max(c.G, c.B)) >= threshold {
+					mask[y*w+x] = 1
+				}
+			}
+		}
+		return &GlyphMask{W: w, H: h, Adv: max(adv, w+1), MinY: minY, MaxY: maxY, Mask: mask}, true
+	})
+}

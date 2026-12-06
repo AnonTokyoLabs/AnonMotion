@@ -1,0 +1,433 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"hash/fnv"
+	"math"
+	"time"
+
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/engine"
+	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/ui"
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+)
+
+// Pre-interned property keys shared across all moejs realms.
+var (
+	keyAM               = engine.InternKey("$$am")
+	keyNoAudio          = engine.InternKey("__amNoAudio")
+	keyType             = engine.InternKey("type")
+	keyProps            = engine.InternKey("props")
+	keyKey              = engine.InternKey("key")
+	keyChildren         = engine.InternKey("children")
+	keyAssetKind        = engine.InternKey("__amAsset")
+	keyAssetID          = engine.InternKey("id")
+	keyFreq             = engine.InternKey("freq")
+	keyDuration         = engine.InternKey("duration")
+	keyDurationMs       = engine.InternKey("durationMs")
+	keyGain             = engine.InternKey("gain")
+	keyFrom             = engine.InternKey("from")
+	keyTo               = engine.InternKey("to")
+	keyOffset           = engine.InternKey("offset")
+	keyIndex            = engine.InternKey("index")
+	keyExact            = engine.InternKey("exact")
+	keyCount            = engine.InternKey("count")
+	keyFPS              = engine.InternKey("fps")
+	keySeconds          = engine.InternKey("seconds")
+	keyProgress         = engine.InternKey("progress")
+	keyTimeMs           = engine.InternKey("timeMs")
+	keyWidth            = engine.InternKey("width")
+	keyHeight           = engine.InternKey("height")
+	keyScale            = engine.InternKey("scale")
+	keyDurationInFrames = engine.InternKey("durationInFrames")
+	keyVolume           = engine.InternKey("volume")
+	keyStartMs          = engine.InternKey("startMs")
+	keyStartSec         = engine.InternKey("startSeconds")
+	keyLoop             = engine.InternKey("loop")
+	keyEasing           = engine.InternKey("easing")
+	keyEase             = engine.InternKey("ease")
+	keyExtrapolate      = engine.InternKey("extrapolate")
+	keyExtrapolateLeft  = engine.InternKey("extrapolateLeft")
+	keyExtrapolateRight = engine.InternKey("extrapolateRight")
+	keyOklab            = engine.InternKey("oklab")
+	keyFrame            = engine.InternKey("frame")
+	keyPreset           = engine.InternKey("preset")
+	keyBounce           = engine.InternKey("bounce")
+	keyMass             = engine.InternKey("mass")
+	keyStiffness        = engine.InternKey("stiffness")
+	keyDamping          = engine.InternKey("damping")
+	keyMotion           = engine.InternKey("motion")
+	keyTransition       = engine.InternKey("transition")
+	keyContentTrans     = engine.InternKey("contentTransition")
+	keyPose             = engine.InternKey("pose")
+	keyChecked          = engine.InternKey("checked")
+	keyValue            = engine.InternKey("value")
+	keyMin              = engine.InternKey("min")
+	keyMax              = engine.InternKey("max")
+	keySrc              = engine.InternKey("src")
+	keyD                = engine.InternKey("d")
+	keyTrim             = engine.InternKey("trim")
+	keyStroke           = engine.InternKey("stroke")
+	keyStrokeWidth      = engine.InternKey("strokeWidth")
+	keyFillColor        = engine.InternKey("fillColor")
+	keyPathScale        = engine.InternKey("pathScale")
+)
+
+func (vm *workerVM) hostBridge() map[string]any {
+	return map[string]any{
+		"useFrame":               moejs.NativeFunc(vm.jsUseFrame),
+		"useVideoConfig":         moejs.NativeFunc(vm.jsUseVideoConfig),
+		"interpolate":            moejs.NativeFunc(vm.jsInterpolate),
+		"interpolateColor":       moejs.NativeFunc(vm.jsInterpolateColor),
+		"spring":                 moejs.NativeFunc(vm.jsSpring),
+		"springIn":               moejs.NativeFunc(vm.jsSpringIn),
+		"audio":                  moejs.NativeFunc(vm.jsAudio),
+		"random":                 moejs.NativeFunc(vm.jsRandom),
+		"rasterizeGlyph":         moejs.NativeFunc(vm.jsRasterizeGlyph),
+		"measureText":            moejs.NativeFunc(vm.jsMeasureText),
+		"compileTSShader":        moejs.NativeFunc(vm.jsCompileTSShader),
+		"getAudioData":           moejs.NativeFunc(vm.jsGetAudioData),
+		"getVideoMetadata":       moejs.NativeFunc(vm.jsGetVideoMetadata),
+		"visualizeAudio":         moejs.NativeFunc(vm.jsVisualizeAudio),
+		"visualizeAudioWaveform": moejs.NativeFunc(vm.jsVisualizeAudioWaveform),
+	}
+}
+
+func (vm *workerVM) jsMeasureText(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	strVal, err := r.ToString(moejs.Arg(args, 0))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	size := argF32(r, args, 1, 16)
+	if size <= 0 {
+		size = 16
+	}
+	weight := int(argNum(r, args, 2, 400))
+	if weight <= 0 {
+		weight = 400
+	}
+	w, h := amcanvas.MeasureTextCached(strVal.GoString(), argStr(r, args, 4, ""), size, weight, moejs.Arg(args, 3).IsTrue())
+	obj := r.NewObject()
+	_ = obj.SetProp(r, keyWidth, moejs.Number(float64(w)))
+	_ = obj.SetProp(r, keyHeight, moejs.Number(float64(h)))
+	return engine.ObjectValue(obj), nil
+}
+
+func (vm *workerVM) jsUseFrame(r *engine.Realm, _ engine.Value, _ []engine.Value) (engine.Value, error) {
+	f, ok := vm.currentFrame()
+	if !ok {
+		return moejs.Undefined(), errors.New("useFrame() can only be called inside render()")
+	}
+	obj := r.NewObject()
+	_ = obj.SetProp(r, keyIndex, moejs.Int(int64(f.Index)))
+	_ = obj.SetProp(r, keyExact, moejs.Number(f.Exact()))
+	_ = obj.SetProp(r, keyCount, moejs.Int(int64(f.Count)))
+	_ = obj.SetProp(r, keyFPS, moejs.Number(f.FPS))
+	_ = obj.SetProp(r, keySeconds, moejs.Number(f.Seconds()))
+	_ = obj.SetProp(r, keyProgress, moejs.Number(f.Progress()))
+	_ = obj.SetProp(r, keyTimeMs, moejs.Number(float64(f.Time())/float64(time.Millisecond)))
+	return engine.ObjectValue(obj), nil
+}
+
+func (vm *workerVM) jsUseVideoConfig(r *engine.Realm, _ engine.Value, _ []engine.Value) (engine.Value, error) {
+	s := vm.eng.spec
+	obj := r.NewObject()
+	_ = obj.SetProp(r, keyAssetID, moejs.String(s.ID))
+	_ = obj.SetProp(r, keyWidth, moejs.Int(int64(s.Width)))
+	_ = obj.SetProp(r, keyHeight, moejs.Int(int64(s.Height)))
+	_ = obj.SetProp(r, keyFPS, moejs.Number(s.FPS))
+	_ = obj.SetProp(r, keyDurationInFrames, moejs.Int(int64(s.Frames)))
+	_ = obj.SetProp(r, keyScale, moejs.Number(float64(s.Scale)))
+	return engine.ObjectValue(obj), nil
+}
+
+func parseInterpEase(r *engine.Realm, o *engine.Object) ui.Easing {
+	if ev, ok := propVal(r, o, keyEasing); ok {
+		e, _ := parseEasingVal(r, ev)
+		return e
+	}
+	if ev, ok := propVal(r, o, keyEase); ok {
+		e, _ := parseEasingVal(r, ev)
+		return e
+	}
+	return nil
+}
+
+func (vm *workerVM) jsInterpolate(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	x, err := r.ToNumber(moejs.Arg(args, 0))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	inRange, err := jsFloatSlice(r, moejs.Arg(args, 1))
+	if err != nil {
+		return moejs.Undefined(), fmt.Errorf("interpolate inputRange: %w", err)
+	}
+	outRange, err := jsFloatSlice(r, moejs.Arg(args, 2))
+	if err != nil {
+		return moejs.Undefined(), fmt.Errorf("interpolate outputRange: %w", err)
+	}
+	if len(inRange) < 2 || len(inRange) != len(outRange) {
+		return moejs.Undefined(), errors.New("interpolate requires inputRange and outputRange of equal length >= 2")
+	}
+
+	var opt render.Interpolation
+	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
+		oObj := oVal.AsObject()
+		opt.Easing = parseInterpEase(r, oObj)
+		if s, ok := propString(r, oObj, keyExtrapolate); ok {
+			ex := parseExtrapolate(s)
+			opt.Left, opt.Right = ex, ex
+		}
+		if s, ok := propString(r, oObj, keyExtrapolateLeft); ok {
+			opt.Left = parseExtrapolate(s)
+		}
+		if s, ok := propString(r, oObj, keyExtrapolateRight); ok {
+			opt.Right = parseExtrapolate(s)
+		}
+	}
+	return moejs.Number(render.Interpolate(x, inRange, outRange, opt)), nil
+}
+
+func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	x, err := r.ToNumber(moejs.Arg(args, 0))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	inRange, err := jsFloatSlice(r, moejs.Arg(args, 1))
+	if err != nil {
+		return moejs.Undefined(), fmt.Errorf("interpolateColor inputRange: %w", err)
+	}
+	colorStrs, err := jsStringSlice(r, moejs.Arg(args, 2))
+	if err != nil {
+		return moejs.Undefined(), fmt.Errorf("interpolateColor outputColors: %w", err)
+	}
+	if len(inRange) < 2 || len(inRange) != len(colorStrs) {
+		return moejs.Undefined(), errors.New("interpolateColor requires inputRange and outputColors of equal length >= 2")
+	}
+	colors := make([]ui.Color, len(colorStrs))
+	for i, s := range colorStrs {
+		c, err := parseColor(s)
+		if err != nil {
+			return moejs.Undefined(), fmt.Errorf("interpolateColor[%d]: %w", i, err)
+		}
+		colors[i] = c
+	}
+
+	var ease ui.Easing
+	useOklab := false
+	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
+		oObj := oVal.AsObject()
+		ease = parseInterpEase(r, oObj)
+		useOklab, _ = propBool(r, oObj, keyOklab)
+	}
+
+	var out ui.Color
+	if !useOklab {
+		out = render.InterpolateColor(x, inRange, colors, render.Interpolation{Easing: ease})
+	} else {
+		idx := make([]float64, len(inRange))
+		for i := range idx {
+			idx[i] = float64(i)
+		}
+		p := render.Interpolate(x, inRange, idx, render.Interpolation{Easing: ease})
+		i := max(0, min(int(p), len(colors)-2))
+		out = colors[i].MixOklab(colors[i+1], float32(p-float64(i)))
+	}
+	return moejs.String(formatColor(out)), nil
+}
+
+func (vm *workerVM) jsSpring(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	frameVal, fps := 0.0, vm.eng.spec.FPS
+	if fps <= 0 {
+		fps = 30
+	}
+	if f, ok := vm.currentFrame(); ok {
+		frameVal = f.Exact()
+		if f.FPS > 0 {
+			fps = f.FPS
+		}
+	}
+	sp, from, to := ui.Snappy.Spring, 0.0, 1.0
+	if oVal := moejs.Arg(args, 0); oVal.IsObject() {
+		o := oVal.AsObject()
+		if v, ok := propFloat(r, o, keyFrame); ok {
+			frameVal = v
+		}
+		if v, ok := propFloat(r, o, keyFPS); ok && v > 0 {
+			fps = v
+		}
+		sp = parseSpringObj(r, o, sp)
+		if v, ok := propFloat(r, o, keyFrom); ok {
+			from = v
+		}
+		if v, ok := propFloat(r, o, keyTo); ok {
+			to = v
+		}
+	} else if oVal.IsString() {
+		sp = presetSpring(oVal.AsString().GoString())
+	}
+	if frameVal <= 0 {
+		return moejs.Number(from), nil
+	}
+	p := sp.Progress(time.Duration(math.Round(frameVal * float64(time.Second) / fps)))
+	return moejs.Number(from + (to-from)*p), nil
+}
+
+func (vm *workerVM) jsSpringIn(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	f, ok := vm.currentFrame()
+	if !ok {
+		return moejs.Undefined(), errors.New("springIn() can only be called inside render()")
+	}
+	frames, err := r.ToNumber(moejs.Arg(args, 0))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	sp := ui.Snappy.Spring
+	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
+		sp = parseSpringObj(r, oVal.AsObject(), sp)
+	} else if oVal.IsString() {
+		sp = presetSpring(oVal.AsString().GoString())
+	}
+	return moejs.Number(f.SpringIn(sp, int(math.Round(frames)))), nil
+}
+
+func (vm *workerVM) jsAudio(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	f, ok := vm.currentFrame()
+	if !ok {
+		return moejs.Undefined(), errors.New("audio() can only be called inside render()")
+	}
+	soundArg := moejs.Arg(args, 0)
+	if soundArg.IsNullish() {
+		return moejs.Undefined(), nil
+	}
+	id, ok := extractAssetID(r, soundArg, "sound")
+	if !ok {
+		return moejs.Undefined(), errors.New("audio() expects a sound handle returned by setup(assets)")
+	}
+	s, ok := vm.eng.assets.Sound(id)
+	if !ok {
+		return moejs.Undefined(), fmt.Errorf("audio(): unknown sound handle %d", id)
+	}
+
+	fps := f.FPS
+	if fps <= 0 {
+		fps = 30
+	}
+	vol, startSec, endSec, playbackRate, loop := 1.0, 0.0, 0.0, 1.0, false
+
+	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
+		o := oVal.AsObject()
+		if propBoolOr(r, o, "muted", false) {
+			return moejs.Undefined(), nil
+		}
+		if vVal, ok := propVal(r, o, keyVolume); ok {
+			if engine.IsCallable(vVal) {
+				res, err := vm.rt.CallFunction(vVal, oVal, moejs.Int(int64(f.Index)))
+				if err != nil {
+					return moejs.Undefined(), fmt.Errorf("audio() volume callback: %w", err)
+				}
+				vVal = res
+			}
+			if vf, err := r.ToNumber(vVal); err == nil && !math.IsNaN(vf) {
+				vol = max(0, vf)
+			}
+		}
+		for _, opt := range [...]struct {
+			k   string
+			div float64
+		}{{"trimBefore", fps}, {"startFrom", fps}, {"startMs", 1000}, {"startSeconds", 1}} {
+			if v := propFloatOr(r, o, opt.k, 0); v > 0 {
+				startSec = v / opt.div
+				break
+			}
+		}
+		for _, opt := range [...]struct {
+			k   string
+			div float64
+		}{{"trimAfter", fps}, {"endAt", fps}, {"endSeconds", 1}} {
+			if v := propFloatOr(r, o, opt.k, 0); v > 0 {
+				endSec = v / opt.div
+				break
+			}
+		}
+		if v := propFloatOr(r, o, "playbackRate", 0); v > 0 {
+			playbackRate = v
+		}
+		loop, _ = propBool(r, o, keyLoop)
+	}
+	if vm.audioCollector != nil {
+		vm.audioCollector.record(audioCue{
+			soundID: id, origin: vm.rootFrameIdx - f.Index,
+			startSec: startSec, endSec: endSec, playbackRate: playbackRate, volume: vol, loop: loop,
+		})
+		return moejs.Undefined(), nil
+	}
+	f.Audio(s, render.AudioOptions{
+		Volume: vol, Start: time.Duration(startSec * float64(time.Second)), Loop: loop,
+	})
+	return moejs.Undefined(), nil
+}
+
+// jsRandom implements a deterministic seeded PRNG (FNV-1a -> SplitMix64) in [0, 1),
+// inspired by Remotion's random(seed), ensuring parallel workers stay identical.
+func (vm *workerVM) jsRandom(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	seedArg := moejs.Arg(args, 0)
+	h := fnv.New64a()
+	if seedArg.IsUndefined() {
+		_, _ = h.Write([]byte("default"))
+	} else {
+		s, err := r.ToString(seedArg)
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		_, _ = h.Write([]byte(s.GoString()))
+	}
+	x := h.Sum64() + 0x9e3779b97f4a7c15
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	x = x ^ (x >> 31)
+	return moejs.Number(float64(x>>11) / (1 << 53)), nil
+}
+
+func extractAssetID(r *engine.Realm, v engine.Value, wantKind string) (int64, bool) {
+	kind, id, ok := extractAssetHandle(r, v)
+	return id, ok && kind == wantKind
+}
+
+func parseExtrapolate(s string) render.Extrapolate {
+	switch s {
+	case "extend":
+		return render.Extend
+	case "identity":
+		return render.Identity
+	default:
+		return render.Clamp
+	}
+}
+
+func (vm *workerVM) jsRasterizeGlyph(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	chStr, err := r.ToString(moejs.Arg(args, 0))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	size := int(argNum(r, args, 1, 12) + 0.5)
+	if size <= 0 {
+		size = 12
+	}
+	thresh := uint8(105)
+	if n := argNum(r, args, 3, 105); n > 0 && n <= 255 {
+		thresh = uint8(n)
+	}
+	gm := amcanvas.RasterizeGlyph(chStr.GoString(), size, argStr(r, args, 2, ""), thresh)
+	ab, err := r.NewArrayBuffer(append([]byte(nil), gm.Mask...))
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	return newJSObj(r, map[string]engine.Value{
+		"w": moejs.Int(int64(gm.W)), "h": moejs.Int(int64(gm.H)),
+		"adv": moejs.Int(int64(gm.Adv)), "minY": moejs.Int(int64(gm.MinY)), "maxY": moejs.Int(int64(gm.MaxY)),
+		"maskBuffer": engine.ObjectValue(ab),
+	}), nil
+}

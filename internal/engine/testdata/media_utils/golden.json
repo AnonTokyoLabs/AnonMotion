@@ -1,0 +1,19 @@
+{
+  "audioChannels": 2,
+  "audioDurationSec": 1,
+  "audioSampleRate": 48000,
+  "avgRmsRounded": 0.39,
+  "highFreqQuiet": true,
+  "peakBin": 1,
+  "peakStrong": true,
+  "rmsLen": 32,
+  "signedZeroCrossing": true,
+  "spectrumLen": 64,
+  "svgPath": "M 0.00 10.00 C 2.00 14.00, 6.00 31.00, 10.00 30.00 C 14.00 29.00, 18.00 10.00, 20.00 5.00",
+  "video": {
+    "durationPositive": true,
+    "hasAudio": true,
+    "height": 48,
+    "width": 64
+  }
+}

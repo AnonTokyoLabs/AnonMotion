@@ -1,0 +1,850 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/engine"
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/ui"
+)
+
+// Spec describes the parsed composition metadata from export default defineComposition({...}).
+type Spec struct {
+	ID          string
+	Width       int
+	Height      int
+	FPS         float64
+	Frames      int
+	Scale       float32
+	Dark        bool
+	Background  ui.Color
+	Transparent bool
+	MotionBlur  render.MotionBlur
+	Locale      string
+}
+
+// Engine owns a compiled composition bundle, its shared read-only assets, and a
+// per-session (per *ui.Context) map of isolated moejs Runtimes.
+type Engine struct {
+	bundle        *LoadedBundle
+	compositionID string
+	spec          Spec
+	assets        *AssetRegistry
+	defaultProps  map[string]any
+	propsMu       sync.RWMutex
+	propsJSON     []byte
+	propsGen      atomic.Uint64
+	assetsJSON    []byte
+
+	vms        sync.Map // map[*ui.Context]*workerVM
+	activePass atomic.Pointer[videoPassState]
+
+	errMu    sync.Mutex
+	firstErr error
+}
+
+// Options configures Engine creation.
+type Options struct {
+	CompositionID string
+	Props         map[string]any
+	MemoryLimit   int64
+}
+
+const defaultWorkerMemoryLimit = 64 << 20 // 64 MiB per worker VM
+
+// LoadFile compiles a .tsx/.ts/.js composition file and initializes an Engine.
+func LoadFile(path string, opts Options) (*Engine, error) {
+	bundle, err := LoadModuleFileForComposition(path, opts.CompositionID)
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(bundle, opts)
+}
+
+// LoadSource compiles an in-memory TSX/TS composition and initializes an Engine.
+func LoadSource(name, source string, opts Options) (*Engine, error) {
+	bundle, err := LoadModuleSource(name, source)
+	if err != nil {
+		return nil, err
+	}
+	return newEngine(bundle, opts)
+}
+
+func projectCompositions(rt *moejs.Runtime, rootVal moejs.Value) ([]moejs.Value, bool, error) {
+	if !rootVal.IsObject() {
+		return nil, false, errors.New("anonmotion: default export must be defineComposition or defineProject")
+	}
+	projFlag, _ := rt.Get(rootVal, "$$amProject")
+	if !projFlag.IsTrue() {
+		return nil, false, nil
+	}
+	compsVal, err := rt.Get(rootVal, "compositions")
+	if err != nil || !compsVal.IsObject() {
+		return nil, true, errors.New("anonmotion: invalid project compositions array")
+	}
+	r := rt.Realm()
+	arr := compsVal.AsObject()
+	n, err := r.LengthOfArrayLike(arr)
+	if err != nil {
+		return nil, true, err
+	}
+	out := make([]moejs.Value, n)
+	for i := range n {
+		if out[i], err = arr.Get(r, engine.IndexKey(uint32(i)), compsVal); err != nil {
+			return nil, true, err
+		}
+	}
+	return out, true, nil
+}
+
+// ListCompositions inspects an entry file (single defineComposition or
+// multi-composition defineProject) and returns all composition specs.
+func ListCompositions(path string) ([]Spec, error) {
+	bundle, err := LoadModuleFile(path)
+	if err != nil {
+		return nil, err
+	}
+	e := &Engine{bundle: bundle, assets: newAssetRegistry(bundle.RootDir)}
+	bootVM, err := e.createVM(defaultWorkerMemoryLimit)
+	if err != nil {
+		return nil, err
+	}
+	rootVal, err := bootVM.defaultExport()
+	if err != nil {
+		return nil, err
+	}
+	comps, isProj, err := projectCompositions(bootVM.rt, rootVal)
+	if err != nil {
+		return nil, err
+	}
+	if !isProj {
+		comps = []moejs.Value{rootVal}
+	}
+	specs := make([]Spec, 0, len(comps))
+	for _, cv := range comps {
+		sp, _, _, _, err := parseCompositionSpec(bootVM.rt, cv)
+		if err != nil {
+			return nil, err
+		}
+		specs = append(specs, sp)
+	}
+	return specs, nil
+}
+
+func mergeAndMarshalProps(base, override map[string]any) ([]byte, map[string]any, error) {
+	merged := make(map[string]any, len(base)+len(override))
+	maps.Copy(merged, base)
+	maps.Copy(merged, override)
+	raw, err := json.Marshal(merged)
+	if err != nil {
+		return nil, nil, fmt.Errorf("anonmotion: marshal props: %w", err)
+	}
+	return raw, merged, nil
+}
+
+func newEngine(bundle *LoadedBundle, opts Options) (*Engine, error) {
+	e := &Engine{bundle: bundle, compositionID: opts.CompositionID, assets: newAssetRegistry(bundle.RootDir)}
+	bootVM, err := e.createVM(opts.MemoryLimit)
+	if err != nil {
+		return nil, err
+	}
+	defVal, err := bootVM.selectComposition(e.compositionID)
+	if err != nil {
+		return nil, err
+	}
+	if !defVal.IsObject() {
+		return nil, errors.New("anonmotion: default export must be a composition object from defineComposition({...})")
+	}
+
+	spec, defaultProps, setupFn, calcMetaFn, err := parseCompositionSpec(bootVM.rt, defVal)
+	if err != nil {
+		return nil, err
+	}
+	e.spec, e.defaultProps = spec, defaultProps
+
+	propsBytes, mergedProps, err := mergeAndMarshalProps(defaultProps, opts.Props)
+	if err != nil {
+		return nil, err
+	}
+	e.propsJSON = propsBytes
+	e.propsGen.Store(1)
+
+	assetsAPI := e.setupAssetsAPI(bootVM)
+
+	if !calcMetaFn.IsNullish() && engine.IsCallable(calcMetaFn) {
+		propsVal, err := bootVM.rt.ParseJSON(e.propsJSON)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: parse props for calculateMetadata: %w", err)
+		}
+		defPropsBytes, _ := json.Marshal(defaultProps)
+		if len(defPropsBytes) == 0 || string(defPropsBytes) == "null" {
+			defPropsBytes = []byte("{}")
+		}
+		defPropsVal, err := bootVM.rt.ParseJSON(defPropsBytes)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: parse defaultProps for calculateMetadata: %w", err)
+		}
+		argObj := newJSObj(bootVM.rt.Realm(), map[string]engine.Value{
+			"props": propsVal, "defaultProps": defPropsVal, "assets": assetsAPI,
+		})
+		metaVal, err := bootVM.rt.CallFunction(calcMetaFn, defVal, argObj)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: calculateMetadata() failed: %w", err)
+		}
+		if !metaVal.IsNullish() && metaVal.IsObject() {
+			if err := applyMetadataOverrides(bootVM.rt, &e.spec, metaVal, &mergedProps); err != nil {
+				return nil, fmt.Errorf("anonmotion: calculateMetadata() return value: %w", err)
+			}
+			if e.propsJSON, err = json.Marshal(mergedProps); err != nil {
+				return nil, fmt.Errorf("anonmotion: marshal calculateMetadata props: %w", err)
+			}
+		}
+	}
+
+	if !setupFn.IsNullish() && engine.IsCallable(setupFn) {
+		propsVal, err := bootVM.rt.ParseJSON(e.propsJSON)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: parse props for setup: %w", err)
+		}
+		val, err := bootVM.rt.CallFunction(setupFn, defVal, assetsAPI, propsVal)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: setup() failed: %w", err)
+		}
+		if !val.IsNullish() {
+			if e.assetsJSON, err = bootVM.rt.AppendJSON(nil, val); err != nil {
+				return nil, fmt.Errorf("anonmotion: setup() must return JSON-serializable values/handles: %w", err)
+			}
+		}
+	}
+	if len(e.assetsJSON) == 0 {
+		e.assetsJSON = []byte("{}")
+	}
+	return e, nil
+}
+
+func (e *Engine) Spec() Spec      { return e.spec }
+func (e *Engine) Files() []string { return e.bundle.Files }
+func (e *Engine) HasAudio() bool {
+	return e.bundle != nil && e.bundle.HasAudio && e.assets.SoundCount() > 0
+}
+func (e *Engine) NeedsPrefetchPool() bool {
+	return (e.bundle != nil && e.bundle.HasPrecompWork) || e.assets.VideoCount() > 0
+}
+
+func (e *Engine) clampFrameRange(from, to int) (int, int) {
+	from = max(from, 0)
+	if to <= 0 || to > e.spec.Frames {
+		to = e.spec.Frames
+	}
+	return from, to
+}
+
+// SetProps updates the live input props passed to render(props, assets).
+func (e *Engine) SetProps(props map[string]any) error {
+	raw, _, err := mergeAndMarshalProps(e.defaultProps, props)
+	if err != nil {
+		return err
+	}
+	e.propsMu.Lock()
+	e.propsJSON = raw
+	e.propsGen.Add(1)
+	e.propsMu.Unlock()
+	return nil
+}
+
+func (e *Engine) currentProps() ([]byte, uint64) {
+	e.propsMu.RLock()
+	raw, gen := e.propsJSON, e.propsGen.Load()
+	e.propsMu.RUnlock()
+	return raw, gen
+}
+
+// RenderFrame mounts a single composition frame directly into a live MyGo ui.Context.
+func (e *Engine) RenderFrame(c *ui.Context, frame int) error {
+	frame = max(0, frame)
+	if e.spec.Frames > 0 && frame >= e.spec.Frames {
+		frame = e.spec.Frames - 1
+	}
+	vm, err := e.vmForContext(c)
+	if err != nil {
+		return err
+	}
+	vm.audioOnly, vm.precomp, vm.audioCollector = false, nil, nil
+	return vm.render(c, render.Frame{Index: frame, Count: e.spec.Frames, FPS: e.spec.FPS})
+}
+
+func (e *Engine) Err() error {
+	e.errMu.Lock()
+	defer e.errMu.Unlock()
+	return e.firstErr
+}
+
+func (e *Engine) ResetErr() {
+	e.errMu.Lock()
+	e.firstErr = nil
+	e.errMu.Unlock()
+}
+
+func (e *Engine) recordErr(err error) {
+	if err == nil {
+		return
+	}
+	e.errMu.Lock()
+	if e.firstErr == nil {
+		e.firstErr = err
+	}
+	e.errMu.Unlock()
+}
+
+// Composition builds a mygo render.Composition backed by this Engine.
+func (e *Engine) Composition() render.Composition {
+	return render.Composition{
+		Width: e.spec.Width, Height: e.spec.Height, FPS: e.spec.FPS, Frames: e.spec.Frames,
+		Scale: e.spec.Scale, Dark: e.spec.Dark, Background: e.spec.Background,
+		Transparent: e.spec.Transparent, Locale: e.spec.Locale, MotionBlur: e.spec.MotionBlur,
+		View: e.renderFrame,
+	}
+}
+
+func (e *Engine) RenderVideo(ctx context.Context, path string, opts render.Options) error {
+	return e.RenderVideoWithOptions(ctx, path, VideoEncodeOptions{Options: opts, HWEncoder: "auto"})
+}
+
+// RenderVideoWithOptions renders the composition to a video/animated-image/audio file.
+func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts VideoEncodeOptions) error {
+	switch ext := strings.ToLower(filepath.Ext(path)); ext {
+	case ".gif", ".webp":
+		return e.renderAnimatedImage(ctx, path, ext[1:], opts)
+	case ".wav", ".mp3":
+		return e.renderAudioOnly(ctx, path, ext[1:], opts)
+	}
+	e.assets.WarmVideos()
+	if opts.Encoder == render.FFmpeg {
+		return e.renderVideoFastFFmpeg(ctx, path, opts)
+	}
+	from, to := e.clampFrameRange(opts.From, opts.To)
+	videoOpts := opts.Options
+	if e.spec.MotionBlur.Samples <= 1 {
+		videoOpts.Workers = 1
+	}
+	return e.withVideoPass(ctx, from, to, opts.Workers, true, func() error {
+		return render.Video(ctx, e.Composition(), path, videoOpts)
+	})
+}
+
+func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAudioPass bool, fn func() error) error {
+	ps := &videoPassState{
+		parentCtx: ctx, from: from, to: to, poolWorkers: workers, hasAudioPass: hasAudioPass,
+	}
+	e.activePass.Store(ps)
+	defer func() {
+		e.activePass.Store(nil)
+		ps.close()
+	}()
+	return fn()
+}
+
+func (e *Engine) renderFrame(c *ui.Context, f render.Frame) {
+	if e.Err() != nil {
+		return
+	}
+	vm, err := e.vmForContext(c)
+	if err != nil {
+		e.recordErr(err)
+		return
+	}
+	if ps := e.activePass.Load(); ps != nil {
+		if ps.isAudioPass(c) {
+			if !e.HasAudio() {
+				return
+			}
+			vm.audioOnly, vm.precomp = true, nil
+			defer func() { vm.audioOnly = false }()
+			e.recordErr(vm.render(c, f))
+			return
+		}
+		if e.spec.MotionBlur.Samples <= 1 {
+			pf := ps.takePrecomp(e, f.Index)
+			if pf != nil && pf.err != nil {
+				e.recordErr(pf.err)
+				return
+			}
+			vm.audioOnly, vm.precomp = false, pf
+			defer func() { vm.precomp = nil }()
+			e.recordErr(vm.render(c, f))
+			return
+		}
+	}
+	vm.audioOnly, vm.precomp = false, nil
+	e.recordErr(vm.render(c, f))
+}
+
+func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
+	vm, err := e.createVM(memLimit)
+	if err != nil {
+		return nil, err
+	}
+	propsRaw, propsGen := e.currentProps()
+	if err := vm.bindComposition(propsRaw, e.assetsJSON); err != nil {
+		return nil, err
+	}
+	vm.propsGen = propsGen
+	return vm, nil
+}
+
+func (e *Engine) vmForContext(c *ui.Context) (*workerVM, error) {
+	if v, ok := e.vms.Load(c); ok {
+		return v.(*workerVM), nil
+	}
+	vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
+	if err != nil {
+		return nil, err
+	}
+	actual, _ := e.vms.LoadOrStore(c, vm)
+	return actual.(*workerVM), nil
+}
+
+// workerVM holds one isolated moejs.Runtime and its per-frame Immediate-mode stack.
+type workerVM struct {
+	eng *Engine
+	rt  *moejs.Runtime
+
+	defVal    moejs.Value
+	renderFn  moejs.Value
+	propsVal  moejs.Value
+	propsGen  uint64
+	assetsVal moejs.Value
+
+	ctx               *ui.Context
+	frameStack        []render.Frame
+	stacks            []siblingStack
+	rootFrameIdx      int
+	audioOnly         bool
+	audioCollector    *soundtrackCollector
+	precomp           *precompFrame
+	precompOut        *precompFrame
+	strokeCache       *amcanvas.TextStrokeCache
+	offscreenCanvases []*ui.Canvas
+	offscreenSlot     int
+}
+
+func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *ui.Canvas {
+	for len(vm.offscreenCanvases) <= slot {
+		vm.offscreenCanvases = append(vm.offscreenCanvases, nil)
+	}
+	if cv := vm.offscreenCanvases[slot]; cv != nil {
+		if cw, ch := cv.Size(); cw == w && ch == h {
+			return cv
+		}
+	}
+	cv := ui.NewCanvas(w, h)
+	vm.offscreenCanvases[slot] = cv
+	return cv
+}
+
+func (e *Engine) createVM(memLimit int64) (*workerVM, error) {
+	if memLimit <= 0 {
+		memLimit = defaultWorkerMemoryLimit
+	}
+	rt := moejs.NewRuntime(moejs.Options{MemoryLimit: memLimit})
+	vm := &workerVM{eng: e, rt: rt, strokeCache: amcanvas.NewTextStrokeCache()}
+	if err := rt.SetGlobal("__am", vm.hostBridge()); err != nil {
+		return nil, fmt.Errorf("anonmotion: install __am bridge: %w", err)
+	}
+	if err := rt.Load(e.bundle.Module); err != nil {
+		return nil, fmt.Errorf("anonmotion: evaluate module %s: %w", e.bundle.EntryPath, err)
+	}
+	return vm, nil
+}
+
+func (vm *workerVM) defaultExport() (moejs.Value, error) {
+	val, ok := vm.rt.Export("default")
+	if !ok || val.IsUndefined() {
+		return moejs.Undefined(), errors.New("anonmotion: composition module must have a default export")
+	}
+	return val, nil
+}
+
+func (vm *workerVM) selectComposition(targetID string) (moejs.Value, error) {
+	val, err := vm.defaultExport()
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	comps, isProj, err := projectCompositions(vm.rt, val)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if !isProj {
+		return val, nil
+	}
+	if len(comps) == 0 {
+		return moejs.Undefined(), errors.New("anonmotion: project has no compositions")
+	}
+	if targetID == "" {
+		return comps[0], nil
+	}
+	var ids []string
+	for _, cv := range comps {
+		if !cv.IsObject() {
+			continue
+		}
+		idv, _ := vm.rt.Get(cv, "id")
+		idStr := ""
+		if idv.IsString() {
+			idStr = idv.AsString().GoString()
+		}
+		ids = append(ids, idStr)
+		if idStr == targetID {
+			return cv, nil
+		}
+	}
+	return moejs.Undefined(), fmt.Errorf("anonmotion: composition %q not found (available: %v)", targetID, ids)
+}
+
+func (vm *workerVM) bindComposition(propsJSON, assetsJSON []byte) error {
+	defVal, err := vm.selectComposition(vm.eng.compositionID)
+	if err != nil {
+		return err
+	}
+	renderFn, err := vm.rt.Get(defVal, "render")
+	if err != nil {
+		return err
+	}
+	if !engine.IsCallable(renderFn) {
+		return errors.New("anonmotion: composition.render must be a function")
+	}
+	propsVal, err := vm.rt.ParseJSON(propsJSON)
+	if err != nil {
+		return fmt.Errorf("anonmotion: parse props in worker VM: %w", err)
+	}
+	assetsVal, err := vm.rt.ParseJSON(assetsJSON)
+	if err != nil {
+		return fmt.Errorf("anonmotion: parse assets in worker VM: %w", err)
+	}
+	vm.defVal, vm.renderFn, vm.propsVal, vm.assetsVal = defVal, renderFn, propsVal, assetsVal
+	return nil
+}
+
+func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
+	if latestGen := vm.eng.propsGen.Load(); latestGen != vm.propsGen {
+		raw, gen := vm.eng.currentProps()
+		pv, err := vm.rt.ParseJSON(raw)
+		if err != nil {
+			return fmt.Errorf("anonmotion: parse updated props: %w", err)
+		}
+		vm.propsVal, vm.propsGen = pv, gen
+	}
+
+	vm.ctx, vm.rootFrameIdx, vm.offscreenSlot = c, f.Index, 0
+	vm.frameStack = append(vm.frameStack[:0], f)
+	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
+	defer func() {
+		vm.ctx = nil
+		vm.frameStack = vm.frameStack[:0]
+		vm.stacks = vm.stacks[:0]
+	}()
+
+	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)
+	if err != nil {
+		return fmt.Errorf("frame %d: %w", f.Index, err)
+	}
+	if err := vm.mountValue(rootVal); err != nil {
+		return fmt.Errorf("frame %d: %w", f.Index, err)
+	}
+	return nil
+}
+
+func (vm *workerVM) currentFrame() (render.Frame, bool) {
+	if len(vm.frameStack) == 0 {
+		return render.Frame{}, false
+	}
+	return vm.frameStack[len(vm.frameStack)-1], true
+}
+
+func (vm *workerVM) pushFrame(f render.Frame) { vm.frameStack = append(vm.frameStack, f) }
+func (vm *workerVM) popFrame() {
+	if len(vm.frameStack) > 0 {
+		vm.frameStack = vm.frameStack[:len(vm.frameStack)-1]
+	}
+}
+
+func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
+	strArgFn := func(fn func(*engine.Realm, string, []engine.Value) (engine.Value, error)) any {
+		return moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			s, err := r.ToString(moejs.Arg(args, 0))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return fn(r, s.GoString(), args)
+		})
+	}
+	apiMap := map[string]any{
+		"sound": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, err := e.assets.LoadSound(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return e.makeSoundHandle(r, id)
+		}),
+		"pluck": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			freq, dur, gain := 440.0, 0.5, 0.28
+			if a0 := moejs.Arg(args, 0); a0.IsObject() {
+				o := a0.AsObject()
+				freq = propFloatOr(r, o, "freq", freq)
+				dur = propFloatOr(r, o, "duration", dur)
+				gain = propFloatOr(r, o, "gain", gain)
+			} else if !a0.IsNullish() {
+				freq = argNum(r, args, 0, freq)
+			}
+			return e.makeSoundHandle(r, e.assets.SynthesizePluck(freq, dur, gain))
+		}),
+		"image": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, err := e.assets.LoadImage(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			hVal, _ := makeAssetHandle(r, "image", id)
+			if w, h, ok := e.assets.ImageSize(id); ok {
+				o := hVal.AsObject()
+				_ = o.SetProp(r, keyWidth, moejs.Int(int64(w)))
+				_ = o.SetProp(r, keyHeight, moejs.Int(int64(h)))
+			}
+			return hVal, nil
+		}),
+		"video": strArgFn(func(r *engine.Realm, p string, args []engine.Value) (engine.Value, error) {
+			opts := VideoOptions{FPS: e.spec.FPS}
+			if a1 := moejs.Arg(args, 1); a1.IsObject() {
+				o := a1.AsObject()
+				if v := propFloatOr(r, o, "fps", 0); v > 0 {
+					opts.FPS = v
+				}
+				opts.Width = max(0, int(propFloatOr(r, o, "width", 0)))
+				opts.Height = max(0, int(propFloatOr(r, o, "height", 0)))
+				opts.MaxWidth = max(0, int(propFloatOr(r, o, "maxWidth", 0)))
+				opts.MaxHeight = max(0, int(propFloatOr(r, o, "maxHeight", 0)))
+				opts.NoAudio = propBoolOr(r, o, "muted", false) || propBoolOr(r, o, "noAudio", false)
+				if cv, ok := propVal(r, o, engine.InternKey("crop")); ok {
+					if nums, err := jsFloatSlice(r, cv); err == nil && len(nums) >= 4 {
+						opts.Crop = [4]float64{nums[0], nums[1], nums[2], nums[3]}
+					}
+				}
+			}
+			id, vc, err := e.assets.LoadVideo(p, opts)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			w, h := vc.Size()
+			fields := map[string]engine.Value{
+				"__amAsset": moejs.String("video"), "id": moejs.Int(id),
+				"width": moejs.Int(int64(w)), "height": moejs.Int(int64(h)),
+				"fps": moejs.Number(vc.FPS()), "duration": moejs.Number(vc.Duration()),
+				"durationInSeconds": moejs.Number(vc.Duration()),
+				"hasAudio":          moejs.Bool(vc.AudioSoundID() > 0),
+			}
+			if vc.AudioSoundID() > 0 {
+				if ah, aerr := e.makeSoundHandle(r, vc.AudioSoundID()); aerr == nil {
+					fields["audio"] = ah
+				}
+			}
+			return newJSObj(r, fields), nil
+		}),
+		"gif": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, gc, err := e.assets.LoadGif(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return newJSObj(r, map[string]engine.Value{
+				"__amAsset": moejs.String("gif"), "id": moejs.Int(id),
+				"width": moejs.Int(int64(gc.Width)), "height": moejs.Int(int64(gc.Height)),
+				"frameCount": moejs.Int(int64(len(gc.Frames))),
+				"durationInSeconds": moejs.Number(gc.DurationMs / 1000.0),
+				"loopCount": moejs.Int(int64(gc.LoopCount)),
+			}), nil
+		}),
+		"googleFont": strArgFn(func(r *engine.Realm, famName string, args []engine.Value) (engine.Value, error) {
+			weight, italic := 400, false
+			if a1 := moejs.Arg(args, 1); a1.IsObject() {
+				o := a1.AsObject()
+				if w := int(propFloatOr(r, o, "weight", 400)); w > 0 {
+					weight = w
+				}
+				italic = propBoolOr(r, o, "italic", false)
+			} else if a1.IsNumber() {
+				if w := int(argNum(r, args, 1, 400)); w > 0 {
+					weight = w
+				}
+			}
+			fam, err := e.assets.LoadGoogleFont(famName, weight, italic)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.String(fam), nil
+		}),
+		"track": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			dur, err := r.ToNumber(moejs.Arg(args, 0))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			fn := moejs.Arg(args, 1)
+			if !engine.IsCallable(fn) {
+				return moejs.Undefined(), errors.New("assets.track(durationSec, fn) requires a builder function")
+			}
+			id, err := e.assets.SynthesizeTrack(vm, dur, fn)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return e.makeSoundHandle(r, id)
+		}),
+		"shader": strArgFn(func(r *engine.Realm, src string, _ []engine.Value) (engine.Value, error) {
+			id, err := e.assets.CompileShader(src)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return makeAssetHandle(r, "shader", id)
+		}),
+		"shaderFile": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, err := e.assets.LoadShaderFile(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return makeAssetHandle(r, "shader", id)
+		}),
+		"font": strArgFn(func(r *engine.Realm, p string, args []engine.Value) (engine.Value, error) {
+			name, err := e.assets.LoadFont(p, argStr(r, args, 1, ""))
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return moejs.String(name), nil
+		}),
+	}
+	val, err := vm.rt.FromGo(apiMap)
+	if err != nil {
+		return moejs.Undefined()
+	}
+	return val
+}
+
+func (e *Engine) makeSoundHandle(r *engine.Realm, id int64) (engine.Value, error) {
+	hVal, err := makeAssetHandle(r, "sound", id)
+	if err != nil {
+		return hVal, err
+	}
+	if pcm, ok := e.assets.SoundPCM(id); ok && pcm != nil && pcm.Rate > 0 && pcm.Channels > 0 {
+		o := hVal.AsObject()
+		_ = o.SetProp(r, engine.InternKey("sampleRate"), moejs.Int(int64(pcm.Rate)))
+		_ = o.SetProp(r, engine.InternKey("channelCount"), moejs.Int(int64(pcm.Channels)))
+		_ = o.SetProp(r, engine.InternKey("durationInSeconds"), moejs.Number(pcm.DurationSeconds()))
+	}
+	return hVal, nil
+}
+
+func makeAssetHandle(r *engine.Realm, kind string, id int64) (engine.Value, error) {
+	obj := r.NewObject()
+	_ = obj.SetProp(r, keyAssetKind, moejs.String(kind))
+	_ = obj.SetProp(r, keyAssetID, moejs.Int(id))
+	return engine.ObjectValue(obj), nil
+}
+
+func applySpecMap(spec *Spec, m map[string]any) error {
+	if v, ok := asInt(m["width"]); ok && v > 0 {
+		spec.Width = v
+	}
+	if v, ok := asInt(m["height"]); ok && v > 0 {
+		spec.Height = v
+	}
+	if v, ok := asFloat(m["fps"]); ok && v > 0 {
+		spec.FPS = v
+	}
+	if v, ok := asInt(m["durationInFrames"]); ok && v > 0 {
+		spec.Frames = v
+	} else if v, ok := asInt(m["frames"]); ok && v > 0 {
+		spec.Frames = v
+	}
+	if v, ok := asFloat(m["scale"]); ok && v > 0 {
+		spec.Scale = float32(v)
+	}
+	if v, ok := m["dark"].(bool); ok {
+		spec.Dark = v
+	}
+	if v, ok := m["transparent"].(bool); ok {
+		spec.Transparent = v
+	}
+	if v, ok := asString(m["locale"]); ok && v != "" {
+		spec.Locale = v
+	}
+	if bgStr, ok := asString(m["background"]); ok && bgStr != "" {
+		c, err := parseColor(bgStr)
+		if err != nil {
+			return fmt.Errorf("invalid background color %q: %w", bgStr, err)
+		}
+		spec.Background = c
+	}
+	return nil
+}
+
+func applyMetadataOverrides(rt *moejs.Runtime, spec *Spec, metaVal moejs.Value, mergedProps *map[string]any) error {
+	raw, err := rt.ToGo(metaVal)
+	if err != nil {
+		return err
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return nil
+	}
+	if err := applySpecMap(spec, m); err != nil {
+		return err
+	}
+	if pMap, ok := m["props"].(map[string]any); ok {
+		next := make(map[string]any, len(*mergedProps)+len(pMap))
+		maps.Copy(next, *mergedProps)
+		maps.Copy(next, pMap)
+		*mergedProps = next
+	}
+	return nil
+}
+
+func parseCompositionSpec(rt *moejs.Runtime, defVal moejs.Value) (Spec, map[string]any, moejs.Value, moejs.Value, error) {
+	spec := Spec{ID: "composition", Width: 1920, Height: 1080, FPS: 30, Frames: 90, Scale: 1}
+	raw, err := rt.ToGo(defVal)
+	if err != nil {
+		return spec, nil, moejs.Undefined(), moejs.Undefined(), fmt.Errorf("anonmotion: read composition spec: %w", err)
+	}
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return spec, nil, moejs.Undefined(), moejs.Undefined(), errors.New("anonmotion: composition must be an object")
+	}
+	if v, ok := asString(m["id"]); ok && v != "" {
+		spec.ID = v
+	}
+	if err := applySpecMap(&spec, m); err != nil {
+		return spec, nil, moejs.Undefined(), moejs.Undefined(), fmt.Errorf("anonmotion: %w", err)
+	}
+	if mb, ok := m["motionBlur"].(map[string]any); ok {
+		if s, ok := asInt(mb["samples"]); ok {
+			spec.MotionBlur.Samples = s
+		}
+		if sh, ok := asFloat(mb["shutter"]); ok {
+			spec.MotionBlur.Shutter = sh
+		}
+	}
+	defaultProps, _ := m["defaultProps"].(map[string]any)
+	setupFn, err := rt.Get(defVal, "setup")
+	if err != nil {
+		return spec, nil, moejs.Undefined(), moejs.Undefined(), err
+	}
+	calcMetaFn, err := rt.Get(defVal, "calculateMetadata")
+	if err != nil {
+		return spec, nil, moejs.Undefined(), moejs.Undefined(), err
+	}
+	return spec, defaultProps, setupFn, calcMetaFn, nil
+}

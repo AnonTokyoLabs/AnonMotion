@@ -1,0 +1,34 @@
+# Build & render outputs (anchored to repo root so example data like examples/**/out/*.json stays tracked)
+/out/
+/dist/
+/build/
+/anonmotion
+/anonmotion.exe
+
+# Compiled Go binaries, test binaries & profiles
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.pprof
+*.prof
+*.cpuprofile
+*.memprofile
+coverage.out
+coverage.html
+
+# Default CLI render/still outputs & temporary render files
+/out.mp4
+/still.png
+.anonmotion-tmp-*
+
+# Node / IDE / OS files
+node_modules/
+.idea/
+.vscode/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
