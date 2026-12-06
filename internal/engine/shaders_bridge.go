@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -251,6 +251,79 @@ func buildUIEffect(vm *workerVM, raw any) (ui.Effect, bool, error) {
 	return out, true, nil
 }
 
+type rawEffectStage struct {
+	kageSrc   string
+	uniforms  map[string]any
+	maxOffset ui.Point
+	kind      amshader.EffectEntryKind
+	canFuse   bool
+}
+
+func parseRawEffectStage(vm *workerVM, raw any) (rawEffectStage, bool) {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		return rawEffectStage{}, false
+	}
+	if en, ok := m["enabled"].(bool); ok && !en {
+		return rawEffectStage{}, false
+	}
+	isFx, _ := m["__amEffect"].(bool)
+	if !isFx {
+		return rawEffectStage{}, false
+	}
+	kageSrc, _ := asString(m["kage"])
+	if kageSrc == "" {
+		return rawEffectStage{}, false
+	}
+	kind, canFuse := amshader.InspectEffectSource(kageSrc)
+	if !canFuse {
+		return rawEffectStage{}, false
+	}
+	uniforms := initUniforms(vm)
+	mergeUniforms(uniforms, m["uniforms"])
+	return rawEffectStage{
+		kageSrc:   kageSrc,
+		uniforms:  uniforms,
+		maxOffset: parsePoint2(m["maxOffset"]),
+		kind:      kind,
+		canFuse:   true,
+	}, true
+}
+
+func buildFusedUIEffect(stages []rawEffectStage) (ui.Effect, bool, error) {
+	sources := make([]string, len(stages))
+	for i, st := range stages {
+		sources[i] = st.kageSrc
+	}
+	sh, uniformMaps, err := amshader.FuseEffects(sources)
+	if err != nil {
+		return nil, false, err
+	}
+	mergedUniforms := make(map[string]any, len(stages)*4)
+	for i, st := range stages {
+		uMap := uniformMaps[i]
+		for k, v := range st.uniforms {
+			if renamed, ok := uMap[k]; ok {
+				mergedUniforms[renamed] = v
+			}
+		}
+	}
+	var out ui.Effect
+	var effectErr error
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				effectErr = fmt.Errorf("fused effect: %v", rec)
+			}
+		}()
+		out = sh.Effect(shader.Options{Uniforms: mergedUniforms, MaxSampleOffset: stages[0].maxOffset})
+	}()
+	if effectErr != nil {
+		return nil, false, effectErr
+	}
+	return out, true, nil
+}
+
 func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.Effect, error) {
 	if propsObj == nil {
 		return nil, nil
@@ -267,15 +340,89 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.Effect, err
 	if !ok {
 		items = []any{raw}
 	}
-	out := make([]ui.Effect, 0, len(items))
-	for _, item := range items {
-		fx, has, err := buildUIEffect(vm, item)
-		if err != nil {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if len(items) == 1 {
+		fx, has, err := buildUIEffect(vm, items[0])
+		if err != nil || !has {
 			return nil, err
+		}
+		return []ui.Effect{fx}, nil
+	}
+
+	out := make([]ui.Effect, 0, len(items))
+	var pending []rawEffectStage
+	flushPending := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if len(pending) == 1 {
+			st := pending[0]
+			sh, err := amshader.GetCachedDynamic(st.kageSrc)
+			if err != nil {
+				return err
+			}
+			var fx ui.Effect
+			var effectErr error
+			func() {
+				defer func() {
+					if rec := recover(); rec != nil {
+						effectErr = fmt.Errorf("effect: %v", rec)
+					}
+				}()
+				fx = sh.Effect(shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset})
+			}()
+			if effectErr != nil {
+				return effectErr
+			}
+			out = append(out, fx)
+			pending = pending[:0]
+			return nil
+		}
+		fx, has, err := buildFusedUIEffect(pending)
+		if err != nil {
+			for _, st := range pending {
+				sh, gerr := amshader.GetCachedDynamic(st.kageSrc)
+				if gerr != nil {
+					return gerr
+				}
+				out = append(out, sh.Effect(shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset}))
+			}
+			pending = pending[:0]
+			return nil
 		}
 		if has {
 			out = append(out, fx)
 		}
+		pending = pending[:0]
+		return nil
+	}
+
+	for _, item := range items {
+		st, fusible := parseRawEffectStage(vm, item)
+		if !fusible {
+			if err := flushPending(); err != nil {
+				return nil, err
+			}
+			fx, has, err := buildUIEffect(vm, item)
+			if err != nil {
+				return nil, err
+			}
+			if has {
+				out = append(out, fx)
+			}
+			continue
+		}
+		if len(pending) > 0 && st.kind != amshader.EffectKindColor {
+			if err := flushPending(); err != nil {
+				return nil, err
+			}
+		}
+		pending = append(pending, st)
+	}
+	if err := flushPending(); err != nil {
+		return nil, err
 	}
 	return out, nil
 }

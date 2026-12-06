@@ -184,19 +184,41 @@ export const glow = defineEffect(
     helpers: [fxLuma],
     layerEffect(pos, u) {
       const base = layerSample(pos);
-      let acc = vec3(0.0);
-      let wSum = 0.0;
-      for (let ring = 1; ring <= 3; ring++) {
-        const rad = (u.Radius * float(ring)) / 3.0;
-        const w = 1.0 / (1.0 + float(ring) * 0.6);
-        for (let k = 0; k < 8; k++) {
-          const ang = float(k) * 0.78539816;
-          const s = layerSample(pos + vec2(cos(ang), sin(ang)) * rad);
-          acc += s.rgb * smoothstep(u.Threshold, min(u.Threshold + 0.35, 1.0), fxLuma(s.rgb)) * w;
-          wSum += w;
-        }
-      }
-      let g = (acc / max(wSum, 0.001)) * u.Intensity;
+      if (u.Intensity <= 0.001) return base;
+      const hi = min(u.Threshold + 0.35, 1.0);
+      const r1 = u.Radius * 0.42;
+      let inner = vec3(0.0);
+      const a0 = layerSample(pos + vec2(r1, 0.0)).rgb;
+      inner += a0 * smoothstep(u.Threshold, hi, fxLuma(a0));
+      const a1 = layerSample(pos + vec2(-r1, 0.0)).rgb;
+      inner += a1 * smoothstep(u.Threshold, hi, fxLuma(a1));
+      const a2 = layerSample(pos + vec2(0.0, r1)).rgb;
+      inner += a2 * smoothstep(u.Threshold, hi, fxLuma(a2));
+      const a3 = layerSample(pos + vec2(0.0, -r1)).rgb;
+      inner += a3 * smoothstep(u.Threshold, hi, fxLuma(a3));
+
+      const r2 = u.Radius * 0.88;
+      const c22 = r2 * 0.92387953;
+      const s22 = r2 * 0.38268343;
+      let outer = vec3(0.0);
+      const b0 = layerSample(pos + vec2(c22, s22)).rgb;
+      outer += b0 * smoothstep(u.Threshold, hi, fxLuma(b0));
+      const b1 = layerSample(pos + vec2(-c22, -s22)).rgb;
+      outer += b1 * smoothstep(u.Threshold, hi, fxLuma(b1));
+      const b2 = layerSample(pos + vec2(s22, c22)).rgb;
+      outer += b2 * smoothstep(u.Threshold, hi, fxLuma(b2));
+      const b3 = layerSample(pos + vec2(-s22, -c22)).rgb;
+      outer += b3 * smoothstep(u.Threshold, hi, fxLuma(b3));
+      const b4 = layerSample(pos + vec2(-s22, c22)).rgb;
+      outer += b4 * smoothstep(u.Threshold, hi, fxLuma(b4));
+      const b5 = layerSample(pos + vec2(s22, -c22)).rgb;
+      outer += b5 * smoothstep(u.Threshold, hi, fxLuma(b5));
+      const b6 = layerSample(pos + vec2(-c22, s22)).rgb;
+      outer += b6 * smoothstep(u.Threshold, hi, fxLuma(b6));
+      const b7 = layerSample(pos + vec2(c22, -s22)).rgb;
+      outer += b7 * smoothstep(u.Threshold, hi, fxLuma(b7));
+
+      let g = (inner * 0.14 + outer * 0.055) * u.Intensity;
       if (u.UseTint > 0.5) g = u.Color * fxLuma(g) * 1.4;
       return vec4(clamp(base.rgb + g, vec3(0.0), vec3(1.0)), max(base.a, clamp(fxLuma(g), 0.0, 1.0)));
     },
@@ -211,11 +233,25 @@ export const outline = defineEffect(
     uniforms: { Width: t.float, Color: t.vec4 },
     layerEffect(pos, u) {
       const src = layerSample(pos);
+      if (src.a >= 0.996) return src;
+      const w = u.Width;
+      const d1 = vec2(w * 0.8660254, w * 0.5);
+      const d2 = vec2(w * 0.5, w * 0.8660254);
+      const d3 = vec2(-w * 0.5, w * 0.8660254);
+      const d4 = vec2(-w * 0.8660254, w * 0.5);
       let maxA = src.a;
-      for (let k = 0; k < 12; k++) {
-        const ang = float(k) * 0.52359878;
-        maxA = max(maxA, layerSample(pos + vec2(cos(ang), sin(ang)) * u.Width).a);
-      }
+      maxA = max(maxA, layerSample(pos + vec2(w, 0.0)).a);
+      maxA = max(maxA, layerSample(pos - vec2(w, 0.0)).a);
+      maxA = max(maxA, layerSample(pos + vec2(0.0, w)).a);
+      maxA = max(maxA, layerSample(pos - vec2(0.0, w)).a);
+      maxA = max(maxA, layerSample(pos + d1).a);
+      maxA = max(maxA, layerSample(pos - d1).a);
+      maxA = max(maxA, layerSample(pos + d2).a);
+      maxA = max(maxA, layerSample(pos - d2).a);
+      maxA = max(maxA, layerSample(pos + d3).a);
+      maxA = max(maxA, layerSample(pos - d3).a);
+      maxA = max(maxA, layerSample(pos + d4).a);
+      maxA = max(maxA, layerSample(pos - d4).a);
       const ring = clamp(maxA - src.a, 0.0, 1.0) * u.Color.a;
       return src + vec4(u.Color.rgb * ring, ring) * (1.0 - src.a);
     },
