@@ -20,8 +20,9 @@ AnonMotion/
 │   └── effects/              # 77 composable GPU effects across 7 categories
 ├── types/                    # IDE TypeScript & JSX type definitions (anonmotion.d.ts)
 ├── examples/                 # Promo, effects showcase, native player demo, and 15 motion design styles
-├── docs/                     # Internal design notes and proposals
-└── .agents/skills/           # Agent skills (anonmotion authoring & underlying UI/drawing/motion guides)
+├── docs/                     # External user documentation (docs/) & internal dev docs (docs/dev/)
+├── skills/                   # Agent skills for authoring AnonMotion videos (usage, visuals, motion, shaders, audio)
+└── .agents/skills/           # Underlying MyGo UI/drawing/motion skills for Go engine contributors
 ```
 
 ## Build & Test Commands
@@ -71,4 +72,4 @@ go run ./cmd/anonmotion preview examples/promo.tsx
 3. **Deterministic Parallel Rendering**: Worker VMs evaluate frames concurrently. Compositions and stdlib code must be deterministic functions of frame index / exact frame time and seeded `random(seed)` — never `Math.random()` or `Date.now()`.
 4. **Audio-Pass Pruning**: Pass 1 collects audio cues and prunes pure-visual subtrees; keep heavy Canvas/PixelCanvas drawing inside lazy callbacks (`draw={(ctx) => ...}` / `pixels={() => rgba}`) so Pass 1 skips them and Pass 2 parallelizes across CPU cores.
 5. **GPU Shader Portability (D3D11 / Metal / OpenGL / CPU)**: When editing shaders in `internal/engine/shader/` or `stdlib/effects/`, ensure generated Kage code stays valid across D3D11 FXC, Metal, OpenGL, and CPU fallback (e.g., avoid `discard()` with `backdropSample(pos)`, declare scalar uniforms as `float`, avoid Go keywords as identifiers).
-6. **Skills**: Read `.agents/skills/anonmotion/SKILL.md` before authoring or debugging TSX video compositions.
+6. **Skills**: Read `skills/anonmotion-usage/SKILL.md` (and the domain skills in `skills/anonmotion-*`) before authoring or debugging TSX video compositions.

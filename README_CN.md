@@ -17,7 +17,7 @@
 
 > *项目名源自 **《BanG Dream! It's MyGO!!!!!》** 的 **千早爱音（Anon）**。* 🎸
 
-**[English](./README.md)** · **简体中文**
+**[English](./README.md)** · **简体中文** · **[完整文档](./docs/README.md)**
 
 </div>
 
@@ -243,6 +243,14 @@ p.SeekTo(30)
 | [`examples/effects-showcase.tsx`](examples/effects-showcase.tsx) | 七大类 GPU 特效可视化对比墙 | `go run ./cmd/anonmotion still -frame 45 -o out/effects.png examples/effects-showcase.tsx` |
 | [`examples/project.tsx`](examples/project.tsx) | **15 种动态设计风格**大型工程示例（扁平矢量、线条艺术、等距视角、3D 光线步进、赛璐璐抖线、拼贴、流体、形变、包豪斯、合成波、极光玻璃、花字、回形针、8-bit 像素 CRT、科幻 HUD） | `go run ./cmd/anonmotion list examples/project.tsx` |
 | [`examples/player-demo/main.go`](examples/player-demo/main.go) | 在自定义原生桌面应用中嵌入实时 GPU 播放器的完整示例 | `CGO_ENABLED=0 go run ./examples/player-demo` |
+
+---
+
+## 📚 完整文档
+
+- **对外使用文档（[`docs/README.md`](docs/README.md)）**：[快速上手](docs/getting-started.md)、[合成与生命周期](docs/compositions.md)、[时间线与舞台](docs/timeline.md)、[动效与转场](docs/motion.md)、[音频合成与可视化](docs/audio.md)、[媒体与字体](docs/media.md)、[原生 UI / Canvas / 像素画布](docs/ui/README.md)、[GPU Shader 与 77 种特效](docs/shaders/README.md)、[渲染与硬件编码](docs/rendering.md)、[Studio 与播放器嵌入](docs/studio-and-player.md) 与 [CLI 参考](docs/cli.md)。
+- **内部开发文档（[`docs/dev/README.md`](docs/dev/README.md)）**：面向贡献者与维护者的工程文档 —— [整体架构](docs/dev/architecture.md)、[Shader 编译器与特效扩展](docs/dev/shader-compiler.md)、[Canvas / 媒体 / 音频底层实现](docs/dev/canvas-and-media.md) 以及 [测试与标准库开发流程](docs/dev/testing-and-stdlib.md)。
+- **Agent Skills（[`skills/`](skills/)）**：面向 AI 编程助手的 AnonMotion 视频开发技能包 —— [`anonmotion-usage`](skills/anonmotion-usage/SKILL.md)、[`anonmotion-visuals`](skills/anonmotion-visuals/SKILL.md)、[`anonmotion-motion`](skills/anonmotion-motion/SKILL.md)、[`anonmotion-shaders`](skills/anonmotion-shaders/SKILL.md) 与 [`anonmotion-audio`](skills/anonmotion-audio/SKILL.md)。
 
 ---
 

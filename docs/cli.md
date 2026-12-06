@@ -1,0 +1,185 @@
+# The anonmotion CLI
+
+`anonmotion` renders compositions to video, images, and audio, previews them
+in the native GPU Studio, inspects project registries and embedded modules,
+and scaffolds new projects.
+
+## Synopsis
+
+```text
+anonmotion render  [flags] <entry.tsx>
+anonmotion still   [flags] <entry.tsx>
+anonmotion preview [flags] <entry.tsx>   (alias: studio)
+anonmotion list    <entry.tsx>           (alias: ls)
+anonmotion stdlib                        (alias: modules)
+anonmotion init    [dir]
+```
+
+Pass flags before the `<entry.tsx>` positional argument (standard Go `flag`
+parsing).
+
+## Common flags
+
+Supported by `render`, `still`, and `preview`:
+
+| Flag | Default | Description |
+|---|---|---|
+| `-id` | `""` | Composition `id` to select from a `defineProject([...])` entry file. Ignored for single-composition files. When set on a project entry, unrelated imported compositions are pruned before bundling. |
+| `-props` | `""` | JSON object merged over the composition's `defaultProps` before `calculateMetadata`, `setup`, and `render` run, e.g. `-props '{"title":"Hello"}'`. |
+
+## anonmotion render
+
+```sh
+anonmotion render [flags] <entry.tsx>
+```
+
+Renders a composition to a video file, animated image, audio track, or PNG
+image sequence. The output format is determined by `-o`:
+
+| Output `-o` | Format | Notes |
+|---|---|---|
+| `.mp4`, `.mov`, `.webm` | Video + audio | Uses system encoder by default, or FFmpeg with `-ffmpeg` / `-hwenc`. |
+| `.gif` | Animated GIF | Two-pass FFmpeg `palettegen` + `paletteuse` with Sierra dithering; preserves transparency when `transparent: true`. |
+| `.webp` | Animated WebP | FFmpeg `libwebp_anim` (`quality=85`); uses `yuva420p` when `transparent: true`. |
+| `.wav` | 48 kHz stereo PCM | Pure-Go RIFF WAV writer; skips all GPU video rendering. |
+| `.mp3` | Stereo MP3 | FFmpeg `libmp3lame` (`-q:a 2`); skips all GPU video rendering. |
+| Pattern containing `%` (e.g. `frames/%04d.png`) | PNG sequence | Renders each frame in `[from, to)` via `render.Images`. |
+
+Parent directories of `-o` are created automatically.
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-o` | `out.mp4` | Output file path or `printf`-style PNG sequence pattern. |
+| `-frames` | `""` | Inclusive frame range `START-END` (e.g. `60-180`) or a single frame index `N`. Clamped to `[0, durationInFrames - 1]`. |
+| `-codec` | `""` | Video codec: `h264`, `hevc` (alias `h265`), `prores`, `prores4444`, or `vp9`. Use `prores4444` or `vp9` to preserve alpha on `transparent: true` compositions. |
+| `-renderer` | `auto` | Rasterizer backend: `auto`, `gpu`, or `cpu`. |
+| `-workers` | `0` | Parallel worker count (`0` = automatic). Controls prefetch lookahead concurrency and multi-worker rendering when motion blur is enabled. |
+| `-ffmpeg` | `false` | Encode through AnonMotion's async FFmpeg pipeline instead of the OS system encoder. |
+| `-hwenc` | `auto` | Hardware encoder for FFmpeg: `auto`, `nvenc`, `qsv`, `amf`, `videotoolbox` (alias `vt`), or `none` (aliases `cpu`, `software`, `sw`). Setting `-hwenc` explicitly implies `-ffmpeg`. |
+| `-cpuprofile` | `""` | Write a Go `pprof` CPU profile of the render run to the given file path. |
+
+### Examples
+
+```sh
+# Hardware-accelerated H.264 MP4 via FFmpeg
+anonmotion render -ffmpeg -o out/promo.mp4 examples/promo.tsx
+
+# Software x264 in CI with CPU rasterizer
+anonmotion render -renderer cpu -ffmpeg -hwenc none -o out/ci.mp4 examples/promo.tsx
+
+# Transparent ProRes 4444 MOV overlay
+anonmotion render -codec prores4444 -o out/overlay.mov my-overlay.tsx
+
+# Render frames 60..119 of a specific project composition with custom props
+anonmotion render -id bauhaus -frames 60-119 -props '{"accent":"#ff3b30"}' -o out/clip.mp4 examples/project.tsx
+
+# Audio-only pure-Go WAV export
+anonmotion render -o out/score.wav examples/promo.tsx
+```
+
+## anonmotion still
+
+```sh
+anonmotion still [flags] <entry.tsx>
+```
+
+Renders a single frame of a composition to a PNG file. Does not mix audio.
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-frame` | `0` | Zero-based frame index to render. |
+| `-o` | `still.png` | Output PNG file path. |
+| `-renderer` | `auto` | Rasterizer backend: `auto`, `gpu`, or `cpu`. |
+
+### Examples
+
+```sh
+anonmotion still -frame 45 -o out/stills/hero.png examples/promo.tsx
+anonmotion still -id synthwave -frame 90 -o out/stills/synthwave.png examples/project.tsx
+```
+
+## anonmotion preview
+
+```sh
+anonmotion preview [flags] <entry.tsx>
+anonmotion studio  [flags] <entry.tsx>
+```
+
+Opens the native GPU Studio window with live playback, synchronized 48 kHz
+audio, transport controls, multi-composition switching, and 250 ms automatic
+hot reload. See [Studio and Player](studio-and-player.md).
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-frame` | `0` | Initial frame index on mount. |
+| `-in` | `-1` | Optional inclusive trim start frame (`-1` = unset). |
+| `-out` | `-1` | Optional inclusive trim end frame (`-1` = unset). |
+| `-rate` | `1.0` | Playback rate multiplier in `[-10, 10]` (non-zero; negative values play in reverse, e.g. `-1`, `0.5`, `2`). |
+| `-autoplay` | `true` | Start playing automatically when the window opens (`-autoplay=false` to open paused). |
+| `-loop` | `true` | Loop playback within `[in, out]` (`-loop=false` to stop at end). |
+| `-muted` | `false` | Start with audio muted. |
+| `-no-controls` | `false` | Hide the built-in transport and timeline control bar. |
+
+### Examples
+
+```sh
+# Loop frames 60..150 at half speed
+anonmotion preview -in 60 -out 150 -rate 0.5 examples/promo.tsx
+
+# Open a specific composition from a project paused on frame 90
+anonmotion preview -id hud -frame 90 -autoplay=false examples/project.tsx
+```
+
+## anonmotion list
+
+```sh
+anonmotion list <entry.tsx>
+anonmotion ls   <entry.tsx>
+```
+
+Inspects a single-composition file or `defineProject([...])` registry and
+prints each composition's `id`, dimensions, frame rate, frame count, and
+duration in seconds.
+
+```text
+ 1. flat-vector              1920x1080  30fps  300 frames (10.00s)
+ 2. line-art                 1920x1080  30fps  300 frames (10.00s)
+ ...
+```
+
+## anonmotion stdlib
+
+```sh
+anonmotion stdlib
+anonmotion modules
+```
+
+Prints every public built-in TypeScript standard library module embedded in
+the binary along with its summary and supported import aliases.
+
+Every `@anonmotion/<name>` module can also be imported as `anonmotion/<name>`
+or `anon:<name>`. The umbrella package `anonmotion` (aliases `@anonmotion`,
+`anon:index`) re-exports `core`, `easing`, `animation`, `ui`, `player`,
+`canvas`, `shader`, `shapes`, and `layout`.
+
+## anonmotion init
+
+```sh
+anonmotion init [dir]
+```
+
+Scaffolds a modular multi-file AnonMotion project in `dir` (default `.`),
+creating `src/theme.ts`, `src/cues.json`, `src/audio.ts`,
+`src/scenes/Intro.tsx`, and `src/index.tsx`.
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `CGO_ENABLED` | Set to `0` when building or installing from source; AnonMotion compiles in pure Go with no C toolchain. |
