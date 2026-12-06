@@ -3,12 +3,11 @@ package engine
 import (
 	"errors"
 	"math"
-	"strings"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/ui"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 )
 
 // Flat Float32Array command buffer opcodes shared with stdlib/canvas.ts.
@@ -392,51 +391,49 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPopClip})
 
 			case c2dDrawText:
-				if !need(4) {
+				if !need(18) {
 					break
 				}
-				x, y, strIdx, optsIdx := data[pc], data[pc+1], int(data[pc+2]), int(data[pc+3])
-				pc += 4
-				strV, _ := r.ToString(getObj(strIdx))
-				rawOpts, err := vm.rt.ToGo(getObj(optsIdx))
-				if err != nil {
-					return err
-				}
-				m, _ := rawOpts.(map[string]any)
-				alpha := 1.0
-				if v, ok := asFloat(m["alpha"]); ok {
-					alpha = v
-				}
+				x, y, strIdx := data[pc], data[pc+1], int(data[pc+2])
+				isStroke, strokeW := data[pc+3] != 0, data[pc+4]
+				fontSize, fontWeight, italic := data[pc+5], int(data[pc+6]), data[pc+7] != 0
+				famIdx, alignCode, baseCode := int(data[pc+8]), int(data[pc+9]), int(data[pc+10])
+				styleIdx := int(data[pc+11])
+				cr, cg, cb, ca := data[pc+12], data[pc+13], data[pc+14], data[pc+15]
+				alpha, shIdx := float64(data[pc+16]), int(data[pc+17])
+				pc += 18
 				if alpha <= 0 {
 					continue
 				}
-				fontSize := float32(16)
-				if v, ok := asFloat(m["fontSize"]); ok && v > 0 {
-					fontSize = float32(v)
+				if fontSize <= 0 {
+					fontSize = 16
 				}
-				fontWeight := 400
-				if v, ok := asInt(m["fontWeight"]); ok && v > 0 {
-					fontWeight = v
+				if fontWeight <= 0 {
+					fontWeight = 400
 				}
-				italic, _ := m["italic"].(bool)
-				family, _ := asString(m["fontFamily"])
+				strV, _ := r.ToString(getObj(strIdx))
+				family := ""
+				if famIdx >= 0 {
+					famV, _ := r.ToString(getObj(famIdx))
+					family = famV.GoString()
+				}
 				align := ui.Start
-				if aStr, ok := asString(m["align"]); ok {
-					if a, ok := parseAlign(aStr); ok && (a == ui.Center || a == ui.End) {
-						align = a
-					}
+				if alignCode == 1 {
+					align = ui.Center
+				} else if alignCode == 2 {
+					align = ui.End
 				}
 				textStr := strV.GoString()
 				fm := amcanvas.FontLineMetricsCached(textStr, family, fontSize, fontWeight, italic)
 				yAdj := y
-				switch strings.ToLower(func() string { s, _ := asString(m["baseline"]); return s }()) {
-				case "top", "hanging":
+				switch baseCode {
+				case 1:
 					if lead := fm.Baseline - fontSize*0.88; lead > 0 {
 						yAdj -= lead
 					}
-				case "middle":
+				case 2:
 					yAdj -= fm.Baseline - fontSize*0.37
-				case "bottom", "ideographic":
+				case 3:
 					yAdj -= fm.Baseline + fm.Descent
 				default:
 					yAdj -= fm.Baseline
@@ -445,26 +442,53 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					Kind: amcanvas.CmdText, Text: textStr, X0: x, Y0: yAdj,
 					FontSize: fontSize, FontWeight: fontWeight, Italic: italic, FontFamily: family, Align: align,
 				}
-				if fillStr, ok := asString(m["fillColor"]); ok && fillStr != "" {
-					if fc, err := parseColor(fillStr); err == nil {
-						cmd.Color = scaleColorAlpha(fc, alpha)
-					}
-				} else if gm, ok := m["fillColor"].(map[string]any); ok {
-					if stops, _ := parseGradientStopsAlpha(gm["stops"], alpha, false); len(stops) > 0 {
-						cmd.Color = stops[0].Color
-					}
-				}
-				if strokeStr, ok := asString(m["strokeColor"]); ok && strokeStr != "" {
-					if sc, err := parseColor(strokeStr); err == nil {
-						cmd.StrokeCol, cmd.StrokeW, cmd.HasStroke = scaleColorAlpha(sc, alpha), 1, true
-						if sw, ok := asFloat(m["strokeWidth"]); ok && sw > 0 {
-							cmd.StrokeW = float32(sw)
+				var textCol ui.Color
+				hasCol := false
+				if styleIdx < 0 {
+					textCol = ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))
+					hasCol = true
+				} else {
+					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
+					if cs, ok := rawStyle.(string); ok && cs != "" {
+						if fc, err := parseColor(cs); err == nil {
+							textCol, hasCol = scaleColorAlpha(fc, alpha), true
+						}
+					} else if !isStroke {
+						if gm, ok := rawStyle.(map[string]any); ok {
+							if stops, _ := parseGradientStopsAlpha(gm["stops"], alpha, false); len(stops) > 0 {
+								textCol, hasCol = stops[0].Color, true
+							}
 						}
 					}
 				}
-				if sh, ok := m["shadow"].(map[string]any); ok {
-					if ox, oy, bl, sc, ok := parseShadowMap(sh, alpha); ok {
-						cmd.ShadowX, cmd.ShadowY, cmd.ShadowBlur, cmd.ShadowCol, cmd.HasShadow = ox, oy, bl, sc, true
+				if hasCol {
+					if isStroke {
+						if strokeW <= 0 {
+							strokeW = 1
+						}
+						cmd.StrokeCol, cmd.StrokeW, cmd.HasStroke = textCol, strokeW, true
+					} else {
+						cmd.Color = textCol
+					}
+				}
+				if shIdx >= 0 {
+					if rawSh, err := vm.rt.ToGo(getObj(shIdx)); err == nil {
+						if sh, ok := rawSh.(map[string]any); ok {
+							if ox, oy, bl, sc, ok := parseShadowMap(sh, alpha); ok {
+								cmd.ShadowX, cmd.ShadowY, cmd.ShadowBlur, cmd.ShadowCol, cmd.HasShadow = ox, oy, bl, sc, true
+							}
+						}
+					}
+				}
+				if nCmds := len(cmds); nCmds > 0 {
+					prev := &cmds[nCmds-1]
+					if prev.Kind == amcanvas.CmdText && prev.HasStroke && !prev.HasShadow && prev.Color.SRGB().A == 0 &&
+						!cmd.HasStroke && !cmd.HasShadow && cmd.Color.SRGB().A > 0 &&
+						prev.Text == cmd.Text && prev.X0 == cmd.X0 && prev.Y0 == cmd.Y0 &&
+						prev.FontSize == cmd.FontSize && prev.FontWeight == cmd.FontWeight &&
+						prev.Italic == cmd.Italic && prev.FontFamily == cmd.FontFamily && prev.Align == cmd.Align {
+						prev.Color = cmd.Color
+						continue
 					}
 				}
 				cmds = append(cmds, cmd)

@@ -70,7 +70,9 @@ export class Path2D {
     this._shape = null;
     this._shapes = null;
     this._shapesValid = true;
-    this._pendingMove = null;
+    this._hasPendingMove = false;
+    this._pmX = 0;
+    this._pmY = 0;
     this._cx = this._cy = this._sx = this._sy = 0;
     this._hasPt = false;
     if (typeof arg === "string") {
@@ -82,21 +84,33 @@ export class Path2D {
       this._shape = arg._shape ? Object.assign({}, arg._shape) : null;
       this._shapes = arg._shapes ? arg._shapes.map((s) => Object.assign({}, s)) : null;
       this._shapesValid = !!arg._shapesValid;
-      this._pendingMove = arg._pendingMove ? Object.assign({}, arg._pendingMove) : null;
+      this._hasPendingMove = !!arg._hasPendingMove;
+      this._pmX = arg._pmX || 0;
+      this._pmY = arg._pmY || 0;
       this._cx = arg._cx; this._cy = arg._cy; this._sx = arg._sx; this._sy = arg._sy;
       this._hasPt = arg._hasPt;
     }
   }
+  _reset() {
+    this._ops.length = 0;
+    this._svg = null;
+    this._shape = null;
+    this._shapes = null;
+    this._shapesValid = true;
+    this._hasPendingMove = false;
+    this._cx = this._cy = this._sx = this._sy = 0;
+    this._hasPt = false;
+  }
   _invalidate(keepShapes = false) {
     this._svg = null;
     this._shape = null;
-    if (!keepShapes) { this._shapesValid = false; this._pendingMove = null; }
+    if (!keepShapes) { this._shapesValid = false; this._hasPendingMove = false; }
   }
   _isEmpty() { return !this._hasPt && this._ops.length === 0 && this._svg === null; }
   moveTo(x, y) {
     this._invalidate(true);
-    if (this._pendingMove) this._shapesValid = false;
-    if (this._shapesValid) this._pendingMove = { x, y };
+    if (this._hasPendingMove) this._shapesValid = false;
+    if (this._shapesValid) { this._hasPendingMove = true; this._pmX = x; this._pmY = y; }
     this._ops.push(__P_M, x, y);
     this._cx = this._sx = x; this._cy = this._sy = y; this._hasPt = true;
   }
@@ -119,8 +133,8 @@ export class Path2D {
     this._cx = x; this._cy = y;
   }
   arc(cx, cy, r, startAngle, endAngle, ccw = false) {
-    const empty = this._isEmpty(), pm = this._pendingMove;
-    this._pendingMove = null;
+    const empty = this._isEmpty(), hasPM = this._hasPendingMove, pmX = this._pmX, pmY = this._pmY;
+    this._hasPendingMove = false;
     this._invalidate(true);
     __amArcToCubics(this._ops, cx, cy, r, r, 0, startAngle, endAngle, !!ccw, this._hasPt);
     const sx = cx + r * Math.cos(startAngle), sy = cy + r * Math.sin(startAngle);
@@ -131,7 +145,7 @@ export class Path2D {
     if (empty && fullCircle) {
       this._shape = { x: cx - r, y: cy - r, w: r * 2, h: r * 2, r };
       this._shapes = [this._shape];
-    } else if (this._shapesValid && fullCircle && (!pm || Math.hypot(pm.x - sx, pm.y - sy) < 1e-2)) {
+    } else if (this._shapesValid && fullCircle && (!hasPM || Math.hypot(pmX - sx, pmY - sy) < 1e-2)) {
       (this._shapes ||= []).push({ x: cx - r, y: cy - r, w: r * 2, h: r * 2, r });
     } else {
       this._shapesValid = false;
@@ -139,7 +153,7 @@ export class Path2D {
   }
   ellipse(cx, cy, rx, ry, rot, startAngle, endAngle, ccw = false) {
     const empty = this._isEmpty();
-    this._pendingMove = null;
+    this._hasPendingMove = false;
     this._invalidate(true);
     __amArcToCubics(this._ops, cx, cy, rx, ry, rot || 0, startAngle, endAngle, !!ccw, this._hasPt);
     const cosR = Math.cos(rot || 0), sinR = Math.sin(rot || 0);
@@ -206,9 +220,15 @@ export class Path2D {
   }
 }
 
+const __DEFAULT_FONT = { size: 16, weight: 400, italic: false, family: "" };
+const __amFontCache = new Map();
+const __amMeasureCache = new Map();
+
 function __amParseFont(str) {
+  if (typeof str !== "string" || !str) return __DEFAULT_FONT;
+  const cached = __amFontCache.get(str);
+  if (cached !== undefined) return cached;
   let size = 16, weight = 400, italic = false, family = "";
-  if (typeof str !== "string" || !str) return { size, weight, italic, family };
   if (/\bitalic\b|\boblique\b/i.test(str)) italic = true;
   if (/\bbold\b/i.test(str)) weight = 700;
   const wMatch = str.match(/\b([1-9]00)\b/);
@@ -222,14 +242,48 @@ function __amParseFont(str) {
       if (/^(sans-serif|serif|monospace|system-ui|ui-sans-serif|ui-monospace)$/i.test(family)) family = "";
     }
   }
-  return { size, weight, italic, family };
+  const res = { size, weight, italic, family };
+  if (__amFontCache.size > 1024) __amFontCache.clear();
+  __amFontCache.set(str, res);
+  return res;
 }
 
-const __amMulMat = (m1, m2) => [
-  m1[0] * m2[0] + m1[2] * m2[1], m1[1] * m2[0] + m1[3] * m2[1],
-  m1[0] * m2[2] + m1[2] * m2[3], m1[1] * m2[2] + m1[3] * m2[3],
-  m1[0] * m2[4] + m1[2] * m2[5] + m1[4], m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
-];
+function __amMeasureWidth(str, pf) {
+  const key = pf.size + "|" + pf.weight + "|" + (pf.italic ? 1 : 0) + "|" + pf.family + "\0" + str;
+  const cached = __amMeasureCache.get(key);
+  if (cached !== undefined) return cached;
+  const w = globalThis.__am.measureText(str, pf.size, pf.weight, pf.italic, pf.family).width;
+  if (__amMeasureCache.size > 8192) __amMeasureCache.clear();
+  __amMeasureCache.set(key, w);
+  return w;
+}
+
+function __amAlignCode(a) {
+  if (a === "left" || a === "start") return 0;
+  if (a === "center") return 1;
+  if (a === "right" || a === "end") return 2;
+  const lo = String(a).toLowerCase();
+  if (lo === "center") return 1;
+  if (lo === "right" || lo === "end" || lo === "flex-end" || lo === "bottom") return 2;
+  return 0;
+}
+
+function __amBaselineCode(b) {
+  if (b === "alphabetic") return 0;
+  if (b === "middle") return 2;
+  if (b === "top" || b === "hanging") return 1;
+  if (b === "bottom" || b === "ideographic") return 3;
+  const lo = String(b).toLowerCase();
+  if (lo === "top" || lo === "hanging") return 1;
+  if (lo === "middle") return 2;
+  if (lo === "bottom" || lo === "ideographic") return 3;
+  return 0;
+}
+
+function __amIsIdentityMat(m) {
+  return Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 &&
+    Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[4]) < 1e-6 && Math.abs(m[5]) < 1e-6;
+}
 
 function __amMakeGrad(kind, props) {
   const g = Object.assign({ __amGrad: kind, stops: [] }, props);
@@ -269,6 +323,7 @@ const __REPLAY_SPEC: Record<number, [number, number, number[], boolean]> = {
   [__OP_STROKE_PATH]: [14, 11, [4, 6, 12], true],
   [__OP_CLIP_PATH]: [3, -1, [1], true],
   [__OP_POP_CLIP]: [0, -1, [], false],
+  [__OP_DRAW_TEXT]: [18, 16, [2, 8, 11, 17], false],
   [__OP_DRAW_IMAGE]: [10, 9, [0], false],
   [__OP_CLIP_RRECT]: [5, -1, [], false],
 };
@@ -297,10 +352,6 @@ function __amMakeEncoder(shared) {
     buf[len++] = pCount;
     for (let i = 0; i < pCount; i++) buf[len++] = pData[i];
   };
-  const prepPath = (pData) => {
-    const isStr = typeof pData === "string";
-    return [isStr ? addObj(pData) : -1, isStr ? 0 : pData.length];
-  };
   const enc = {
     get buf() { return buf; },
     get len() { return len; },
@@ -309,7 +360,8 @@ function __amMakeEncoder(shared) {
     pushMat(m) {
       ensure(7);
       buf[len++] = __OP_PUSH_MAT;
-      for (let i = 0; i < 6; i++) buf[len++] = m[i];
+      buf[len++] = m[0]; buf[len++] = m[1]; buf[len++] = m[2];
+      buf[len++] = m[3]; buf[len++] = m[4]; buf[len++] = m[5];
     },
     popMat() { ensure(1); buf[len++] = __OP_POP_MAT; },
     fillRRect(x, y, w, h, r, style, alpha, shadow) {
@@ -328,7 +380,8 @@ function __amMakeEncoder(shared) {
     },
     fillPath(pData, style, rule, alpha, shadow) {
       const fc = __amParseFastColor(style), styleIdx = fc ? -1 : addObj(style), shIdx = shadow ? addObj(shadow) : -1;
-      const [svgIdx, pCount] = prepPath(pData);
+      const isStr = typeof pData === "string";
+      const svgIdx = isStr ? addObj(pData) : -1, pCount = isStr ? 0 : pData.length;
       ensure(11 + pCount);
       buf[len++] = __OP_FILL_PATH;
       buf[len++] = rule === "evenodd" ? 1 : 0;
@@ -338,7 +391,8 @@ function __amMakeEncoder(shared) {
     },
     strokePath(pData, style, lw, cap, join, miter, dash, dashOff, alpha) {
       const fc = __amParseFastColor(style), styleIdx = fc ? -1 : addObj(style), dashIdx = dash ? addObj(dash) : -1;
-      const [svgIdx, pCount] = prepPath(pData);
+      const isStr = typeof pData === "string";
+      const svgIdx = isStr ? addObj(pData) : -1, pCount = isStr ? 0 : pData.length;
       ensure(15 + pCount);
       buf[len++] = __OP_STROKE_PATH;
       buf[len++] = lw;
@@ -350,7 +404,8 @@ function __amMakeEncoder(shared) {
       writePath(pData, svgIdx, pCount);
     },
     clipPath(pData, rule) {
-      const [svgIdx, pCount] = prepPath(pData);
+      const isStr = typeof pData === "string";
+      const svgIdx = isStr ? addObj(pData) : -1, pCount = isStr ? 0 : pData.length;
       ensure(4 + pCount);
       buf[len++] = __OP_CLIP_PATH;
       buf[len++] = rule === "evenodd" ? 1 : 0;
@@ -362,11 +417,19 @@ function __amMakeEncoder(shared) {
       buf[len++] = x; buf[len++] = y; buf[len++] = w; buf[len++] = h; buf[len++] = r;
     },
     popClip() { ensure(1); buf[len++] = __OP_POP_CLIP; },
-    drawText(str, x, y, opts) {
-      const sIdx = addObj(str), oIdx = addObj(opts);
-      ensure(5);
+    drawTextFlat(str, x, y, isStroke, strokeWidth, pf, alignCode, baselineCode, style, alpha, shadow) {
+      const sIdx = addObj(str);
+      const famIdx = pf.family ? addObj(pf.family) : -1;
+      const fc = __amParseFastColor(style), styleIdx = fc ? -1 : addObj(style);
+      const shIdx = shadow ? addObj(shadow) : -1;
+      ensure(19);
       buf[len++] = __OP_DRAW_TEXT;
-      buf[len++] = x; buf[len++] = y; buf[len++] = sIdx; buf[len++] = oIdx;
+      buf[len++] = x; buf[len++] = y; buf[len++] = sIdx;
+      buf[len++] = isStroke ? 1 : 0; buf[len++] = strokeWidth;
+      buf[len++] = pf.size; buf[len++] = pf.weight; buf[len++] = pf.italic ? 1 : 0;
+      buf[len++] = famIdx; buf[len++] = alignCode; buf[len++] = baselineCode;
+      writeStyle(fc, styleIdx);
+      buf[len++] = alpha; buf[len++] = shIdx;
     },
     drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh, alpha) {
       const iIdx = addObj(img);
@@ -379,14 +442,9 @@ function __amMakeEncoder(shared) {
       const sb = srcEnc.buf, slen = srcEnc.len, sobjs = srcEnc.objs;
       for (let pc = 0; pc < slen; ) {
         const op = sb[pc++];
-        if (op === __OP_DRAW_TEXT) {
-          const x = sb[pc++], y = sb[pc++], sIdx = sb[pc++], orig = sobjs[sb[pc++]];
-          enc.drawText(sobjs[sIdx], x, y, Object.assign({}, orig, { alpha: (orig.alpha ?? 1) * outerAlpha }));
-          continue;
-        }
         const spec = __REPLAY_SPEC[op];
         if (!spec) break;
-        const [fixed, alphaOff, objOffs, hasPath] = spec;
+        const fixed = spec[0], alphaOff = spec[1], objOffs = spec[2], hasPath = spec[3];
         const pCount = hasPath ? sb[pc + fixed - 1] : 0;
         const total = fixed + pCount;
         ensure(1 + total);
@@ -414,243 +472,399 @@ const __CTX_PROPS: [string, string, number][] = [
   ["globalCompositeOperation", "composite", 1], ["filter", "filter", 1],
 ];
 
-function __amWrapCanvas2D(commitFn, virtualEnc) {
-  const enc = virtualEnc || __amMakeEncoder(true);
-  let state: any = {
-    mat: [1, 0, 0, 1, 0, 0], alpha: 1, fillStyle: "#000000", strokeStyle: "#000000",
+function __amNewState() {
+  return {
+    mat: [1, 0, 0, 1, 0, 0], matId: true, alpha: 1, fillStyle: "#000000", strokeStyle: "#000000",
     lineWidth: 1, lineCap: "butt", lineJoin: "miter", miterLimit: 10, dash: null, dashOffset: 0,
     shadowBlur: 0, shadowColor: "rgba(0,0,0,0)", shadowOffsetX: 0, shadowOffsetY: 0,
-    font: "16px sans-serif", parsedFont: { size: 16, weight: 400, italic: false, family: "" },
+    font: "16px sans-serif", parsedFont: __DEFAULT_FONT,
     textAlign: "start", textBaseline: "alphabetic", letterSpacing: 0, composite: "source-over", filter: "none", clips: 0,
   };
-  const stack = [];
-  let path = new Path2D(), totalClips = 0;
+}
 
-  const isIdentity = (m) =>
-    Math.abs(m[0] - 1) < 1e-6 && Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 &&
-    Math.abs(m[3] - 1) < 1e-6 && Math.abs(m[4]) < 1e-6 && Math.abs(m[5]) < 1e-6;
+function __amResetState(s) {
+  const m = s.mat;
+  m[0] = 1; m[1] = 0; m[2] = 0; m[3] = 1; m[4] = 0; m[5] = 0;
+  s.matId = true; s.alpha = 1; s.fillStyle = "#000000"; s.strokeStyle = "#000000";
+  s.lineWidth = 1; s.lineCap = "butt"; s.lineJoin = "miter"; s.miterLimit = 10; s.dash = null; s.dashOffset = 0;
+  s.shadowBlur = 0; s.shadowColor = "rgba(0,0,0,0)"; s.shadowOffsetX = 0; s.shadowOffsetY = 0;
+  s.font = "16px sans-serif"; s.parsedFont = __DEFAULT_FONT;
+  s.textAlign = "start"; s.textBaseline = "alphabetic"; s.letterSpacing = 0; s.composite = "source-over"; s.filter = "none"; s.clips = 0;
+}
 
-  const withMat = (fn) => {
-    const m = state.mat;
-    if (Math.abs(m[0] * m[3] - m[1] * m[2]) < 1e-9) return;
-    if (isIdentity(m)) { fn(); return; }
-    enc.pushMat(m); fn(); enc.popMat();
-  };
+function __amCopyState(dst, src) {
+  const dm = dst.mat, sm = src.mat;
+  dm[0] = sm[0]; dm[1] = sm[1]; dm[2] = sm[2]; dm[3] = sm[3]; dm[4] = sm[4]; dm[5] = sm[5];
+  dst.matId = src.matId; dst.alpha = src.alpha; dst.fillStyle = src.fillStyle; dst.strokeStyle = src.strokeStyle;
+  dst.lineWidth = src.lineWidth; dst.lineCap = src.lineCap; dst.lineJoin = src.lineJoin; dst.miterLimit = src.miterLimit;
+  dst.dash = src.dash ? src.dash.slice() : null; dst.dashOffset = src.dashOffset;
+  dst.shadowBlur = src.shadowBlur; dst.shadowColor = src.shadowColor; dst.shadowOffsetX = src.shadowOffsetX; dst.shadowOffsetY = src.shadowOffsetY;
+  dst.font = src.font; dst.parsedFont = src.parsedFont;
+  dst.textAlign = src.textAlign; dst.textBaseline = src.textBaseline; dst.letterSpacing = src.letterSpacing;
+  dst.composite = src.composite; dst.filter = src.filter; dst.clips = src.clips;
+}
 
-  const getShadow = () =>
-    state.shadowBlur > 0 || state.shadowOffsetX !== 0 || state.shadowOffsetY !== 0
-      ? { blur: state.shadowBlur, ox: state.shadowOffsetX, oy: state.shadowOffsetY, color: state.shadowColor }
+const __amCtxProto: any = {
+  get font() { return this._s.font; },
+  set font(v) { const sv = String(v); if (sv !== this._s.font) { this._s.font = sv; this._s.parsedFont = __amParseFont(sv); } },
+  get letterSpacing() { return this._s.letterSpacing + "px"; },
+  set letterSpacing(v) { const n = typeof v === "number" ? v : parseFloat(String(v)); this._s.letterSpacing = Number.isFinite(n) ? n : 0; },
+
+  _beginMat() {
+    const s = this._s;
+    if (s.matId) return 0;
+    const m = s.mat;
+    if (Math.abs(m[0] * m[3] - m[1] * m[2]) < 1e-9) return -1;
+    this._enc.pushMat(m);
+    return 1;
+  },
+  _shadow() {
+    const s = this._s;
+    return s.shadowBlur > 0 || s.shadowOffsetX !== 0 || s.shadowOffsetY !== 0
+      ? { blur: s.shadowBlur, ox: s.shadowOffsetX, oy: s.shadowOffsetY, color: s.shadowColor }
       : null;
-
-  const resolvePathArg = (arg0, arg1) => {
-    if (arg0 && (arg0._ops || arg0._svg)) return [arg0, typeof arg1 === "string" ? arg1 : "nonzero"];
-    return [path, typeof arg0 === "string" ? arg0 : "nonzero"];
-  };
-
-  const drawTextRun = (str, x, y, isStroke) => {
-    const s = String(str), pf = state.parsedFont;
-    const baseOpts: any = isStroke
-      ? { strokeColor: state.strokeStyle, strokeWidth: state.lineWidth }
-      : { fillColor: state.fillStyle };
-    Object.assign(baseOpts, {
-      fontSize: pf.size, fontWeight: pf.weight, italic: pf.italic, fontFamily: pf.family,
-      baseline: state.textBaseline, alpha: state.alpha, shadow: getShadow(),
-    });
-    if (state.letterSpacing && s.length > 1) {
-      const chars = Array.from(s), totalW = ctx.measureText(s).width;
-      let cx = x - (state.textAlign === "center" ? totalW / 2 : state.textAlign === "right" || state.textAlign === "end" ? totalW : 0);
-      withMat(() => {
-        for (const ch of chars) {
-          enc.drawText(ch, cx, y, Object.assign({ align: "left" }, baseOpts));
-          cx += globalThis.__am.measureText(ch, pf.size, pf.weight, pf.italic, pf.family).width + state.letterSpacing;
-        }
-      });
+  },
+  _drawTextRun(str, x, y, isStroke) {
+    const s = String(str), st = this._s, pf = st.parsedFont;
+    const style = isStroke ? st.strokeStyle : st.fillStyle;
+    const sw = isStroke ? st.lineWidth : 0;
+    const baseCode = __amBaselineCode(st.textBaseline);
+    const sh = this._shadow();
+    if (st.letterSpacing && s.length > 1) {
+      const chars = Array.from(s), totalW = this.measureText(s).width;
+      const ac = __amAlignCode(st.textAlign);
+      let cx = x - (ac === 1 ? totalW / 2 : ac === 2 ? totalW : 0);
+      const ms = this._beginMat();
+      if (ms < 0) return;
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        this._enc.drawTextFlat(ch, cx, y, isStroke, sw, pf, 0, baseCode, style, st.alpha, sh);
+        cx += __amMeasureWidth(ch, pf) + st.letterSpacing;
+      }
+      if (ms > 0) this._enc.popMat();
       return;
     }
-    baseOpts.align = state.textAlign;
-    withMat(() => enc.drawText(s, x, y, baseOpts));
-  };
+    const ms = this._beginMat();
+    if (ms < 0) return;
+    this._enc.drawTextFlat(s, x, y, isStroke, sw, pf, __amAlignCode(st.textAlign), baseCode, style, st.alpha, sh);
+    if (ms > 0) this._enc.popMat();
+  },
 
-  const ctx: any = {
-    get font() { return state.font; },
-    set font(v) { state.font = String(v); state.parsedFont = __amParseFont(state.font); },
-    get letterSpacing() { return state.letterSpacing + "px"; },
-    set letterSpacing(v) { const n = typeof v === "number" ? v : parseFloat(String(v)); state.letterSpacing = Number.isFinite(n) ? n : 0; },
+  save() {
+    const depth = this._stackDepth;
+    let slot = this._stack[depth];
+    if (!slot) { slot = __amNewState(); this._stack[depth] = slot; }
+    __amCopyState(slot, this._s);
+    this._stackDepth = depth + 1;
+  },
+  restore() {
+    if (this._stackDepth <= 0) return;
+    const prev = this._stack[--this._stackDepth];
+    while (this._s.clips > prev.clips) { this._enc.popClip(); this._s.clips--; this._totalClips--; }
+    __amCopyState(this._s, prev);
+  },
 
-    save() { stack.push(Object.assign({}, state, { mat: state.mat.slice(), dash: state.dash ? state.dash.slice() : null })); },
-    restore() {
-      if (!stack.length) return;
-      const prev = stack.pop();
-      while (state.clips > prev.clips) { enc.popClip(); state.clips--; totalClips--; }
-      state = prev;
-    },
+  translate(x, y) {
+    if (x === 0 && y === 0) return;
+    const m = this._s.mat;
+    m[4] += m[0] * x + m[2] * y;
+    m[5] += m[1] * x + m[3] * y;
+    this._s.matId = false;
+  },
+  scale(sx, sy = sx) {
+    if (sx === 1 && sy === 1) return;
+    const m = this._s.mat;
+    m[0] *= sx; m[1] *= sx; m[2] *= sy; m[3] *= sy;
+    this._s.matId = false;
+  },
+  rotate(rad) {
+    if (rad === 0) return;
+    const c = Math.cos(rad), s = Math.sin(rad), m = this._s.mat;
+    const m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    m[0] = m0 * c + m2 * s; m[1] = m1 * c + m3 * s;
+    m[2] = m2 * c - m0 * s; m[3] = m3 * c - m1 * s;
+    this._s.matId = false;
+  },
+  transform(a, b, c, d, e, f) {
+    const m = this._s.mat;
+    const m0 = m[0], m1 = m[1], m2 = m[2], m3 = m[3];
+    m[0] = m0 * a + m2 * b; m[1] = m1 * a + m3 * b;
+    m[2] = m0 * c + m2 * d; m[3] = m1 * c + m3 * d;
+    m[4] = m0 * e + m2 * f + m[4]; m[5] = m1 * e + m3 * f + m[5];
+    this._s.matId = false;
+  },
+  setTransform(a, b, c, d, e, f) {
+    const m = this._s.mat;
+    if (typeof a === "object" && a) {
+      m[0] = a.a ?? 1; m[1] = a.b ?? 0; m[2] = a.c ?? 0; m[3] = a.d ?? 1; m[4] = a.e ?? 0; m[5] = a.f ?? 0;
+    } else {
+      m[0] = a; m[1] = b; m[2] = c; m[3] = d; m[4] = e; m[5] = f;
+    }
+    this._s.matId = __amIsIdentityMat(m);
+  },
+  resetTransform() {
+    const m = this._s.mat;
+    m[0] = 1; m[1] = 0; m[2] = 0; m[3] = 1; m[4] = 0; m[5] = 0;
+    this._s.matId = true;
+  },
+  getTransform() { const m = this._s.mat; return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; },
 
-    translate(x, y) { state.mat = __amMulMat(state.mat, [1, 0, 0, 1, x, y]); },
-    scale(sx, sy = sx) { state.mat = __amMulMat(state.mat, [sx, 0, 0, sy, 0, 0]); },
-    rotate(rad) { const c = Math.cos(rad), s = Math.sin(rad); state.mat = __amMulMat(state.mat, [c, s, -s, c, 0, 0]); },
-    transform(a, b, c, d, e, f) { state.mat = __amMulMat(state.mat, [a, b, c, d, e, f]); },
-    setTransform(a, b, c, d, e, f) {
-      state.mat = typeof a === "object" && a ? [a.a ?? 1, a.b ?? 0, a.c ?? 0, a.d ?? 1, a.e ?? 0, a.f ?? 0] : [a, b, c, d, e, f];
-    },
-    resetTransform() { state.mat = [1, 0, 0, 1, 0, 0]; },
-    getTransform() { const m = state.mat; return { a: m[0], b: m[1], c: m[2], d: m[3], e: m[4], f: m[5] }; },
+  setLineDash(segs) { this._s.dash = Array.isArray(segs) && segs.length ? segs.slice() : null; },
+  getLineDash() { return this._s.dash ? this._s.dash.slice() : []; },
 
-    setLineDash(segs) { state.dash = Array.isArray(segs) && segs.length ? segs.slice() : null; },
-    getLineDash() { return state.dash ? state.dash.slice() : []; },
+  createLinearGradient(x0, y0, x1, y1) { return __amMakeGrad("linear", { x0, y0, x1, y1 }); },
+  createRadialGradient(x0, y0, r0, x1, y1, r1) { return __amMakeGrad("radial", { x0, y0, r0, x1, y1, r1 }); },
+  createConicGradient(angle, x, y) { return __amMakeGrad("conic", { angle, x, y }); },
+  createPattern(img, rep = "repeat") { return { __amPattern: true, img, rep }; },
 
-    createLinearGradient(x0, y0, x1, y1) { return __amMakeGrad("linear", { x0, y0, x1, y1 }); },
-    createRadialGradient(x0, y0, r0, x1, y1, r1) { return __amMakeGrad("radial", { x0, y0, r0, x1, y1, r1 }); },
-    createConicGradient(angle, x, y) { return __amMakeGrad("conic", { angle, x, y }); },
-    createPattern(img, rep = "repeat") { return { __amPattern: true, img, rep }; },
+  beginPath() { this._path._reset(); },
+  moveTo(x, y) { this._path.moveTo(x, y); },
+  lineTo(x, y) { this._path.lineTo(x, y); },
+  quadraticCurveTo(cpx, cpy, x, y) { this._path.quadraticCurveTo(cpx, cpy, x, y); },
+  bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { this._path.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y); },
+  arc(cx, cy, r, s, e, ccw) { this._path.arc(cx, cy, r, s, e, ccw); },
+  ellipse(cx, cy, rx, ry, rot, s, e, ccw) { this._path.ellipse(cx, cy, rx, ry, rot, s, e, ccw); },
+  arcTo(x1, y1, x2, y2, r) { this._path.arcTo(x1, y1, x2, y2, r); },
+  rect(x, y, w, h) { this._path.rect(x, y, w, h); },
+  roundRect(x, y, w, h, radii) { this._path.roundRect(x, y, w, h, radii); },
+  closePath() { this._path.closePath(); },
 
-    beginPath() { path = new Path2D(); },
-    moveTo(x, y) { path.moveTo(x, y); },
-    lineTo(x, y) { path.lineTo(x, y); },
-    quadraticCurveTo(cpx, cpy, x, y) { path.quadraticCurveTo(cpx, cpy, x, y); },
-    bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y) { path.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, x, y); },
-    arc(cx, cy, r, s, e, ccw) { path.arc(cx, cy, r, s, e, ccw); },
-    ellipse(cx, cy, rx, ry, rot, s, e, ccw) { path.ellipse(cx, cy, rx, ry, rot, s, e, ccw); },
-    arcTo(x1, y1, x2, y2, r) { path.arcTo(x1, y1, x2, y2, r); },
-    rect(x, y, w, h) { path.rect(x, y, w, h); },
-    roundRect(x, y, w, h, radii) { path.roundRect(x, y, w, h, radii); },
-    closePath() { path.closePath(); },
-
-    fill(arg0, arg1) {
-      const [target, rule] = resolvePathArg(arg0, arg1);
-      const pData = target._svg !== null ? target._svg : target._ops;
-      if (!pData || (Array.isArray(pData) && !pData.length)) return;
-      if (state.fillStyle && state.fillStyle.__amPattern && state.fillStyle.img) {
-        const img = state.fillStyle.img, iw = img.width || 256, ih = img.height || 256;
-        let minX = 0, minY = 0, maxX = 2000, maxY = 1200;
-        if (Array.isArray(pData) && pData.length >= 3) {
-          minX = minY = Infinity; maxX = maxY = -Infinity;
-          __amWalkPathPts(pData, (o, i) => {
-            if (o[i] < minX) minX = o[i]; if (o[i] > maxX) maxX = o[i];
-            if (o[i + 1] < minY) minY = o[i + 1]; if (o[i + 1] > maxY) maxY = o[i + 1];
-          });
-        }
-        ctx.save(); ctx.clip(target, rule);
-        for (let ty = Math.floor(minY / ih) * ih; ty < maxY; ty += ih) {
-          for (let tx = Math.floor(minX / iw) * iw; tx < maxX; tx += iw) ctx.drawImage(img, tx, ty, iw, ih);
-        }
-        ctx.restore();
-        return;
+  fill(arg0, arg1) {
+    let target = this._path, rule = "nonzero";
+    if (arg0) {
+      if (arg0._ops || arg0._svg) { target = arg0; if (typeof arg1 === "string") rule = arg1; }
+      else if (typeof arg0 === "string") { rule = arg0; }
+    }
+    const pData = target._svg !== null ? target._svg : target._ops;
+    if (!pData || (Array.isArray(pData) && !pData.length)) return;
+    const st = this._s;
+    if (st.fillStyle && st.fillStyle.__amPattern && st.fillStyle.img) {
+      const img = st.fillStyle.img, iw = img.width || 256, ih = img.height || 256;
+      let minX = 0, minY = 0, maxX = 2000, maxY = 1200;
+      if (Array.isArray(pData) && pData.length >= 3) {
+        minX = minY = Infinity; maxX = maxY = -Infinity;
+        __amWalkPathPts(pData, (o, i) => {
+          if (o[i] < minX) minX = o[i]; if (o[i] > maxX) maxX = o[i];
+          if (o[i + 1] < minY) minY = o[i + 1]; if (o[i + 1] > maxY) maxY = o[i + 1];
+        });
       }
-      const fastShapes = target._shape ? [target._shape]
-        : (rule !== "evenodd" && target._shapesValid && !target._pendingMove && target._shapes?.length && typeof state.fillStyle === "string") ? target._shapes : null;
-      if (fastShapes) {
-        const shShadow = getShadow();
-        withMat(() => { for (const sh of fastShapes) enc.fillRRect(sh.x, sh.y, sh.w, sh.h, sh.r, state.fillStyle, state.alpha, shShadow); });
-        return;
+      this.save(); this.clip(target, rule);
+      for (let ty = Math.floor(minY / ih) * ih; ty < maxY; ty += ih) {
+        for (let tx = Math.floor(minX / iw) * iw; tx < maxX; tx += iw) this.drawImage(img, tx, ty, iw, ih);
       }
-      withMat(() => enc.fillPath(pData, state.fillStyle, rule, state.alpha, getShadow()));
-    },
-    stroke(arg0) {
-      const [target] = resolvePathArg(arg0, undefined);
-      const pData = target._svg !== null ? target._svg : target._ops;
-      if (!pData || (Array.isArray(pData) && !pData.length)) return;
-      const fastShapes = !state.dash && (target._shape ? [target._shape] : target._shapesValid && !target._pendingMove && target._shapes?.length ? target._shapes : null);
-      if (fastShapes) {
-        const fc = __amParseFastColor(state.strokeStyle);
+      this.restore();
+      return;
+    }
+    if (target._shape) {
+      const ms = this._beginMat();
+      if (ms < 0) return;
+      const sh = target._shape;
+      this._enc.fillRRect(sh.x, sh.y, sh.w, sh.h, sh.r, st.fillStyle, st.alpha, this._shadow());
+      if (ms > 0) this._enc.popMat();
+      return;
+    }
+    if (rule !== "evenodd" && target._shapesValid && !target._hasPendingMove && target._shapes && target._shapes.length && typeof st.fillStyle === "string") {
+      const ms = this._beginMat();
+      if (ms < 0) return;
+      const shShadow = this._shadow(), shapes = target._shapes;
+      for (let i = 0; i < shapes.length; i++) {
+        const sh = shapes[i];
+        this._enc.fillRRect(sh.x, sh.y, sh.w, sh.h, sh.r, st.fillStyle, st.alpha, shShadow);
+      }
+      if (ms > 0) this._enc.popMat();
+      return;
+    }
+    const ms = this._beginMat();
+    if (ms < 0) return;
+    this._enc.fillPath(pData, st.fillStyle, rule, st.alpha, this._shadow());
+    if (ms > 0) this._enc.popMat();
+  },
+  stroke(arg0) {
+    const target = arg0 && (arg0._ops || arg0._svg) ? arg0 : this._path;
+    const pData = target._svg !== null ? target._svg : target._ops;
+    if (!pData || (Array.isArray(pData) && !pData.length)) return;
+    const st = this._s;
+    if (!st.dash) {
+      const fastOne = target._shape;
+      const fastMany = !fastOne && target._shapesValid && !target._hasPendingMove && target._shapes && target._shapes.length ? target._shapes : null;
+      if (fastOne || fastMany) {
+        const fc = __amParseFastColor(st.strokeStyle);
         if (fc) {
-          withMat(() => { for (const sh of fastShapes) enc.strokeRRect(sh.x, sh.y, sh.w, sh.h, sh.r, state.lineWidth, fc, state.alpha); });
+          const ms = this._beginMat();
+          if (ms < 0) return;
+          if (fastOne) {
+            this._enc.strokeRRect(fastOne.x, fastOne.y, fastOne.w, fastOne.h, fastOne.r, st.lineWidth, fc, st.alpha);
+          } else {
+            for (let i = 0; i < fastMany.length; i++) {
+              const sh = fastMany[i];
+              this._enc.strokeRRect(sh.x, sh.y, sh.w, sh.h, sh.r, st.lineWidth, fc, st.alpha);
+            }
+          }
+          if (ms > 0) this._enc.popMat();
           return;
         }
       }
-      withMat(() => enc.strokePath(pData, state.strokeStyle, state.lineWidth, state.lineCap, state.lineJoin, state.miterLimit, state.dash, state.dashOffset, state.alpha));
-    },
-    clip(arg0, arg1) {
-      const [target, rule] = resolvePathArg(arg0, arg1);
-      if (target._shape) {
-        const m = state.mat;
-        if (Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && m[0] > 0 && Math.abs(m[0] - m[3]) < 1e-5) {
-          const s = m[0], sh = target._shape;
-          enc.clipRRect(sh.x * s + m[4], sh.y * s + m[5], sh.w * s, sh.h * s, sh.r * s);
-          state.clips++; totalClips++;
-          return;
-        }
-      }
-      let pData = target._svg !== null ? target._svg : target._ops;
-      if (!pData || (Array.isArray(pData) && !pData.length)) return;
-      if (Array.isArray(pData) && !isIdentity(state.mat)) pData = __amTransformOps(pData, state.mat);
-      enc.clipPath(pData, rule);
-      state.clips++; totalClips++;
-    },
-
-    fillRect(x, y, w, h) {
-      if (state.fillStyle && state.fillStyle.__amPattern && state.fillStyle.img) {
-        const r = new Path2D(); r.rect(x, y, w, h); ctx.fill(r); return;
-      }
-      withMat(() => enc.fillRRect(x, y, w, h, 0, state.fillStyle, state.alpha, getShadow()));
-    },
-    strokeRect(x, y, w, h) {
-      const fc = !state.dash ? __amParseFastColor(state.strokeStyle) : null;
-      if (fc) { withMat(() => enc.strokeRRect(x, y, w, h, 0, state.lineWidth, fc, state.alpha)); return; }
-      const r = new Path2D(); r.rect(x, y, w, h);
-      withMat(() => enc.strokePath(r._ops, state.strokeStyle, state.lineWidth, state.lineCap, state.lineJoin, state.miterLimit, state.dash, state.dashOffset, state.alpha));
-    },
-    clearRect(x, y, w, h) {
-      if (virtualEnc && ctx.canvas && x <= 0 && y <= 0 && w >= ctx.canvas.width && h >= ctx.canvas.height) virtualEnc.reset();
-    },
-
-    measureText(str) {
-      const s = String(str), pf = state.parsedFont;
-      let width = 0;
-      if (state.letterSpacing && s.length > 1) {
-        const chars = Array.from(s);
-        for (let i = 0; i < chars.length; i++) {
-          width += globalThis.__am.measureText(chars[i], pf.size, pf.weight, pf.italic, pf.family).width;
-          if (i < chars.length - 1) width += state.letterSpacing;
-        }
-      } else {
-        width = globalThis.__am.measureText(s, pf.size, pf.weight, pf.italic, pf.family).width;
-      }
-      return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width, actualBoundingBoxAscent: pf.size * 0.8, actualBoundingBoxDescent: pf.size * 0.2 };
-    },
-    fillText(str, x, y) { drawTextRun(str, x, y, false); },
-    strokeText(str, x, y) { drawTextRun(str, x, y, true); },
-
-    drawImage(img, a1, a2, a3, a4, a5, a6, a7, a8) {
-      if (!img) return;
-      const iw = img.width || 0, ih = img.height || 0;
-      let sx = 0, sy = 0, sw = iw, sh = ih, dx = 0, dy = 0, dw = iw, dh = ih;
-      if (arguments.length === 3) { dx = a1; dy = a2; }
-      else if (arguments.length === 5) { dx = a1; dy = a2; dw = a3; dh = a4; }
-      else if (arguments.length >= 9) { sx = a1; sy = a2; sw = a3; sh = a4; dx = a5; dy = a6; dw = a7; dh = a8; }
-      if (img.__amVirtualCanvas && img._enc) {
-        ctx.save(); ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip();
-        const scaleX = sw > 0 ? dw / sw : 1, scaleY = sh > 0 ? dh / sh : 1;
-        ctx.translate(dx - sx * scaleX, dy - sy * scaleY); ctx.scale(scaleX, scaleY);
-        const outerAlpha = state.alpha;
-        withMat(() => enc.replayVirtual(img._enc, outerAlpha));
-        ctx.restore();
+    }
+    const ms = this._beginMat();
+    if (ms < 0) return;
+    this._enc.strokePath(pData, st.strokeStyle, st.lineWidth, st.lineCap, st.lineJoin, st.miterLimit, st.dash, st.dashOffset, st.alpha);
+    if (ms > 0) this._enc.popMat();
+  },
+  clip(arg0, arg1) {
+    let target = this._path, rule = "nonzero";
+    if (arg0) {
+      if (arg0._ops || arg0._svg) { target = arg0; if (typeof arg1 === "string") rule = arg1; }
+      else if (typeof arg0 === "string") { rule = arg0; }
+    }
+    const st = this._s;
+    if (target._shape) {
+      const m = st.mat;
+      if (Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && m[0] > 0 && Math.abs(m[0] - m[3]) < 1e-5) {
+        const s = m[0], sh = target._shape;
+        this._enc.clipRRect(sh.x * s + m[4], sh.y * s + m[5], sh.w * s, sh.h * s, sh.r * s);
+        st.clips++; this._totalClips++;
         return;
       }
-      if (img.__amAsset === "image" || img.__amAsset === "gif") {
-        withMat(() => enc.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh, state.alpha));
-      }
-    },
+    }
+    let pData = target._svg !== null ? target._svg : target._ops;
+    if (!pData || (Array.isArray(pData) && !pData.length)) return;
+    if (Array.isArray(pData) && !st.matId) pData = __amTransformOps(pData, st.mat);
+    this._enc.clipPath(pData, rule);
+    st.clips++; this._totalClips++;
+  },
 
-    __flush() {
-      while (totalClips > 0) { enc.popClip(); totalClips--; }
-      if (commitFn && enc.len > 0) commitFn(enc.buf, enc.len, enc.objs);
-      enc.reset();
+  fillRect(x, y, w, h) {
+    const st = this._s;
+    if (st.fillStyle && st.fillStyle.__amPattern && st.fillStyle.img) {
+      const r = new Path2D(); r.rect(x, y, w, h); this.fill(r); return;
+    }
+    const ms = this._beginMat();
+    if (ms < 0) return;
+    this._enc.fillRRect(x, y, w, h, 0, st.fillStyle, st.alpha, this._shadow());
+    if (ms > 0) this._enc.popMat();
+  },
+  strokeRect(x, y, w, h) {
+    const st = this._s;
+    const fc = !st.dash ? __amParseFastColor(st.strokeStyle) : null;
+    if (fc) {
+      const ms = this._beginMat();
+      if (ms < 0) return;
+      this._enc.strokeRRect(x, y, w, h, 0, st.lineWidth, fc, st.alpha);
+      if (ms > 0) this._enc.popMat();
+      return;
+    }
+    const r = new Path2D(); r.rect(x, y, w, h);
+    const ms = this._beginMat();
+    if (ms < 0) return;
+    this._enc.strokePath(r._ops, st.strokeStyle, st.lineWidth, st.lineCap, st.lineJoin, st.miterLimit, st.dash, st.dashOffset, st.alpha);
+    if (ms > 0) this._enc.popMat();
+  },
+  clearRect(x, y, w, h) {
+    if (this._isVirtual && this.canvas && x <= 0 && y <= 0 && w >= this.canvas.width && h >= this.canvas.height) this._enc.reset();
+  },
+
+  measureText(str) {
+    const s = String(str), st = this._s, pf = st.parsedFont;
+    let width = 0;
+    if (st.letterSpacing && s.length > 1) {
+      const chars = Array.from(s);
+      for (let i = 0; i < chars.length; i++) {
+        width += __amMeasureWidth(chars[i], pf);
+        if (i < chars.length - 1) width += st.letterSpacing;
+      }
+    } else {
+      width = __amMeasureWidth(s, pf);
+    }
+    return { width, actualBoundingBoxLeft: 0, actualBoundingBoxRight: width, actualBoundingBoxAscent: pf.size * 0.8, actualBoundingBoxDescent: pf.size * 0.2 };
+  },
+  fillText(str, x, y) { this._drawTextRun(str, x, y, false); },
+  strokeText(str, x, y) { this._drawTextRun(str, x, y, true); },
+
+  drawImage(img, a1, a2, a3, a4, a5, a6, a7, a8) {
+    if (!img) return;
+    const iw = img.width || 0, ih = img.height || 0;
+    let sx = 0, sy = 0, sw = iw, sh = ih, dx = 0, dy = 0, dw = iw, dh = ih;
+    if (arguments.length === 3) { dx = a1; dy = a2; }
+    else if (arguments.length === 5) { dx = a1; dy = a2; dw = a3; dh = a4; }
+    else if (arguments.length >= 9) { sx = a1; sy = a2; sw = a3; sh = a4; dx = a5; dy = a6; dw = a7; dh = a8; }
+    if (img.__amVirtualCanvas && img._enc) {
+      this.save(); this.beginPath(); this.rect(dx, dy, dw, dh); this.clip();
+      const scaleX = sw > 0 ? dw / sw : 1, scaleY = sh > 0 ? dh / sh : 1;
+      this.translate(dx - sx * scaleX, dy - sy * scaleY); this.scale(scaleX, scaleY);
+      const outerAlpha = this._s.alpha;
+      const ms = this._beginMat();
+      if (ms >= 0) {
+        this._enc.replayVirtual(img._enc, outerAlpha);
+        if (ms > 0) this._enc.popMat();
+      }
+      this.restore();
+      return;
+    }
+    if (img.__amAsset === "image" || img.__amAsset === "gif") {
+      const ms = this._beginMat();
+      if (ms < 0) return;
+      this._enc.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh, this._s.alpha);
+      if (ms > 0) this._enc.popMat();
+    }
+  },
+
+  __flush() {
+    while (this._totalClips > 0) { this._enc.popClip(); this._totalClips--; }
+    if (this._commit && this._enc.len > 0) this._commit(this._enc.buf, this._enc.len, this._enc.objs);
+    this._enc.reset();
+    this._commit = null;
+  },
+};
+
+for (const [prop, field, kind] of __CTX_PROPS) {
+  Object.defineProperty(__amCtxProto, prop, {
+    enumerable: true,
+    get() { return this._s[field]; },
+    set(v) {
+      if (kind === 0) this._s[field] = v;
+      else if (kind === 1) this._s[field] = String(v);
+      else if (kind === 2) this._s[field] = Number(v) || 0;
+      else if (kind === 3) { const n = Number(v); if (n > 0) this._s[field] = n; }
+      else if (kind === 4) this._s[field] = Math.max(0, Number(v) || 0);
+      else { const n = Number(v); if (n >= 0 && n <= 1) this._s[field] = n; }
     },
-  };
-  for (const [prop, field, kind] of __CTX_PROPS) {
-    Object.defineProperty(ctx, prop, {
-      enumerable: true,
-      get() { return state[field]; },
-      set(v) {
-        if (kind === 0) state[field] = v;
-        else if (kind === 1) state[field] = String(v);
-        else if (kind === 2) state[field] = Number(v) || 0;
-        else if (kind === 3) { const n = Number(v); if (n > 0) state[field] = n; }
-        else if (kind === 4) state[field] = Math.max(0, Number(v) || 0);
-        else { const n = Number(v); if (n >= 0 && n <= 1) state[field] = n; }
-      },
-    });
+  });
+}
+
+const __amSharedEnc = __amMakeEncoder(true);
+let __amMainCtx: any = null;
+
+function __amWrapCanvas2D(commitFn, virtualEnc) {
+  if (!virtualEnc) {
+    if (!__amMainCtx) {
+      __amMainCtx = Object.create(__amCtxProto);
+      __amMainCtx._enc = __amSharedEnc;
+      __amMainCtx._s = __amNewState();
+      __amMainCtx._stack = [];
+      __amMainCtx._stackDepth = 0;
+      __amMainCtx._path = new Path2D();
+      __amMainCtx._totalClips = 0;
+      __amMainCtx._isVirtual = false;
+      __amMainCtx._commit = null;
+    } else {
+      __amResetState(__amMainCtx._s);
+      __amMainCtx._stackDepth = 0;
+      __amMainCtx._path._reset();
+      __amMainCtx._totalClips = 0;
+      __amSharedEnc.reset();
+    }
+    __amMainCtx._commit = commitFn;
+    return __amMainCtx;
   }
+  const ctx = Object.create(__amCtxProto);
+  ctx._enc = virtualEnc;
+  ctx._s = __amNewState();
+  ctx._stack = [];
+  ctx._stackDepth = 0;
+  ctx._path = new Path2D();
+  ctx._totalClips = 0;
+  ctx._isVirtual = true;
+  ctx._commit = commitFn;
   return ctx;
 }
 
