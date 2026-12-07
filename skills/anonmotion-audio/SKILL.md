@@ -51,6 +51,7 @@ export function buildSoundtrack(assets: AssetsLoader) {
 | `assets.sound(pathOrUrl)` | Decode WAV/MP3/Ogg natively in Go (other formats fall back to FFmpeg); HTTP(S) URLs are cached on disk. |
 | `assets.pluck(opts?)` | Quick percussive mono 48 kHz pluck (`freq`, `duration`, `gain`). |
 | `assets.track(durationSec, (t) => ...)` | 48 kHz stereo normalized mixer: `note`, `chord`, `kick`, `snare`, `hat`, `whoosh`, `pop`, `boing`, `click`, `sparkle`, `sample`, `mute`. |
+| `assets.duck(target, sidechain, opts?)` | Pure sidechain auto-ducking & optional vocal-presence EQ carving returning a new `SoundHandle`. |
 
 **Rule that bites**: Never save `t` (`TrackBuilder`) or call it after the
 `assets.track` callback returns — the builder expires immediately and throws.
@@ -86,6 +87,11 @@ audio(res.bgm, {
   and `loop`.
 - `<Video>` clips with audio automatically emit synchronized `audio()` cues
   unless `muted` is set on `<Video>` or `noAudio: true` on `assets.video()`.
+- **Auto-ducking / sidechain carving**: tag narration or `<Video>` clips with
+  `bus="voice"` and pass `duck="voice"` or
+  `duck={{ by: "voice", gainDb: -12, attackMs: 60, holdMs: 180, releaseMs: 320, carve: true }}`
+  on background music `<Audio>` / `audio()` instead of hand-coding `interpolate()`
+  volume keyframes.
 
 ## Pass-1 audio pruning hygiene
 

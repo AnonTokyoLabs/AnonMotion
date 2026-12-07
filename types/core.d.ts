@@ -49,6 +49,7 @@ declare module "@anonmotion/core" {
     gif(path: string): GifHandle;
     video(path: string, opts?: VideoLoadOptions): VideoHandle;
     track(durationSec: number, build: (t: TrackBuilder) => void): SoundHandle;
+    duck(target: SoundHandle | string, sidechain: SoundHandle | string, opts?: AudioDuckConfig): SoundHandle;
     shader(kageSource: string | ShaderDescriptor | EffectDescriptor): ShaderHandle;
     shaderFile(path: string): ShaderHandle;
     font(path: string, family?: string): string;
@@ -103,10 +104,49 @@ declare module "@anonmotion/core" {
     free(): void;
   }
 
+  export interface AudioCarveOptions {
+    /** Center frequency of the dynamic vocal-presence EQ notch in Hz (default 2200). */
+    freqHz?: number;
+    /** Q factor controlling notch bandwidth (default 0.85). */
+    q?: number;
+    /** Mid-band attenuation in dB at full ducking depth, in [-24, 0] (default -6). */
+    gainDb?: number;
+  }
+
+  export interface AudioDuckConfig {
+    /** Target linear gain multiplier while ducked, in [0, 1] (default 0.25, ~-12 dB). */
+    gain?: number;
+    /** Alternative to `gain`: target attenuation in dB (e.g. -12). Overrides `gain` when set. */
+    gainDb?: number;
+    /** Sidechain RMS detector threshold in dBFS (default -32). */
+    thresholdDb?: number;
+    /** Soft-knee width in dB around `thresholdDb` (default 6). */
+    kneeDb?: number;
+    /** Exponential fade-down time constant in milliseconds (default 60). */
+    attackMs?: number;
+    /** Hold duration in milliseconds before releasing across brief speech pauses (default 180). */
+    holdMs?: number;
+    /** Exponential recovery time constant in milliseconds (default 320). */
+    releaseMs?: number;
+    /** Lookahead window in milliseconds so ducking begins just before speech starts (default 25). */
+    lookaheadMs?: number;
+    /** Dynamic vocal-presence EQ carving: `true` for defaults or custom `AudioCarveOptions`. */
+    carve?: boolean | AudioCarveOptions;
+  }
+
+  export interface AudioDuckOptions extends AudioDuckConfig {
+    /** Sidechain bus name (or list of bus names) that triggers ducking (e.g. "voice"). */
+    by: string | readonly string[];
+  }
+
   export interface AudioPlayOptions {
     volume?: number | ((frame: number) => number); muted?: boolean;
     trimBefore?: number; trimAfter?: number; startFrom?: number; endAt?: number;
     startMs?: number; startSeconds?: number; endSeconds?: number; playbackRate?: number; loop?: boolean;
+    /** Named audio bus this cue contributes to for sidechain routing (e.g. "voice", "sfx"). */
+    bus?: string;
+    /** Sidechain auto-ducking triggered by one or more named buses (`"voice"`, `["voice", "sfx"]`, or options). */
+    duck?: string | readonly string[] | AudioDuckOptions;
   }
 
   export function Composition<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>(props: CompositionProps<P, A>): any;

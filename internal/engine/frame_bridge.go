@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -49,6 +50,8 @@ var (
 	keyScale            = engine.InternKey("scale")
 	keyDurationInFrames = engine.InternKey("durationInFrames")
 	keyVolume           = engine.InternKey("volume")
+	keyBus              = engine.InternKey("bus")
+	keyDuck             = engine.InternKey("duck")
 	keyStartMs          = engine.InternKey("startMs")
 	keyStartSec         = engine.InternKey("startSeconds")
 	keyLoop             = engine.InternKey("loop")
@@ -496,6 +499,8 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 		fps = 30
 	}
 	vol, startSec, endSec, playbackRate, loop := 1.0, 0.0, 0.0, 1.0, false
+	var bus string
+	var duck *audioDuckSpec
 
 	if o != nil {
 		if propBoolOr(r, o, "muted", false) {
@@ -535,11 +540,22 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 			playbackRate = v
 		}
 		loop, _ = propBool(r, o, keyLoop)
+		if b, ok := propString(r, o, keyBus); ok {
+			bus = strings.TrimSpace(b)
+		}
+		if dVal, ok := propVal(r, o, keyDuck); ok {
+			parsed, err := parseAudioDuckSpec(r, dVal)
+			if err != nil {
+				return err
+			}
+			duck = parsed
+		}
 	}
 	if vm.audioCollector != nil {
 		vm.audioCollector.record(audioCue{
 			soundID: id, origin: vm.rootFrameIdx - f.Index,
 			startSec: startSec, endSec: endSec, playbackRate: playbackRate, volume: vol, loop: loop,
+			bus: bus, duck: duck,
 		})
 		return nil
 	}
@@ -547,6 +563,115 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 		Volume: vol, Start: time.Duration(startSec * float64(time.Second)), Loop: loop,
 	})
 	return nil
+}
+
+func parseAudioDuckSpec(r *engine.Realm, v engine.Value) (*audioDuckSpec, error) {
+	if v.IsNullish() || (v.IsBool() && !v.IsTrue()) {
+		return nil, nil
+	}
+	if v.IsString() {
+		name := strings.TrimSpace(v.AsString().GoString())
+		if name == "" {
+			return nil, nil
+		}
+		return &audioDuckSpec{By: []string{name}}, nil
+	}
+	if !v.IsObject() {
+		return nil, fmt.Errorf("audio() duck option must be a bus name, string array, or options object")
+	}
+	o := v.AsObject()
+	// Array shorthand: duck={["voice", "sfx"]}
+	if _, hasBy := propVal(r, o, engine.InternKey("by")); !hasBy {
+		if _, hasLen := propVal(r, o, engine.InternKey("length")); hasLen {
+			list, err := jsStringSlice(r, v)
+			if err != nil {
+				return nil, fmt.Errorf("audio() duck bus list: %w", err)
+			}
+			by := cleanBusList(list)
+			if len(by) == 0 {
+				return nil, nil
+			}
+			return &audioDuckSpec{By: by}, nil
+		}
+		return nil, fmt.Errorf("audio() duck options require `by` (bus name or string[])")
+	}
+
+	byVal, _ := propVal(r, o, engine.InternKey("by"))
+	var by []string
+	if byVal.IsString() {
+		by = cleanBusList([]string{byVal.AsString().GoString()})
+	} else if byVal.IsObject() {
+		list, err := jsStringSlice(r, byVal)
+		if err != nil {
+			return nil, fmt.Errorf("audio() duck.by: %w", err)
+		}
+		by = cleanBusList(list)
+	}
+	if len(by) == 0 {
+		return nil, nil
+	}
+	cfg := parseDuckConfigObj(r, o)
+	return &audioDuckSpec{By: by, Config: cfg}, nil
+}
+
+func cleanBusList(raw []string) []string {
+	out := make([]string, 0, len(raw))
+	for _, s := range raw {
+		s = strings.TrimSpace(s)
+		if s != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func parseDuckConfigObj(r *engine.Realm, o *engine.Object) amaudio.DuckConfig {
+	var cfg amaudio.DuckConfig
+	if o == nil {
+		return cfg
+	}
+	if v, ok := propFloat(r, o, keyGain); ok {
+		cfg.Gain, cfg.HasGain = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("gainDb")); ok {
+		cfg.GainDb, cfg.HasGainDb = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("thresholdDb")); ok {
+		cfg.ThresholdDb, cfg.HasThresholdDb = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("kneeDb")); ok {
+		cfg.KneeDb, cfg.HasKneeDb = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("attackMs")); ok {
+		cfg.AttackMs, cfg.HasAttackMs = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("holdMs")); ok {
+		cfg.HoldMs, cfg.HasHoldMs = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("releaseMs")); ok {
+		cfg.ReleaseMs, cfg.HasReleaseMs = v, true
+	}
+	if v, ok := propFloat(r, o, engine.InternKey("lookaheadMs")); ok {
+		cfg.LookaheadMs, cfg.HasLookaheadMs = v, true
+	}
+	if cVal, ok := propVal(r, o, engine.InternKey("carve")); ok {
+		if cVal.IsBool() {
+			cfg.Carve = cVal.IsTrue()
+		} else if cVal.IsObject() {
+			co := cVal.AsObject()
+			cfg.Carve = true
+			if v, ok := propFloat(r, co, engine.InternKey("freqHz")); ok {
+				cfg.CarveFreqHz = v
+			}
+			if v, ok := propFloat(r, co, engine.InternKey("q")); ok {
+				cfg.CarveQ = v
+			}
+			if v, ok := propFloat(r, co, engine.InternKey("gainDb")); ok {
+				cfg.CarveGainDb, cfg.HasCarveGain = v, true
+			}
+		}
+	}
+	return cfg
 }
 
 // jsRandom implements a deterministic seeded PRNG (FNV-1a -> SplitMix64) in [0, 1),

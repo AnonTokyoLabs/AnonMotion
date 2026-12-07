@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 
+	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -326,6 +328,29 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 	ps := &videoPassState{
 		parentCtx: ctx, from: from, to: to, poolWorkers: workers, hasAudioPass: hasAudioPass,
 	}
+	if hasAudioPass && e.HasAudio() {
+		mixed, err := e.mixSoundtrackFloat32(from, to)
+		if err != nil {
+			return err
+		}
+		ps.hasPremixed = true
+		if len(mixed) > 0 {
+			samples := mixed
+			if from > 0 {
+				fps := e.spec.FPS
+				if fps <= 0 {
+					fps = 30
+				}
+				padSamples := int(math.Round(float64(from) * playerSampleRate / fps))
+				if padSamples > 0 {
+					padded := make([]float32, padSamples*2+len(mixed))
+					copy(padded[padSamples*2:], mixed)
+					samples = padded
+				}
+			}
+			ps.premixedAudio = render.SoundOf(playerSampleRate, 2, samples)
+		}
+	}
 	e.activePass.Store(ps)
 	defer func() {
 		e.activePass.Store(nil)
@@ -337,6 +362,17 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 func (e *Engine) renderFrame(c *ui.Context, f render.Frame) {
 	if e.Err() != nil {
 		return
+	}
+	if ps := e.activePass.Load(); ps != nil && ps.isAudioPass(c) {
+		if !e.HasAudio() {
+			return
+		}
+		if ps.hasPremixed {
+			if ps.premixedAudio != nil && f.Index >= ps.from && f.Index < ps.to {
+				f.Audio(ps.premixedAudio, render.AudioOptions{Volume: 1})
+			}
+			return
+		}
 	}
 	vm, err := e.vmForContext(c)
 	if err != nil {
@@ -906,6 +942,35 @@ func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 				return moejs.Undefined(), errors.New("assets.track(durationSec, fn) requires a builder function")
 			}
 			id, err := e.assets.SynthesizeTrack(vm, dur, fn)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return e.makeSoundHandle(r, id)
+		}),
+		"duck": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			resolveSound := func(argIdx int, label string) (int64, error) {
+				v := moejs.Arg(args, argIdx)
+				if id, ok := extractAssetID(r, v, "sound"); ok {
+					return id, nil
+				}
+				if v.IsString() {
+					return e.assets.LoadSound(v.AsString().GoString())
+				}
+				return 0, fmt.Errorf("assets.duck: %s must be a SoundHandle or audio path/URL", label)
+			}
+			targetID, err := resolveSound(0, "target")
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			sidechainID, err := resolveSound(1, "sidechain")
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			var cfg amaudio.DuckConfig
+			if a2 := moejs.Arg(args, 2); a2.IsObject() {
+				cfg = parseDuckConfigObj(r, a2.AsObject())
+			}
+			id, err := e.assets.DuckSound(targetID, sidechainID, cfg)
 			if err != nil {
 				return moejs.Undefined(), err
 			}

@@ -45,10 +45,12 @@ func (pf *precompFrame) nextBitmap() (*ui.Bitmap, bool) {
 // (multi-core bounded lookahead JS precomputation feeding 1 GPU thread) inside
 // Engine.RenderVideo.
 type videoPassState struct {
-	parentCtx    context.Context
-	from, to     int
-	poolWorkers  int
-	hasAudioPass bool
+	parentCtx     context.Context
+	from, to      int
+	poolWorkers   int
+	hasAudioPass  bool
+	hasPremixed   bool
+	premixedAudio *render.Sound
 
 	audioCtx atomic.Pointer[ui.Context]
 	poolOnce sync.Once

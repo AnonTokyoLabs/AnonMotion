@@ -16,6 +16,7 @@ export function Video(props: any) {
     audio(props.src.audio, {
       volume: props.volume, trimBefore: props.trimBefore, trimAfter: props.trimAfter,
       startFrom: props.startFrom, endAt: props.endAt, playbackRate: props.playbackRate, loop: props.loop,
+      bus: props.bus, duck: props.duck,
     });
   }
   return jsx("__Video", Object.assign({}, props, { frame: props?.frame !== undefined ? props.frame : f.index }), props?.key ?? null);

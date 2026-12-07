@@ -120,6 +120,21 @@ func (a *AssetRegistry) registerSound(rate, ch int, samples []float32) int64 {
 	return id
 }
 
+// DuckSound creates a new immutable SoundHandle with sidechain ducking / spectral
+// carving applied to targetID driven by sidechainID.
+func (a *AssetRegistry) DuckSound(targetID, sidechainID int64, cfg amaudio.DuckConfig) (int64, error) {
+	targetPCM, ok := a.SoundPCM(targetID)
+	if !ok || targetPCM == nil {
+		return 0, fmt.Errorf("assets.duck: unknown target sound handle %d", targetID)
+	}
+	sidechainPCM, ok := a.SoundPCM(sidechainID)
+	if !ok || sidechainPCM == nil {
+		return 0, fmt.Errorf("assets.duck: unknown sidechain sound handle %d", sidechainID)
+	}
+	out := amaudio.DuckPCM(targetPCM, sidechainPCM, cfg)
+	return a.registerSound(out.Rate, out.Channels, out.Samples), nil
+}
+
 func (a *AssetRegistry) resolvePath(rel string) string {
 	if filepath.IsAbs(rel) {
 		return rel

@@ -3,6 +3,8 @@ package engine
 import (
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	"github.com/egoist/mygo/audio"
@@ -10,6 +12,31 @@ import (
 )
 
 const playerSampleRate = 48000
+
+type audioDuckSpec struct {
+	By     []string
+	Config amaudio.DuckConfig
+	Key    string // canonical dedup/grouping key
+}
+
+func (d *audioDuckSpec) canonicalKey() string {
+	if d == nil {
+		return ""
+	}
+	if d.Key != "" {
+		return d.Key
+	}
+	by := slices.Clone(d.By)
+	slices.Sort(by)
+	rc := d.Config.Resolve(playerSampleRate)
+	d.Key = fmt.Sprintf("%s|%.6f|%.3f|%.3f|%.3f|%.3f|%.3f|%.3f|%v|%.2f|%.3f|%.3f",
+		strings.Join(by, ","),
+		rc.TargetGain, rc.ThresholdDb, rc.KneeDb,
+		rc.AttackMs, rc.HoldMs, rc.ReleaseMs, rc.LookaheadMs,
+		rc.Carve, rc.CarveFreqHz, rc.CarveQ, rc.CarveGainDb,
+	)
+	return d.Key
+}
 
 type audioCue struct {
 	soundID      int64
@@ -19,6 +46,8 @@ type audioCue struct {
 	playbackRate float64 // <= 0 treated as 1.0
 	volume       float64
 	loop         bool
+	bus          string
+	duck         *audioDuckSpec
 }
 
 type soundtrackCollector struct{ cues []audioCue }
@@ -32,6 +61,8 @@ type voiceKey struct {
 	startSec     float64
 	endSec       float64
 	playbackRate float64
+	bus          string
+	duckKey      string
 }
 
 // MixSoundtrack mixes every audio() cue into a single 48 kHz stereo *audio.Sound.
@@ -79,7 +110,7 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 	defer func() { vm.audioOnly, vm.audioCollector = false, nil }()
 
 	perFrame := make([][]audioCue, frameCount)
-	anyCue := false
+	anyCue, anyDuck := false, false
 	for idx := range frameCount {
 		i := from + idx
 		collector.reset()
@@ -89,6 +120,14 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 		if len(collector.cues) > 0 {
 			perFrame[idx] = append([]audioCue(nil), collector.cues...)
 			anyCue = true
+			if !anyDuck {
+				for _, c := range collector.cues {
+					if c.duck != nil && len(c.duck.By) > 0 {
+						anyDuck = true
+						break
+					}
+				}
+			}
 		}
 	}
 	if !anyCue {
@@ -103,10 +142,32 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 	if totalSamples <= 0 {
 		return nil, nil
 	}
-	out := make([]float32, totalSamples*2)
-	prevVols, nextVols := make(map[voiceKey]float64), make(map[voiceKey]float64)
 
-	for idx := range frameCount {
+	var out []float32
+	if !anyDuck {
+		out = make([]float32, totalSamples*2)
+		e.renderCuesIntoBuffer(out, perFrame, from, fps, baseSample, sampleAt, nil)
+	} else {
+		out = e.mixWithSidechainDucking(perFrame, from, fps, baseSample, totalSamples, sampleAt)
+	}
+
+	for i, x := range out {
+		out[i] = min(max(x, -1), 1)
+	}
+	return out, nil
+}
+
+func (e *Engine) renderCuesIntoBuffer(
+	dst []float32,
+	perFrame [][]audioCue,
+	from int,
+	fps float64,
+	baseSample int,
+	sampleAt func(int) int,
+	pred func(audioCue) bool,
+) {
+	prevVols, nextVols := make(map[voiceKey]float64), make(map[voiceKey]float64)
+	for idx := range perFrame {
 		i := from + idx
 		s0, s1 := sampleAt(i), sampleAt(i+1)
 		n := s1 - s0
@@ -115,11 +176,14 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 		}
 		clear(nextVols)
 		for _, cue := range perFrame[idx] {
+			if pred != nil && !pred(cue) {
+				continue
+			}
 			rate := cue.playbackRate
 			if rate <= 0 {
 				rate = 1
 			}
-			vk := voiceKey{cue.soundID, cue.origin, cue.startSec, cue.endSec, rate}
+			vk := voiceKey{cue.soundID, cue.origin, cue.startSec, cue.endSec, rate, cue.bus, cue.duck.canonicalKey()}
 			if _, dup := nextVols[vk]; dup {
 				continue
 			}
@@ -135,15 +199,178 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 			}
 			elapsedSec := float64(s0)/playerSampleRate - float64(cue.origin)/fps
 			rel0, rel1 := s0-baseSample, s1-baseSample
-			mixSoundPCM(out[rel0*2:rel1*2], pcm, elapsedSec, n, fromVol, cue.volume, cue.loop, cue.startSec, cue.endSec, rate)
+			mixSoundPCM(dst[rel0*2:rel1*2], pcm, elapsedSec, n, fromVol, cue.volume, cue.loop, cue.startSec, cue.endSec, rate)
 		}
 		prevVols, nextVols = nextVols, prevVols
 	}
+}
 
-	for i, x := range out {
-		out[i] = min(max(x, -1), 1)
+type duckGroup struct {
+	id   string
+	bus  string
+	duck *audioDuckSpec
+}
+
+func (e *Engine) mixWithSidechainDucking(
+	perFrame [][]audioCue,
+	from int,
+	fps float64,
+	baseSample, totalSamples int,
+	sampleAt func(int) int,
+) []float32 {
+	// 1. Discover referenced sidechain buses and distinct ducking groups.
+	referencedBuses := make(map[string]bool)
+	groupIndex := make(map[string]int)
+	var groups []duckGroup
+	nonDuckedBuses := make(map[string]bool)
+
+	for _, frameCues := range perFrame {
+		for _, cue := range frameCues {
+			if cue.duck != nil && len(cue.duck.By) > 0 {
+				for _, b := range cue.duck.By {
+					referencedBuses[b] = true
+				}
+				gid := cue.bus + "\x00" + cue.duck.canonicalKey()
+				if _, exists := groupIndex[gid]; !exists {
+					groupIndex[gid] = len(groups)
+					groups = append(groups, duckGroup{id: gid, bus: cue.bus, duck: cue.duck})
+				}
+			} else if cue.bus != "" {
+				nonDuckedBuses[cue.bus] = true
+			}
+		}
 	}
-	return out, nil
+
+	out := make([]float32, totalSamples*2)
+	busBufs := make(map[string][]float32, len(referencedBuses))
+
+	// 2. Render non-ducked cues:
+	//    - Cues feeding a referenced bus go into their bus buffer AND are added to out.
+	//    - All other non-ducked cues go straight into out.
+	e.renderCuesIntoBuffer(out, perFrame, from, fps, baseSample, sampleAt, func(c audioCue) bool {
+		return (c.duck == nil || len(c.duck.By) == 0) && !referencedBuses[c.bus]
+	})
+	for busName := range nonDuckedBuses {
+		if !referencedBuses[busName] {
+			continue
+		}
+		buf := make([]float32, totalSamples*2)
+		bn := busName
+		e.renderCuesIntoBuffer(buf, perFrame, from, fps, baseSample, sampleAt, func(c audioCue) bool {
+			return (c.duck == nil || len(c.duck.By) == 0) && c.bus == bn
+		})
+		busBufs[bn] = buf
+		addBufferInPlace(out, buf)
+	}
+
+	// 3. Topologically order ducked groups so chained ducking (e.g. voice -> sfx -> bgm)
+	//    processes upstream buses before downstream targets. Cycles break gracefully.
+	ordered := orderDuckGroups(groups)
+
+	groupBuf := make([]float32, totalSamples*2)
+	var scratchSidechain []float32
+	for _, g := range ordered {
+		clear(groupBuf)
+		gid := g.id
+		e.renderCuesIntoBuffer(groupBuf, perFrame, from, fps, baseSample, sampleAt, func(c audioCue) bool {
+			return c.duck != nil && len(c.duck.By) > 0 && (c.bus+"\x00"+c.duck.canonicalKey()) == gid
+		})
+
+		sidechain := combineSidechainBuses(g.duck.By, busBufs, &scratchSidechain, totalSamples*2)
+		if len(sidechain) > 0 {
+			amaudio.ApplyDuckingInPlace(groupBuf, sidechain, playerSampleRate, g.duck.Config)
+		}
+
+		addBufferInPlace(out, groupBuf)
+		if g.bus != "" && referencedBuses[g.bus] {
+			dstBus := busBufs[g.bus]
+			if dstBus == nil {
+				dstBus = make([]float32, totalSamples*2)
+				busBufs[g.bus] = dstBus
+			}
+			addBufferInPlace(dstBus, groupBuf)
+		}
+	}
+	return out
+}
+
+func orderDuckGroups(groups []duckGroup) []duckGroup {
+	if len(groups) <= 1 {
+		return groups
+	}
+	remaining := make([]bool, len(groups))
+	for i := range remaining {
+		remaining[i] = true
+	}
+	ordered := make([]duckGroup, 0, len(groups))
+	for len(ordered) < len(groups) {
+		// Buses still produced by remaining unscheduled ducked groups.
+		pendingBus := make(map[string]bool)
+		for i, g := range groups {
+			if remaining[i] && g.bus != "" {
+				pendingBus[g.bus] = true
+			}
+		}
+		progressed := false
+		for i, g := range groups {
+			if !remaining[i] {
+				continue
+			}
+			blocked := false
+			for _, dep := range g.duck.By {
+				if dep != g.bus && pendingBus[dep] {
+					blocked = true
+					break
+				}
+			}
+			if !blocked {
+				ordered = append(ordered, g)
+				remaining[i] = false
+				progressed = true
+			}
+		}
+		if !progressed {
+			// Cycle detected — emit remaining groups in deterministic order.
+			for i, g := range groups {
+				if remaining[i] {
+					ordered = append(ordered, g)
+					remaining[i] = false
+				}
+			}
+		}
+	}
+	return ordered
+}
+
+func combineSidechainBuses(names []string, busBufs map[string][]float32, scratch *[]float32, wantLen int) []float32 {
+	var present [][]float32
+	for _, name := range names {
+		if b := busBufs[name]; len(b) >= wantLen {
+			present = append(present, b[:wantLen])
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	if len(present) == 1 {
+		return present[0]
+	}
+	if len(*scratch) < wantLen {
+		*scratch = make([]float32, wantLen)
+	}
+	buf := (*scratch)[:wantLen]
+	copy(buf, present[0])
+	for _, b := range present[1:] {
+		addBufferInPlace(buf, b)
+	}
+	return buf
+}
+
+func addBufferInPlace(dst, src []float32) {
+	n := min(len(dst), len(src))
+	for i := range n {
+		dst[i] += src[i]
+	}
 }
 
 func mixSoundPCM(dst []float32, pcm *amaudio.PCM, elapsedSec float64, n int, v0, v1 float64, loop bool, startSec, endSec, playbackRate float64) {

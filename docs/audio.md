@@ -129,10 +129,75 @@ ends.
 | `endSeconds` | `number` | full length | End offset into the source sound in seconds. |
 | `playbackRate` | `number` | `1` | Speed/pitch multiplier (linear resampling). |
 | `loop` | `boolean` | `false` | Loops the trimmed `[start, end)` region while mounted. |
+| `bus` | `string` | `""` | Named audio bus this cue feeds for sidechain routing (e.g. `"voice"`, `"sfx"`). |
+| `duck` | `string \| string[] \| AudioDuckOptions` | none | Automatically attenuates (and optionally spectrally carves) this track whenever the referenced bus(es) have audio signal above threshold. |
 
 `<Video>` clips with embedded audio tracks automatically emit matching
 `audio()` cues unless `muted` is set on `<Video>` or `noAudio: true` /
-`muted: true` is passed to `assets.video()`.
+`muted: true` is passed to `assets.video()`. Both `bus` and `duck` work
+directly on `<Video>` as well (e.g. `<Video src={talkingHead} bus="voice" />`).
+
+## Sidechain auto-ducking and spectral carving
+
+Tag narration, dialogue, or talking-head tracks with a named `bus` and pass
+`duck` to background music so music smoothly dips during speech and recovers
+during pauses — with zero manual `interpolate()` keyframes:
+
+```tsx
+import { Sequence, Audio } from "@anonmotion/core";
+import { Video } from "@anonmotion/ui";
+
+// Feed the "voice" bus from one or more <Audio> / <Video> clips:
+<Sequence from={30} durationInFrames={150}>
+  <Audio src={res.voiceover} bus="voice" />
+</Sequence>
+<Video src={res.speaker} bus="voice" />
+
+// Shorthand: duck music with broadcast defaults whenever "voice" is active
+<Audio src={res.bgm} volume={0.85} duck="voice" />
+
+// Full options with lookahead, hold, and vocal-presence spectral carving:
+<Audio
+  src={res.bgm}
+  volume={0.85}
+  duck={{
+    by: ["voice", "sfx"],
+    gainDb: -12,        // or linear `gain: 0.25`
+    thresholdDb: -32,
+    kneeDb: 6,
+    attackMs: 60,
+    holdMs: 180,
+    releaseMs: 320,
+    lookaheadMs: 25,
+    carve: true,        // or { freqHz: 2200, q: 0.85, gainDb: -6 }
+  }}
+/>
+```
+
+### `AudioDuckOptions`
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `by` | `string \| string[]` | required | Sidechain bus name(s) whose summed signal drives ducking. |
+| `gain` | `number` | `0.25` | Target linear gain multiplier in `[0, 1]` while fully ducked. |
+| `gainDb` | `number` | unset | Target attenuation in dB (e.g. `-12`); overrides `gain` when set. |
+| `thresholdDb` | `number` | `-32` | Sidechain RMS detector threshold in dBFS. |
+| `kneeDb` | `number` | `6` | Soft-knee transition width in dB around `thresholdDb`. |
+| `attackMs` | `number` | `60` | Exponential fade-down time constant in milliseconds. |
+| `holdMs` | `number` | `180` | Hold duration in milliseconds across brief pauses between words. |
+| `releaseMs` | `number` | `320` | Exponential recovery time constant in milliseconds. |
+| `lookaheadMs` | `number` | `25` | Lookahead window in milliseconds so music begins dipping just before speech starts. |
+| `carve` | `boolean \| { freqHz?, q?, gainDb? }` | `false` | Dynamic peaking-EQ notch centered in the vocal presence band (`2200 Hz`, `Q=0.85`, `-6 dB`) blended proportionally with ducking depth. |
+
+You can also apply sidechain ducking functionally to preloaded handles inside
+`setup(assets)` using `assets.duck(target, sidechain, opts?)`:
+
+```tsx
+const duckedBgm = assets.duck(bgm, voice, {
+  gainDb: -12,
+  carve: { freqHz: 2400, q: 0.9, gainDb: -6 },
+});
+```
 
 ## Audio-pass pruning (Pass 1)
 
