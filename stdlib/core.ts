@@ -6,6 +6,10 @@ export const Fragment = "__Fragment", Sequence = "__Sequence", Loop = "__Loop", 
 export const AbsoluteFill = "__Layer";
 export const Composition = "__Composition", Folder = "__Folder";
 
+export function Still(props: any) {
+  return jsx(Composition, Object.assign({ durationInFrames: 1, fps: 1 }, props));
+}
+
 export const Series = Object.assign(
   function Series(props: any) { return jsx("__Series", props || null, props?.key); },
   { Sequence: "__SeriesSequence" },
@@ -18,11 +22,45 @@ export function Freeze(props: { frame: number; active?: boolean; children?: any 
   return jsx(Sequence, { from: outer.index - target, duration: Math.max(outer.count, Math.abs(target) + 2, 1000000), layout: "none", children: p.children });
 }
 
+let nextCtxId = 1;
+export function createContext<T>(defaultValue: T) {
+  const id = nextCtxId++;
+  function Provider(props: { value: T; children?: any }) {
+    return jsx("__ContextProvider", { id, value: props?.value, children: props?.children });
+  }
+  return Object.assign(Provider, { id, defaultValue, Provider });
+}
+
+export function useContext<T>(ctx: any): T {
+  return globalThis.__am.useContext(ctx.id, ctx.defaultValue);
+}
+
 export const useFrame = () => globalThis.__am.useFrame();
 export const useCurrentFrame = (): number => globalThis.__am.useFrame().index;
 export const useVideoConfig = () => globalThis.__am.useVideoConfig();
+export const useCurrentScale = (): number => useVideoConfig().scale || 1;
 export const useAssets = () => globalThis.__am.useAssets();
+export const getInputProps = () => globalThis.__am.getInputProps();
+export const getStaticFiles = (subDir?: string) => globalThis.__am.getStaticFiles(subDir);
+export const cancelRender = (reason: unknown): never => globalThis.__am.cancelRender(reason);
 export const audio = (sound: any, options?: any) => globalThis.__am.audio(sound, options);
+
+export function prefetch(src: string, options?: { kind?: "auto" | "image" | "audio" | "video" | "gif"; muted?: boolean }) {
+  const res = globalThis.__am.prefetch(src, options || null);
+  const free = () => {};
+  const handle: any = {
+    src: res.src,
+    kind: res.kind,
+    ready: !!res.ready,
+    error: res.error || undefined,
+    waitUntilDone: () => (res.error ? Promise.reject(new Error(res.error)) : Promise.resolve()),
+    free,
+  };
+  if (typeof Symbol !== "undefined" && (Symbol as any).dispose) {
+    handle[(Symbol as any).dispose] = free;
+  }
+  return handle;
+}
 
 export function Audio(props: any) {
   if (!props?.src || props.muted) return null;

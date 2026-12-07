@@ -1,4 +1,4 @@
-import { audio, Composition, Layer, useFrame, type SoundHandle } from "@anonmotion/core";
+import { audio, Composition, Layer, useAssets, useFrame, type SoundHandle } from "@anonmotion/core";
 import { Canvas, ShaderFill } from "@anonmotion/ui";
 import { shader, vec2, vec3, vec4, length, mix, clamp, fract, dot, max } from "@anonmotion/shader";
 import { buildLineArtAudio } from "./audio";
@@ -44,7 +44,8 @@ function LineArtScene() {
   );
 }
 
-export function LineArt(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function LineArt() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <LineArtScene />;
 }

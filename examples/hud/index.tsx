@@ -1,4 +1,4 @@
-import { Composition, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
 import { Canvas, ShaderFill } from "@anonmotion/ui";
 import K from "./cues.json";
 import { W, H, FPS, LOCK, prog, E, frameOf } from "./util";
@@ -135,7 +135,8 @@ function CyberpunkHudFilm({ earthTex }: { earthTex: ImageHandle }) {
   );
 }
 
-export function Hud(_props: Record<string, any>, res: { bgm: SoundHandle; earthTex: ImageHandle }) {
+export function Hud() {
+  const res = useAssets<{ bgm: SoundHandle; earthTex: ImageHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <CyberpunkHudFilm earthTex={res.earthTex} />;
 }

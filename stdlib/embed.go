@@ -50,7 +50,7 @@ var Modules = []ModuleInfo{
 		Aliases: []string{"@anonmotion/jsx-dev-runtime", "anonmotion/jsx-runtime", "anonmotion/jsx-dev-runtime", "anon:jsx-runtime"},
 		Summary: "Automatic JSX runtime (Fragment, jsx, jsxs, jsxDEV)",
 	},
-	pubMod("core", "Composition, Folder, frame/asset hooks, Sequence, Series, Loop, Layer, AbsoluteFill, Freeze, Camera, audio, random"),
+	pubMod("core", "Composition, Still, Folder, Context, frame/asset/input/static hooks, Sequence, Series, Loop, Layer, AbsoluteFill, Freeze, Camera, audio, prefetch, random"),
 	pubMod("easing", "Easing curves & combinators (bezier, cubic, elastic, back, bounce, in/out/inOut)"),
 	pubMod("animation", "interpolate, interpolateColor(s), spring, springIn, measureSpring, stepFrame, transform builders"),
 	pubMod("ui", "Native MyGo UI & drawing primitives (Column, Row, Box, Text, Image, Img, Path, Canvas, PixelCanvas, ShaderFill)"),

@@ -1,14 +1,18 @@
-import { Composition, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, Still, createContext, useContext, useAssets, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
 import { Column, Row, Box, Text, Spacer, Badge, Button, PrimaryButton, Switch, Slider, Progress, Path } from "@anonmotion/ui";
 import { interpolate, interpolateColor, spring } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import { TransitionSeries, linearTiming, slide, fade } from "@anonmotion/transitions";
 import { glow, shine, vignette } from "@anonmotion/effects";
 
-const INK = "#0b1120";
-const CARD_BG = "#111827";
-const MUTED = "#94a3b8";
-const ACCENT = "#22d3ee";
+const DEFAULT_THEME = {
+  ink: "#0b1120",
+  cardBg: "#111827",
+  muted: "#94a3b8",
+  accent: "#22d3ee",
+};
+
+const PromoTheme = createContext(DEFAULT_THEME);
 
 interface PromoProps {
   brand: string;
@@ -21,64 +25,104 @@ interface PromoAssets {
   pluckLow: SoundHandle;
 }
 
-export function Promo(props: PromoProps, res: PromoAssets) {
+export function Promo(props: PromoProps) {
+  const res = useAssets<PromoAssets>();
   return (
-    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-      <TransitionSeries>
-        {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
-        <TransitionSeries.Sequence durationInFrames={75}>
-          <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
-        </TransitionSeries.Sequence>
+    <PromoTheme value={DEFAULT_THEME}>
+      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+        <TransitionSeries>
+          {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
+          <TransitionSeries.Sequence durationInFrames={75} name="title">
+            <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
+          </TransitionSeries.Sequence>
 
-        <TransitionSeries.Transition
-          presentation={slide({ direction: "from-right" })}
-          timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
-        />
+          <TransitionSeries.Transition
+            presentation={slide({ direction: "from-right" })}
+            timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
+          />
 
-        {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
-        <TransitionSeries.Sequence durationInFrames={80}>
-          <WidgetCardScene sound={res.pluckMid} />
-        </TransitionSeries.Sequence>
+          {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
+          <TransitionSeries.Sequence durationInFrames={80} name="widget-card">
+            <WidgetCardScene sound={res.pluckMid} />
+          </TransitionSeries.Sequence>
 
-        <TransitionSeries.Transition
-          presentation={fade()}
-          timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
-        />
+          <TransitionSeries.Transition
+            presentation={fade()}
+            timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
+          />
 
-        {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
-        <TransitionSeries.Sequence durationInFrames={50}>
-          <OutroScene sound={res.pluckLow} />
-        </TransitionSeries.Sequence>
-      </TransitionSeries>
+          {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
+          <TransitionSeries.Sequence durationInFrames={50} name="outro">
+            <OutroScene sound={res.pluckLow} />
+          </TransitionSeries.Sequence>
+        </TransitionSeries>
+      </Layer>
+    </PromoTheme>
+  );
+}
+
+export function PromoPoster(props: PromoProps) {
+  return (
+    <Layer
+      effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}
+      style={{ justifyContent: "center", alignItems: "center", gap: 18, backgroundColor: DEFAULT_THEME.ink }}
+    >
+      <Text
+        fontSize={92}
+        bold
+        letterSpacing={-2.5}
+        color="#38bdf8"
+        effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.55, color: "#38bdf8" })]}
+      >
+        {props.brand}
+      </Text>
+      <Text fontSize={26} color={DEFAULT_THEME.muted}>
+        {props.tagline}
+      </Text>
     </Layer>
   );
 }
 
+const PROMO_DEFAULT_PROPS: PromoProps = {
+  brand: "AnonMotion",
+  tagline: "MyGo Native GPU Motion + MoeJS TSX",
+};
+
 export default () => (
-  <Composition
-    id="anonmotion-promo"
-    component={Promo}
-    width={1920}
-    height={1080}
-    fps={30}
-    durationInFrames={180}
-    scale={2}
-    dark={true}
-    background={INK}
-    defaultProps={{
-      brand: "AnonMotion",
-      tagline: "MyGo Native GPU Motion + MoeJS TSX",
-    }}
-    setup={(assets) => ({
-      pluckHigh: assets.pluck({ freq: 523.25, duration: 0.45, gain: 0.25 }),
-      pluckMid: assets.pluck({ freq: 440, duration: 0.5, gain: 0.22 }),
-      pluckLow: assets.pluck({ freq: 329.63, duration: 0.55, gain: 0.24 }),
-    })}
-  />
+  <>
+    <Composition
+      id="anonmotion-promo"
+      component={Promo}
+      width={1920}
+      height={1080}
+      fps={30}
+      durationInFrames={180}
+      scale={2}
+      dark={true}
+      background={DEFAULT_THEME.ink}
+      defaultProps={PROMO_DEFAULT_PROPS}
+      setup={(assets) => ({
+        pluckHigh: assets.pluck({ freq: 523.25, duration: 0.45, gain: 0.25 }),
+        pluckMid: assets.pluck({ freq: 440, duration: 0.5, gain: 0.22 }),
+        pluckLow: assets.pluck({ freq: 329.63, duration: 0.55, gain: 0.24 }),
+      })}
+    />
+    <Still
+      id="anonmotion-promo-poster"
+      component={PromoPoster}
+      width={1920}
+      height={1080}
+      scale={2}
+      dark={true}
+      background={DEFAULT_THEME.ink}
+      defaultProps={PROMO_DEFAULT_PROPS}
+    />
+  </>
 );
 
 function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string; sound: SoundHandle }) {
   const f = useFrame();
+  const theme = useContext(PromoTheme);
   audio(sound, { volume: 0.85 });
 
   const pop = spring({ preset: "bouncy" });
@@ -105,7 +149,7 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
       </Text>
       <Text
         fontSize={24}
-        color={MUTED}
+        color={theme.muted}
         opacity={subOpacity}
         translateY={subY}
       >
@@ -117,6 +161,7 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
 
 function WidgetCardScene({ sound }: { sound: SoundHandle }) {
   const f = useFrame();
+  const theme = useContext(PromoTheme);
   audio(sound, { volume: 0.7 });
 
   const level = interpolate(f.exact, [10, 56], [0.12, 0.92], { easing: Easing.inOut(Easing.cubic) });
@@ -133,7 +178,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
         padding={28}
         gap={18}
         radius={24}
-        background={CARD_BG}
+        background={theme.cardBg}
         shadow={{ x: 0, y: 24, blur: 60, color: "rgba(0,0,0,0.55)" }}
         effects={[shine({ progress: sheenProgress, width: 0.22, intensity: 0.22, angle: 32, color: "#bae6fd" })]}
         // Imperative MyGo Motion escape hatch: Timeline + Oklab AnimateColor!
@@ -161,12 +206,12 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
         </Row>
 
         <Row align="center" gap={8}>
-          <Text color={MUTED}>Bitrate Quality</Text>
+          <Text color={theme.muted}>Bitrate Quality</Text>
           <Spacer />
           <Text
             key="pct-counter"
             bold
-            color={ACCENT}
+            color={theme.accent}
             contentTransition={{ numeric: true, spring: "snappy" }}
           >
             {`${pct}%`}
@@ -174,7 +219,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
         </Row>
 
         <Slider value={level} min={0} max={1} />
-        <Progress value={done} textColor={ACCENT} />
+        <Progress value={done} textColor={theme.accent} />
 
         <Row gap={10} align="center">
           <Badge>{`frame ${f.index}`}</Badge>
@@ -189,6 +234,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
 
 function OutroScene({ sound }: { sound: SoundHandle }) {
   const f = useFrame();
+  const theme = useContext(PromoTheme);
   audio(sound, { volume: 0.75 });
 
   const checkDraw = interpolate(f.exact, [0, 22], [0, 1], { easing: Easing.out(Easing.cubic) });
@@ -202,16 +248,16 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
         height={64}
         d="M8 34 L24 50 L56 14"
         trim={[0, checkDraw]}
-        stroke={ACCENT}
+        stroke={theme.accent}
         strokeWidth={5}
-        effects={[glow({ radius: 14, intensity: 0.85, threshold: 0.2, color: ACCENT })]}
+        effects={[glow({ radius: 14, intensity: 0.85, threshold: 0.2, color: theme.accent })]}
       />
       <Text fontSize={50} bold opacity={titleOpacity}>
         Zero Browser. Pure Go + TSX.
       </Text>
       <Row gap={12}>
         {badges.map((name, i) => {
-          const s = spring({ frame: f.exact - (6 + i * 4), preset: "snappy" });
+          const s = spring({ delay: 6 + i * 4, preset: "snappy" });
           return (
             <Box
               key={name}
@@ -222,12 +268,12 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
               opacity={Math.min(s * 2, 1)}
               translateY={28 * (1 - s)}
             >
-              <Text fontSize={20} bold color={ACCENT}>{name}</Text>
+              <Text fontSize={20} bold color={theme.accent}>{name}</Text>
             </Box>
           );
         })}
       </Row>
-      <Sequence from={18} duration={32} layout="none">
+      <Sequence from={18} duration={32} layout="none" name="footnote">
         <OutroFootnote />
       </Sequence>
     </Column>
@@ -236,9 +282,10 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
 
 function OutroFootnote() {
   const f = useFrame();
+  const theme = useContext(PromoTheme);
   const alpha = interpolate(f.exact, [0, 12], [0, 1]);
   return (
-    <Text fontSize={16} color={MUTED} opacity={alpha}>
+    <Text fontSize={16} color={theme.muted} opacity={alpha}>
       github.com/egoist/mygo + github.com/MoeForge/moejs
     </Text>
   );

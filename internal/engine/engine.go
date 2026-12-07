@@ -412,6 +412,11 @@ func (e *Engine) vmForContext(c *ui.Context) (*workerVM, error) {
 	return actual.(*workerVM), nil
 }
 
+type contextEntry struct {
+	id  int64
+	val engine.Value
+}
+
 // workerVM holds one isolated moejs.Runtime and its per-frame Immediate-mode stack.
 type workerVM struct {
 	eng *Engine
@@ -427,6 +432,7 @@ type workerVM struct {
 	frameStack        []render.Frame
 	stacks            []siblingStack
 	textStyles        []inheritedTextStyle
+	contextStack      []contextEntry
 	rootFrameIdx      int
 	audioOnly         bool
 	muteAudio         bool
@@ -745,11 +751,13 @@ func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
 	vm.frameStack = append(vm.frameStack[:0], f)
 	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
 	vm.textStyles = vm.textStyles[:0]
+	vm.contextStack = vm.contextStack[:0]
 	defer func() {
 		vm.ctx = nil
 		vm.frameStack = vm.frameStack[:0]
 		vm.stacks = vm.stacks[:0]
 		vm.textStyles = vm.textStyles[:0]
+		vm.contextStack = vm.contextStack[:0]
 	}()
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)

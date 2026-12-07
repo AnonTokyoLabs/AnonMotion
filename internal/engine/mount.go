@@ -248,21 +248,8 @@ func (vm *workerVM) resolveAssetSrc(r *engine.Realm, propsObj *engine.Object, ta
 		if pathStr == "" {
 			return 0, true, fmt.Errorf("%s src path is empty", tag)
 		}
-		var (
-			id  int64
-			err error
-		)
-		switch kind {
-		case "image":
-			id, err = vm.eng.assets.LoadImageCached(pathStr)
-		case "gif":
-			id, err = vm.eng.assets.LoadGifCached(pathStr)
-		case "video":
-			muted := propBoolOr(r, propsObj, "muted", false) || propBoolOr(r, propsObj, "noAudio", false)
-			id, err = vm.eng.assets.LoadVideoCached(pathStr, VideoOptions{FPS: vm.eng.spec.FPS, NoAudio: muted})
-		default:
-			err = fmt.Errorf("%s does not support string src", tag)
-		}
+		muted := propBoolOr(r, propsObj, "muted", false) || propBoolOr(r, propsObj, "noAudio", false)
+		id, err := vm.eng.assets.LoadCached(kind, pathStr, VideoOptions{FPS: vm.eng.spec.FPS, NoAudio: muted})
 		return id, true, err
 	}
 	id, ok := extractAssetID(r, srcVal, kind)
@@ -577,6 +564,8 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	switch tag {
 	case "__Fragment", "Fragment":
 		return vm.mountValue(childrenVal)
+	case "__ContextProvider":
+		return vm.mountContextProvider(r, propsObj, childrenVal)
 	case "__Sequence", "Sequence":
 		return vm.mountSequence(r, propsObj, childrenVal)
 	case "__Series", "Series":
@@ -840,6 +829,17 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		return innerErr
 	}
 	return wrapChain(len(effectsChain)-1, c)
+}
+
+func (vm *workerVM) mountContextProvider(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
+	if id, ok := propInt(r, propsObj, keyAssetID); ok {
+		val, _ := propsObj.Get(r, keyValue, engine.ObjectValue(propsObj))
+		vm.contextStack = append(vm.contextStack, contextEntry{id: int64(id), val: val})
+		defer func() {
+			vm.contextStack = vm.contextStack[:len(vm.contextStack)-1]
+		}()
+	}
+	return vm.mountValue(childrenVal)
 }
 
 func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premountFor, postmountFor int, layoutNone bool, childrenVal engine.Value) error {

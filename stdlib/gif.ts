@@ -7,6 +7,8 @@ export function Gif(props: any) {
   return jsx("__Gif", Object.assign({}, props, { frame: props?.frame !== undefined ? props.frame : f.index }), props?.key ?? null);
 }
 
+export const AnimatedImage = Gif;
+
 export function getGifFrameIndex(gif: any, seconds: number, opts?: { loop?: boolean; playbackRate?: number }): number {
   const count = Math.max(1, gif.frameCount || 1), dur = gif.durationInSeconds || 0;
   if (count <= 1 || dur <= 0) return 0;

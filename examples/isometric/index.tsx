@@ -1,4 +1,4 @@
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { W, H } from "./iso3d";
 import { PAL, renderIsometricFrame } from "./world";
@@ -17,7 +17,8 @@ function IsometricCityScene() {
   );
 }
 
-export function Isometric(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Isometric() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <IsometricCityScene />;
 }

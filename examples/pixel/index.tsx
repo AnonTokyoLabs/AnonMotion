@@ -1,4 +1,4 @@
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { PixelCanvas } from "@anonmotion/ui";
 import {
   shader,
@@ -199,7 +199,8 @@ function PixelQuestFilm() {
   );
 }
 
-export function Pixel(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Pixel() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <PixelQuestFilm />;
 }

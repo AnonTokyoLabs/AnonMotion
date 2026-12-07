@@ -1,10 +1,16 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
@@ -81,6 +87,11 @@ func (vm *workerVM) hostBridge() map[string]any {
 		"useFrame":               moejs.NativeFunc(vm.jsUseFrame),
 		"useVideoConfig":         moejs.NativeFunc(vm.jsUseVideoConfig),
 		"useAssets":              moejs.NativeFunc(vm.jsUseAssets),
+		"useContext":             moejs.NativeFunc(vm.jsUseContext),
+		"getInputProps":          moejs.NativeFunc(vm.jsGetInputProps),
+		"getStaticFiles":         moejs.NativeFunc(vm.jsGetStaticFiles),
+		"cancelRender":           moejs.NativeFunc(vm.jsCancelRender),
+		"prefetch":               moejs.NativeFunc(vm.jsPrefetch),
 		"interpolate":            moejs.NativeFunc(vm.jsInterpolate),
 		"interpolateColor":       moejs.NativeFunc(vm.jsInterpolateColor),
 		"spring":                 moejs.NativeFunc(vm.jsSpring),
@@ -102,6 +113,138 @@ func (vm *workerVM) jsUseAssets(r *engine.Realm, _ engine.Value, _ []engine.Valu
 		return engine.ObjectValue(r.NewObject()), nil
 	}
 	return vm.assetsVal, nil
+}
+
+func (vm *workerVM) jsUseContext(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	id := int64(argNum(r, args, 0, 0))
+	for i := len(vm.contextStack) - 1; i >= 0; i-- {
+		if vm.contextStack[i].id == id {
+			return vm.contextStack[i].val, nil
+		}
+	}
+	return moejs.Arg(args, 1), nil
+}
+
+func (vm *workerVM) jsGetInputProps(r *engine.Realm, _ engine.Value, _ []engine.Value) (engine.Value, error) {
+	if !vm.propsVal.IsNullish() {
+		return vm.propsVal, nil
+	}
+	if raw, _ := vm.eng.currentProps(); len(raw) > 0 {
+		if pv, err := vm.rt.ParseJSON(raw); err == nil {
+			return pv, nil
+		}
+	}
+	return engine.ObjectValue(r.NewObject()), nil
+}
+
+func (vm *workerVM) jsGetStaticFiles(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	absRoot, err := filepath.Abs(vm.eng.assets.rootDir)
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	scanRoot := absRoot
+	if subDir := strings.TrimSpace(argStr(r, args, 0, "")); subDir != "" {
+		scanRoot = filepath.Clean(filepath.Join(absRoot, filepath.FromSlash(subDir)))
+		rel, err := filepath.Rel(absRoot, scanRoot)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return moejs.Undefined(), fmt.Errorf("getStaticFiles(%q): path escapes project root", subDir)
+		}
+	} else if info, err := os.Stat(filepath.Join(absRoot, "public")); err == nil && info.IsDir() {
+		scanRoot = filepath.Join(absRoot, "public")
+	}
+
+	var out []map[string]any
+	_ = filepath.WalkDir(scanRoot, func(p string, d fs.DirEntry, werr error) error {
+		if werr != nil || p == scanRoot {
+			return nil
+		}
+		if name := d.Name(); strings.HasPrefix(name, ".") || (d.IsDir() && name == "node_modules") {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		relScan, e1 := filepath.Rel(scanRoot, p)
+		relRoot, e2 := filepath.Rel(absRoot, p)
+		if e1 != nil || e2 != nil {
+			return nil
+		}
+		var sz int64
+		if fi, err := d.Info(); !d.IsDir() && err == nil {
+			sz = fi.Size()
+		}
+		out = append(out, map[string]any{
+			"name":        filepath.ToSlash(relScan),
+			"src":         "./" + filepath.ToSlash(relRoot),
+			"size":        sz,
+			"isFile":      !d.IsDir(),
+			"isDirectory": d.IsDir(),
+		})
+		return nil
+	})
+	slices.SortFunc(out, func(a, b map[string]any) int {
+		return cmp.Compare(a["name"].(string), b["name"].(string))
+	})
+	return vm.rt.FromGo(out)
+}
+
+func (vm *workerVM) jsCancelRender(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	msg := "cancelled"
+	if a0 := moejs.Arg(args, 0); !a0.IsNullish() {
+		if a0.IsObject() {
+			if m, ok := propString(r, a0.AsObject(), engine.InternKey("message")); ok && m != "" {
+				msg = m
+			}
+		} else if s, err := r.ToString(a0); err == nil && s.GoString() != "" {
+			msg = s.GoString()
+		}
+	}
+	err := fmt.Errorf("render cancelled: %s", msg)
+	vm.eng.recordErr(err)
+	return moejs.Undefined(), err
+}
+
+var prefetchExtKind = map[string]string{
+	".gif": "gif",
+	".wav": "audio", ".mp3": "audio", ".ogg": "audio", ".flac": "audio", ".m4a": "audio", ".aac": "audio",
+	".mp4": "video", ".mov": "video", ".webm": "video", ".mkv": "video", ".avi": "video", ".m4v": "video",
+}
+
+func (vm *workerVM) jsPrefetch(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+	src := argStr(r, args, 0, "")
+	if src == "" {
+		return moejs.Undefined(), errors.New("prefetch() requires a non-empty src path or URL")
+	}
+	kind := ""
+	muted := false
+	if a1 := moejs.Arg(args, 1); a1.IsObject() {
+		o := a1.AsObject()
+		kind = strings.ToLower(strings.TrimSpace(propStrOr(r, o, "kind", "")))
+		muted = propBoolOr(r, o, "muted", false)
+	}
+	if kind != "image" && kind != "audio" && kind != "video" && kind != "gif" {
+		cleanPath, _, _ := strings.Cut(src, "?")
+		if kind = prefetchExtKind[strings.ToLower(filepath.Ext(cleanPath))]; kind == "" {
+			kind = "image"
+		}
+	}
+
+	id, loadErr := vm.eng.assets.LoadCached(kind, src, VideoOptions{FPS: vm.eng.spec.FPS, NoAudio: muted})
+	if loadErr == nil && kind == "video" {
+		if vc, ok := vm.eng.assets.Video(id); ok {
+			vc.StartPrewarm()
+		}
+	}
+
+	fields := map[string]engine.Value{
+		"src":   moejs.String(src),
+		"kind":  moejs.String(kind),
+		"ready": moejs.Bool(loadErr == nil),
+	}
+	if loadErr != nil {
+		fields["error"] = moejs.String(loadErr.Error())
+	}
+	return newJSObj(r, fields), nil
 }
 
 func (vm *workerVM) jsMeasureText(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {

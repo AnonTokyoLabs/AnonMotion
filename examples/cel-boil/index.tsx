@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { PAL } from "./engine";
@@ -23,7 +23,8 @@ function CelBoilFilm({ imgs }: { imgs: CelImages }) {
   );
 }
 
-export function CelBoil(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: CelImages }) {
+export function CelBoil() {
+  const res = useAssets<{ bgm: SoundHandle; imgs: CelImages }>();
   audio(res.bgm, { volume: 0.9 });
   return <CelBoilFilm imgs={res.imgs} />;
 }

@@ -1,4 +1,4 @@
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import {
   shader, vec2, vec3, vec4, fract, floor, dot, mix, length, clamp,
@@ -75,7 +75,8 @@ function BauhausFilm() {
   );
 }
 
-export function Bauhaus(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Bauhaus() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <BauhausFilm />;
 }

@@ -1,4 +1,4 @@
-import { Composition, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import {
   W,
@@ -251,7 +251,8 @@ function SynthwaveFilm() {
   );
 }
 
-export function Synthwave(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Synthwave() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <SynthwaveFilm />;
 }

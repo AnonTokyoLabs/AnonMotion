@@ -4,8 +4,8 @@
 //
 // Render a still:
 //   .\out\anonmotion.exe still -frame 45 -o out/stills/effects-showcase.png examples/effects-showcase.tsx
-import { Composition, useFrame } from "@anonmotion/core";
-import { Column, Row, Box, Text, Image, Badge } from "@anonmotion/ui";
+import { Composition, useFrame, staticFile } from "@anonmotion/core";
+import { Column, Row, Box, Text, Img, Badge } from "@anonmotion/ui";
 import { interpolate } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import {
@@ -32,7 +32,8 @@ import {
   tile,
   type EffectDescriptor,
 } from "@anonmotion/effects";
-import type { ImageHandle } from "@anonmotion/core";
+
+const PHOTO_SRC = staticFile("hanazi/assets/white_dof.jpg");
 
 interface TileSpec {
   label: string;
@@ -40,13 +41,7 @@ interface TileSpec {
   effects: EffectDescriptor[];
 }
 
-function EffectTile({
-  photo,
-  spec,
-}: {
-  photo: ImageHandle;
-  spec: TileSpec;
-}) {
+function EffectTile({ spec }: { spec: TileSpec }) {
   return (
     <Column
       width={436}
@@ -57,7 +52,7 @@ function EffectTile({
       border={{ width: 1, color: "rgba(148,163,184,0.22)" }}
     >
       <Box width={436} height={224} clip background="#020617">
-        <Image src={photo} width={436} height={224} fit="cover" effects={spec.effects} />
+        <Img src={PHOTO_SRC} width={436} height={224} fit="cover" effects={spec.effects} />
       </Box>
       <Row
         width={436}
@@ -76,7 +71,7 @@ function EffectTile({
   );
 }
 
-export function EffectsShowcase(_props: Record<string, any>, res: { photo: ImageHandle }) {
+export function EffectsShowcase() {
   const f = useFrame();
   const p = interpolate(f.exact, [0, 90], [0.15, 0.85], { easing: Easing.inOut(Easing.cubic) });
 
@@ -161,7 +156,7 @@ export function EffectsShowcase(_props: Record<string, any>, res: { photo: Image
         {[0, 4, 8].map((rowStart) => (
           <Row key={rowStart} gap={24}>
             {tiles.slice(rowStart, rowStart + 4).map((spec) => (
-              <EffectTile key={spec.label} photo={res.photo} spec={spec} />
+              <EffectTile key={spec.label} spec={spec} />
             ))}
           </Row>
         ))}
@@ -181,8 +176,5 @@ export default () => (
     scale={1}
     dark={true}
     background="#020617"
-    setup={(assets) => ({
-      photo: assets.image("./hanazi/assets/white_dof.jpg"),
-    })}
   />
 );

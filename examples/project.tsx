@@ -1,3 +1,4 @@
+import { Folder } from "@anonmotion/core";
 import FlatVector from "./flat-vector/index";
 import LineArt from "./line-art/index";
 import Isometric from "./isometric/index";
@@ -21,20 +22,28 @@ import Hud from "./hud/index";
 //   anonmotion preview -id aurora-glass examples/project.tsx
 export default () => (
   <>
-    <FlatVector />
-    <LineArt />
-    <Isometric />
-    <Soft3D />
-    <CelBoil />
-    <Collage />
-    <Liquid />
-    <Morph />
-    <Bauhaus />
-    <Synthwave />
-    <AuroraGlass />
-    <Hanazi />
-    <Paperclip />
-    <Pixel />
-    <Hud />
+    <Folder name="Vector & Illustration">
+      <FlatVector />
+      <LineArt />
+      <CelBoil />
+      <Bauhaus />
+      <Paperclip />
+    </Folder>
+    <Folder name="3D & Tactile">
+      <Isometric />
+      <Soft3D />
+      <Collage />
+      <Liquid />
+      <Morph />
+    </Folder>
+    <Folder name="Shader & Retro">
+      <Synthwave />
+      <AuroraGlass />
+      <Pixel />
+      <Hud />
+    </Folder>
+    <Folder name="Vertical & Vlog">
+      <Hanazi />
+    </Folder>
   </>
 );

@@ -1,4 +1,4 @@
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill } from "@anonmotion/ui";
 import { buildSoft3DAudio } from "./audio";
 import { DURATION_FRAMES, FPS, evalSimFrame } from "./sim";
@@ -43,7 +43,8 @@ function Soft3DScene() {
   );
 }
 
-export function Soft3D(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Soft3D() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <Soft3DScene />;
 }

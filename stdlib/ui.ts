@@ -1,9 +1,9 @@
 // Native MyGo UI, Vector, Canvas, PixelCanvas, Video, Audio, Gif, and GPU ShaderFill primitives.
 import { useFrame, audio, Audio } from "./core";
-import { Gif } from "./gif";
+import { Gif, AnimatedImage } from "./gif";
 import { jsx } from "./jsx-runtime";
 
-export { Audio, Gif };
+export { Audio, Gif, AnimatedImage };
 export const
   Column = "Column", Row = "Row", Box = "Box", Text = "Text", Spacer = "Spacer",
   Image = "Image", Img = "Image", Path = "Path", Canvas = "Canvas", PixelCanvas = "PixelCanvas",

@@ -190,6 +190,22 @@ func (a *AssetRegistry) LoadVideoCached(path string, opts VideoOptions) (int64, 
 	})
 }
 
+// LoadCached dispatches a cached media load by asset kind ("image", "audio"/"sound", "gif", "video").
+func (a *AssetRegistry) LoadCached(kind, path string, videoOpts VideoOptions) (int64, error) {
+	switch kind {
+	case "image":
+		return a.LoadImageCached(path)
+	case "audio", "sound":
+		return a.LoadSoundCached(path)
+	case "gif":
+		return a.LoadGifCached(path)
+	case "video":
+		return a.LoadVideoCached(path, videoOpts)
+	default:
+		return 0, fmt.Errorf("unsupported asset kind %q", kind)
+	}
+}
+
 // LoadSound decodes a WAV/MP3/etc. audio file (local path or HTTP/HTTPS URL)
 // into both a *render.Sound and raw PCM samples.
 func (a *AssetRegistry) LoadSound(path string) (int64, error) {

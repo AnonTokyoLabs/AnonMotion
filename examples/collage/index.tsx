@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { W, H, FPS } from "./layout";
@@ -21,7 +21,8 @@ function CollageFilm({ imgs }: { imgs: CollageImages }) {
   );
 }
 
-export function Collage(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: CollageImages }) {
+export function Collage() {
+  const res = useAssets<{ bgm: SoundHandle; imgs: CollageImages }>();
   audio(res.bgm, { volume: 0.9 });
   return <CollageFilm imgs={res.imgs} />;
 }

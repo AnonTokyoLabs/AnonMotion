@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { W, H, FPS, type HanaziImages } from "./helpers";
@@ -20,7 +20,8 @@ function HanaziVlogFilm({ imgs }: { imgs: HanaziImages }) {
   );
 }
 
-export function Hanazi(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: HanaziImages }) {
+export function Hanazi() {
+  const res = useAssets<{ bgm: SoundHandle; imgs: HanaziImages }>();
   audio(res.bgm, { volume: 0.9 });
   return <HanaziVlogFilm imgs={res.imgs} />;
 }

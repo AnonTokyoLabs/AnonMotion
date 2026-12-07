@@ -1,4 +1,4 @@
-import { Composition, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import { glow } from "@anonmotion/effects";
 import { W, H, FPS, liquidFilmState, packLiquidUniforms } from "./scene";
@@ -46,10 +46,8 @@ function LiquidFilm({
   );
 }
 
-export function Liquid(
-  _props: Record<string, any>,
-  res: { bgm: SoundHandle; sdfDRO: ImageHandle; sdfP: ImageHandle }
-) {
+export function Liquid() {
+  const res = useAssets<{ bgm: SoundHandle; sdfDRO: ImageHandle; sdfP: ImageHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <LiquidFilm sdfDRO={res.sdfDRO} sdfP={res.sdfP} />;
 }

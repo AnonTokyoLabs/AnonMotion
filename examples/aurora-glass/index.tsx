@@ -1,4 +1,4 @@
-import { Composition, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import { glow, vignette, noise } from "@anonmotion/effects";
 import {
@@ -72,7 +72,8 @@ function AuroraGlassFilm() {
   );
 }
 
-export function AuroraGlass(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function AuroraGlass() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <AuroraGlassFilm />;
 }

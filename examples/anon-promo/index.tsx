@@ -1,7 +1,7 @@
 // AnonMotion promo — 手书 (tegaki) MV in the style of MyGO!!!!!「影色舞 / Silhouette Dance」.
 // BGM: MyGO!!!!! - 影色舞 (first 89 s, cut on the band stop at bar 60).
 // Every frame, effect, caption and sound cue in this film is rendered by AnonMotion itself.
-import { Composition, useFrame, Layer, Sequence, audio } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, Layer, Sequence, audio } from "@anonmotion/core";
 import { lightLeak, noise, vignette, chromaticAberration, glow } from "@anonmotion/effects";
 import { W, H, FPS, DURATION, SCENES, fr, barT, beatT, beatPulse, STOP1, STOP2, END_SEC } from "./timing";
 import { Captions, Flash, type Res } from "./ui";
@@ -20,8 +20,9 @@ const SCENE_COMPONENTS: Record<string, any> = {
 const WHITE_HITS = [barT(4), barT(18), barT(36), barT(40), barT(56)];
 const BLACK_CUTS: [number, number][] = [[STOP1 + 0.2, barT(12)], [barT(27) - 0.08, barT(27) + 0.02]];
 
-export function AnonPromo(_props: Record<string, any>, R: any) {
+export function AnonPromo() {
   const f = useFrame();
+  const R = useAssets<any>();
   const t = f.exact / FPS;
   // Fade the song out over the last bar so it is silent by the band stop (88.98 s):
   // the next verse that starts right after the stop never becomes audible.
@@ -55,7 +56,7 @@ export function AnonPromo(_props: Record<string, any>, R: any) {
         const C = SCENE_COMPONENTS[s.id];
         const a = fr(s.from), d = Math.max(1, fr(s.to) - a);
         return (
-          <Sequence key={s.id} from={a} duration={d}>
+          <Sequence key={s.id} name={s.id} from={a} duration={d}>
             <C R={res} from={a} />
           </Sequence>
         );

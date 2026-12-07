@@ -1,4 +1,4 @@
-import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { vignette, noise } from "@anonmotion/effects";
 import { C, W, H, FPS } from "./math";
@@ -22,7 +22,8 @@ function MorphFilm() {
   );
 }
 
-export function Morph(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+export function Morph() {
+  const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return <MorphFilm />;
 }

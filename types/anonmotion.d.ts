@@ -233,15 +233,58 @@ declare module "anonmotion" {
     setup?: (assets: AssetsLoader, props: P) => A;
   }
 
+  export interface StillProps<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>
+    extends Omit<CompositionProps<P, A>, "durationInFrames" | "fps"> {
+    durationInFrames?: number;
+    fps?: number;
+  }
+
+  export interface Context<T> {
+    (props: { value: T; children?: any }): any;
+    readonly id: number;
+    readonly defaultValue: T;
+    Provider(props: { value: T; children?: any }): any;
+  }
+
+  export interface StaticFileEntry {
+    readonly name: string;
+    readonly src: string;
+    readonly size: number;
+    readonly isFile: boolean;
+    readonly isDirectory: boolean;
+  }
+
+  export interface PrefetchOptions {
+    kind?: "auto" | "image" | "audio" | "video" | "gif";
+    muted?: boolean;
+  }
+
+  export interface PrefetchHandle {
+    readonly src: string;
+    readonly kind: "image" | "audio" | "video" | "gif";
+    readonly ready: boolean;
+    readonly error?: string;
+    waitUntilDone(): Promise<void>;
+    free(): void;
+  }
+
   export function Composition<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>(props: CompositionProps<P, A>): any;
+  export function Still<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>(props: StillProps<P, A>): any;
   export function Folder(props: { name: string; children?: any }): any;
+  export function createContext<T>(defaultValue: T): Context<T>;
+  export function useContext<T>(ctx: Context<T>): T;
   export function stepFrame(frame: number, step: number): number;
   export function projectIso(x: number, y: number, z: number, tileW?: number, tileH?: number): [number, number];
   export function morphPolygon(polyA: [number, number][], polyB: [number, number][], t: number, samples?: number): [number, number][];
   export function useFrame(): FrameInfo;
   export function useCurrentFrame(): number;
   export function useVideoConfig(): VideoConfig;
+  export function useCurrentScale(): number;
   export function useAssets<A extends Record<string, any> = Record<string, any>>(): A;
+  export function getInputProps<P extends Record<string, any> = Record<string, any>>(): P;
+  export function getStaticFiles(subDir?: string): StaticFileEntry[];
+  export function cancelRender(reason: unknown): never;
+  export function prefetch(src: string, options?: PrefetchOptions): PrefetchHandle;
   export function interpolate(value: number, inputRange: number[], outputRange: number[], options?: { easing?: EasingName; ease?: EasingName; extrapolate?: Extrapolate; extrapolateLeft?: Extrapolate; extrapolateRight?: Extrapolate }): number;
   export function interpolateColor(value: number, inputRange: number[], outputColors: string[], options?: { easing?: EasingName; ease?: EasingName; oklab?: boolean }): string;
   export const interpolateColors: typeof interpolateColor;
@@ -301,6 +344,8 @@ declare module "anonmotion" {
   export const Progress: FC<BaseElementProps & { value?: number }>;
   export const Image: FC<BaseElementProps & { src: ImageHandle | string; fit?: ObjectFit; alt?: string }>;
   export const Img: typeof Image;
+  export const Gif: FC<BaseElementProps & { src: GifHandle | string; fit?: ObjectFit; loop?: boolean; playbackRate?: number; startFrom?: number; frame?: number; gifFrame?: number }>;
+  export const AnimatedImage: typeof Gif;
   export const Video: FC<BaseElementProps & AudioPlayOptions & { src: VideoHandle | string; frame?: number; fit?: ObjectFit }>;
   export const Path: FC<BaseElementProps & { d: string; trim?: number | [number, number]; stroke?: string; strokeWidth?: number; fillColor?: string; pathScale?: number }>;
   export { shader, comptime } from "anonmotion/shader";
@@ -309,9 +354,13 @@ declare module "anonmotion" {
 declare module "anonmotion/core" {
   export {
     Fragment, Sequence, Series, Loop, Layer, AbsoluteFill, Freeze, Camera,
-    Composition, Folder, useFrame, useCurrentFrame, useVideoConfig, useAssets, audio, Audio, random, staticFile,
+    Composition, Still, Folder, createContext, useContext,
+    useFrame, useCurrentFrame, useVideoConfig, useCurrentScale, useAssets,
+    getInputProps, getStaticFiles, cancelRender, prefetch, audio, Audio, random, staticFile,
     type AudioPlayOptions, type MetadataResult, type AssetsLoader, type TrackBuilder,
-    type SoundHandle, type ImageHandle, type VideoHandle, type ShaderHandle, type FrameInfo, type VideoConfig, type CompositionProps,
+    type SoundHandle, type ImageHandle, type VideoHandle, type ShaderHandle,
+    type FrameInfo, type VideoConfig, type CompositionProps, type StillProps,
+    type Context, type StaticFileEntry, type PrefetchOptions, type PrefetchHandle,
   } from "anonmotion";
 }
 declare module "anon:core" { export * from "anonmotion/core"; }
@@ -336,7 +385,7 @@ declare module "anonmotion/animation" {
 declare module "anon:animation" { export * from "anonmotion/animation"; }
 
 declare module "anonmotion/ui" {
-  export { Column, Row, Box, Text, Spacer, Image, Img, Video, Audio, Path, Canvas, PixelCanvas, ShaderFill, Switch, Slider, Progress, Badge, Button, PrimaryButton } from "anonmotion";
+  export { Column, Row, Box, Text, Spacer, Image, Img, Gif, AnimatedImage, Video, Audio, Path, Canvas, PixelCanvas, ShaderFill, Switch, Slider, Progress, Badge, Button, PrimaryButton } from "anonmotion";
 }
 declare module "anon:ui" { export * from "anonmotion/ui"; }
 
@@ -685,6 +734,7 @@ declare module "@anonmotion/gif" {
     loop?: boolean; playbackRate?: number; startFrom?: number; frame?: number; gifFrame?: number;
   }
   export function Gif(props: GifProps): any;
+  export const AnimatedImage: typeof Gif;
   export function getGifFrameIndex(gif: GifHandle, seconds: number, opts?: { loop?: boolean; playbackRate?: number }): number;
 }
 declare module "anonmotion/gif" { export * from "@anonmotion/gif"; }

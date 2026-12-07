@@ -1,9 +1,10 @@
-import { Composition, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, audio, type SoundHandle } from "@anonmotion/core";
 import { loadImages } from "../shared/assets";
 import { PC_PALETTE, PaperClipBoard, type PaperClipAssets } from "./board";
 import { buildPaperClipAudio } from "./audio";
 
-export function Paperclip(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: PaperClipAssets }) {
+export function Paperclip() {
+  const res = useAssets<{ bgm: SoundHandle; imgs: PaperClipAssets }>();
   audio(res.bgm, { volume: 0.9 });
   return <PaperClipBoard imgs={res.imgs} />;
 }
