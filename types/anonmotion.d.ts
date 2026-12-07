@@ -32,6 +32,7 @@ declare module "anonmotion" {
 
   export interface SpringOptions extends Omit<SpringConfig, "overshootClamping"> {
     frame?: number; fps?: number; preset?: SpringPreset; durationMs?: number; bounce?: number; from?: number; to?: number;
+    delay?: number; durationInFrames?: number; durationRestThreshold?: number; reverse?: boolean;
   }
   export interface AnimationOptions {
     preset?: SpringPreset; spring?: SpringPreset | SpringOptions; durationMs?: number;
@@ -224,7 +225,8 @@ declare module "anonmotion" {
   export interface CompositionProps<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>
     extends Omit<MetadataResult<P>, "frames" | "props"> {
     id: string;
-    component: (props: P, assets: A) => any;
+    component?: (props: P, assets: A) => any;
+    lazyComponent?: () => Promise<{ default: (props: P, assets: A) => any } | ((props: P, assets: A) => any)> | ((props: P, assets: A) => any);
     motionBlur?: { samples: number; shutter?: number };
     defaultProps?: P;
     calculateMetadata?: (opts: { props: P; defaultProps: P; assets: AssetsLoader }) => MetadataResult<P> | void;
@@ -245,7 +247,7 @@ declare module "anonmotion" {
   export const interpolateColors: typeof interpolateColor;
   export function spring(options?: SpringPreset | (SpringOptions & { config?: SpringConfig })): number;
   export function springIn(frames: number, options?: SpringPreset | SpringOptions): number;
-  export function measureSpring(opts?: { fps?: number; config?: Omit<SpringConfig, "overshootClamping">; threshold?: number }): number;
+  export function measureSpring(opts?: { fps?: number; config?: Omit<SpringConfig, "overshootClamping">; threshold?: number; durationRestThreshold?: number }): number;
   export function makeTransform(transforms: string[]): string;
   export function staticFile(relPath: string): string;
   export function measureText(opts: FontSpec & { text: string; fontSize: number }): { width: number; height: number };
@@ -263,9 +265,9 @@ declare module "anonmotion" {
   export function framesFromSeconds(seconds: number): number;
 
   export const Fragment: any;
-  export function Sequence(props: { from?: number; duration?: number; durationInFrames?: number; layout?: "absolute-fill" | "none"; children?: any }): any;
-  export const Series: ((props: { children?: any }) => any) & { Sequence: (props: { duration?: number; durationInFrames?: number; offset?: number; children?: any }) => any };
-  export function Loop(props: { duration?: number; durationInFrames?: number; children?: any }): any;
+  export function Sequence(props: { from?: number; duration?: number; durationInFrames?: number; layout?: "absolute-fill" | "none"; premountFor?: number; postmountFor?: number; name?: string; children?: any }): any;
+  export const Series: ((props: { children?: any }) => any) & { Sequence: (props: { duration?: number; durationInFrames?: number; offset?: number; layout?: "absolute-fill" | "none"; premountFor?: number; postmountFor?: number; name?: string; children?: any }) => any };
+  export function Loop(props: { duration?: number; durationInFrames?: number; times?: number; layout?: "absolute-fill" | "none"; children?: any }): any;
   export const Layer: FC, AbsoluteFill: typeof Layer;
   export function Freeze(props: { frame: number; active?: boolean; children?: any }): any;
   export function Camera(props: BaseElementProps & { x?: number; y?: number; zoom?: number; rotation?: number; originX?: number; originY?: number }): any;

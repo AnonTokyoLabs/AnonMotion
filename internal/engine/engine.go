@@ -136,6 +136,11 @@ func newEngine(bundle *LoadedBundle, opts Options) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Resolve component / lazyComponent up front so lazy modules are validated
+	// and update bundle metadata (Files, HasAudio, HasPrecompWork, HasStatefulUI).
+	if _, err := bootVM.resolveComponent(defVal); err != nil {
+		return nil, err
+	}
 	e.spec, e.defaultProps = spec, defaultProps
 
 	propsBytes, mergedProps, err := mergeAndMarshalProps(defaultProps, opts.Props)
@@ -199,18 +204,18 @@ func newEngine(bundle *LoadedBundle, opts Options) (*Engine, error) {
 }
 
 func (e *Engine) Spec() Spec      { return e.spec }
-func (e *Engine) Files() []string { return e.bundle.Files }
+func (e *Engine) Files() []string { return e.bundle.Files() }
 func (e *Engine) HasAudio() bool {
 	if e.assets.SoundCount() > 0 {
 		return true
 	}
-	return e.bundle != nil && e.bundle.HasAudio
+	return e.bundle.HasAudio()
 }
 func (e *Engine) NeedsPrefetchPool() bool {
-	return (e.bundle != nil && e.bundle.HasPrecompWork) || e.assets.VideoCount() > 0
+	return e.bundle.HasPrecompWork() || e.assets.VideoCount() > 0
 }
 func (e *Engine) HasStatefulUI() bool {
-	return e.bundle != nil && e.bundle.HasStatefulUI
+	return e.bundle.HasStatefulUI()
 }
 
 func (e *Engine) clampFrameRange(from, to int) (int, int) {
@@ -424,6 +429,7 @@ type workerVM struct {
 	textStyles        []inheritedTextStyle
 	rootFrameIdx      int
 	audioOnly         bool
+	muteAudio         bool
 	skipCanvas        bool
 	audioCollector    *soundtrackCollector
 	precomp           *precompFrame
@@ -456,7 +462,7 @@ func (e *Engine) createVM(memLimit int64) (*workerVM, error) {
 	if memLimit <= 0 {
 		memLimit = defaultWorkerMemoryLimit
 	}
-	rt := moejs.NewRuntime(moejs.Options{MemoryLimit: memLimit})
+	rt := moejs.NewRuntime(moejs.Options{MemoryLimit: memLimit, Importer: e.bundle.Importer})
 	vm := &workerVM{eng: e, rt: rt, strokeCache: amcanvas.NewTextStrokeCache()}
 	if err := rt.SetGlobal("__am", vm.hostBridge()); err != nil {
 		return nil, fmt.Errorf("anonmotion: install __am bridge: %w", err)
@@ -662,17 +668,54 @@ func (vm *workerVM) selectComposition(targetID string) (moejs.Value, error) {
 	return moejs.Undefined(), fmt.Errorf("anonmotion: composition %q not found (available: %v)", targetID, ids)
 }
 
+func (vm *workerVM) resolveComponent(defVal moejs.Value) (moejs.Value, error) {
+	compFn, err := vm.rt.Get(defVal, "component")
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if engine.IsCallable(compFn) {
+		return compFn, nil
+	}
+	lazyFn, err := vm.rt.Get(defVal, "lazyComponent")
+	if err != nil {
+		return moejs.Undefined(), err
+	}
+	if !engine.IsCallable(lazyFn) {
+		return moejs.Undefined(), errors.New("anonmotion: <Composition> requires a component or lazyComponent function")
+	}
+	res, err := vm.rt.CallFunction(lazyFn, defVal)
+	if err != nil {
+		return moejs.Undefined(), fmt.Errorf("anonmotion: lazyComponent() failed: %w", err)
+	}
+	if state, settled, isPromise := moejs.PromiseResult(res); isPromise {
+		switch state {
+		case moejs.PromiseFulfilled:
+			res = settled
+		case moejs.PromiseRejected:
+			return moejs.Undefined(), fmt.Errorf("anonmotion: lazyComponent() rejected: %s", settled.String())
+		default:
+			return moejs.Undefined(), errors.New("anonmotion: lazyComponent() returned a pending Promise")
+		}
+	}
+	if engine.IsCallable(res) {
+		return res, nil
+	}
+	if res.IsObject() {
+		if defExp, err := vm.rt.Get(res, "default"); err == nil && engine.IsCallable(defExp) {
+			return defExp, nil
+		}
+	}
+	return moejs.Undefined(), errors.New("anonmotion: lazyComponent() must resolve to a component function or a module with a default component export")
+}
+
 func (vm *workerVM) bindComposition(propsJSON, assetsJSON []byte) error {
 	defVal, err := vm.selectComposition(vm.eng.compositionID)
 	if err != nil {
 		return err
 	}
-	renderFn, err := vm.rt.Get(defVal, "component")
+	renderFn, err := vm.resolveComponent(defVal)
 	if err != nil {
 		return err
-	}
-	if !engine.IsCallable(renderFn) {
-		return errors.New("anonmotion: <Composition> requires a component function")
 	}
 	propsVal, err := vm.rt.ParseJSON(propsJSON)
 	if err != nil {

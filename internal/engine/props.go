@@ -401,7 +401,8 @@ func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.Animation {
 var ignoredProps = map[string]struct{}{
 	"children": {}, "key": {}, "style": {}, "motion": {}, "transition": {}, "contentTransition": {}, "pose": {},
 	"effect": {}, "effects": {}, "glass": {}, "backdropBlur": {}, "zIndex": {},
-	"from": {}, "duration": {}, "offset": {}, "layout": {}, "checked": {}, "value": {}, "min": {}, "max": {}, "src": {},
+	"from": {}, "duration": {}, "durationInFrames": {}, "offset": {}, "layout": {}, "name": {}, "premountFor": {}, "postmountFor": {}, "times": {},
+	"checked": {}, "value": {}, "min": {}, "max": {}, "src": {},
 	"d": {}, "trim": {}, "stroke": {}, "strokeWidth": {}, "fillColor": {}, "pathScale": {},
 	"draw": {}, "pixelWidth": {}, "pixelHeight": {}, "pixels": {}, "shader": {}, "uniforms": {}, "fit": {}, "alt": {}, "className": {},
 	"x": {}, "y": {}, "zoom": {}, "rotation": {}, "originX": {}, "originY": {},

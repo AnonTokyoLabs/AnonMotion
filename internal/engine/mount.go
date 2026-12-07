@@ -842,37 +842,89 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	return wrapChain(len(effectsChain)-1, c)
 }
 
+func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premountFor, postmountFor int, layoutNone bool, childrenVal engine.Value) error {
+	sub, active := f.Shift(from, duration)
+	subCount := duration
+	if subCount <= 0 {
+		subCount = max(0, f.Count-from)
+	}
+	inPremount := !active && premountFor > 0 && f.Index >= from-premountFor && f.Index < from
+	inPostmount := !active && postmountFor > 0 && duration > 0 && f.Index >= from+duration && f.Index < from+duration+postmountFor
+	mounted := active || inPremount || inPostmount
+	if inPremount || inPostmount {
+		sub = render.Frame{Index: f.Index - from, Count: subCount, FPS: f.FPS}
+	}
+
+	if vm.audioOnly {
+		if !active {
+			return nil
+		}
+		return vm.mountSubFrame(sub, childrenVal)
+	}
+	if vm.precompOut != nil {
+		if !mounted {
+			return nil
+		}
+		return vm.mountSubFrame(sub, childrenVal)
+	}
+
+	hidden := inPremount || inPostmount
+	mountChildren := func() error {
+		if !hidden {
+			return vm.mountSubFrame(sub, childrenVal)
+		}
+		prevMute := vm.muteAudio
+		vm.muteAudio = true
+		defer func() { vm.muteAudio = prevMute }()
+		return vm.mountSubFrame(sub, childrenVal)
+	}
+
+	if layoutNone {
+		if !mounted {
+			return nil
+		}
+		if !hidden {
+			return mountChildren()
+		}
+		var childErr error
+		el := ui.Box(vm.ctx).Opacity(0)
+		el.Children(func() { childErr = mountChildren() })
+		return childErr
+	}
+
+	var childErr error
+	// Always mount the Layer even while inactive to preserve sibling identity
+	// and Enter/Exit transitions (matching render.Frame.Sequence).
+	el := render.Layer(vm.ctx)
+	if hidden {
+		el.Opacity(0)
+	}
+	vm.assignSiblingZ(el, 0, false, true)
+	el.Children(func() {
+		if mounted {
+			vm.withChildStack(true, func() {
+				childErr = mountChildren()
+			})
+		}
+	})
+	return childErr
+}
+
 func (vm *workerVM) mountSequence(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
 	f, ok := vm.currentFrame()
 	if !ok {
 		return fmt.Errorf("<Sequence> requires an active frame")
 	}
 	from, duration := 0, propDuration(r, propsObj)
+	premountFor, postmountFor := 0, 0
 	layoutNone := false
 	if propsObj != nil {
 		from = propIntOr(r, propsObj, "from", 0)
+		premountFor = max(0, propIntOr(r, propsObj, "premountFor", 0))
+		postmountFor = max(0, propIntOr(r, propsObj, "postmountFor", 0))
 		layoutNone = propStrOr(r, propsObj, "layout", "") == "none"
 	}
-	sub, active := f.Shift(from, duration)
-	if layoutNone || vm.audioOnly || vm.precompOut != nil {
-		if !active {
-			return nil
-		}
-		return vm.mountSubFrame(sub, childrenVal)
-	}
-	var childErr error
-	// Always mount the Layer even while inactive to preserve sibling identity
-	// and Enter/Exit transitions (matching render.Frame.Sequence).
-	el := render.Layer(vm.ctx)
-	vm.assignSiblingZ(el, 0, false, true)
-	el.Children(func() {
-		if active {
-			vm.withChildStack(true, func() {
-				childErr = vm.mountSubFrame(sub, childrenVal)
-			})
-		}
-	})
-	return childErr
+	return vm.mountSequenceWindow(f, from, duration, premountFor, postmountFor, layoutNone, childrenVal)
 }
 
 func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error {
@@ -907,32 +959,17 @@ func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error
 			}
 		}
 		duration := propDuration(r, po)
-		offset := 0
+		offset, premountFor, postmountFor := 0, 0, 0
+		layoutNone := false
 		if po != nil {
 			offset = propIntOr(r, po, "offset", 0)
+			premountFor = max(0, propIntOr(r, po, "premountFor", 0))
+			postmountFor = max(0, propIntOr(r, po, "postmountFor", 0))
+			layoutNone = propStrOr(r, po, "layout", "") == "none"
 		}
 		from := max(0, cursor+offset)
-		sub, active := f.Shift(from, duration)
-		if vm.audioOnly || vm.precompOut != nil {
-			if active {
-				if err := vm.mountSubFrame(sub, subChildren); err != nil {
-					return err
-				}
-			}
-		} else {
-			var childErr error
-			el := render.Layer(vm.ctx)
-			vm.assignSiblingZ(el, 0, false, true)
-			el.Children(func() {
-				if active {
-					vm.withChildStack(true, func() {
-						childErr = vm.mountSubFrame(sub, subChildren)
-					})
-				}
-			})
-			if childErr != nil {
-				return childErr
-			}
+		if err := vm.mountSequenceWindow(f, from, duration, premountFor, postmountFor, layoutNone, subChildren); err != nil {
+			return err
 		}
 		if duration > 0 {
 			cursor = from + duration
@@ -953,7 +990,34 @@ func (vm *workerVM) mountLoop(r *engine.Realm, propsObj *engine.Object, children
 		}
 		return fmt.Errorf("<Loop> requires a positive duration")
 	}
-	return vm.mountSubFrame(f.Loop(duration), childrenVal)
+	active := f.Index >= 0
+	layoutNone := false
+	if propsObj != nil {
+		layoutNone = propStrOr(r, propsObj, "layout", "") == "none"
+		if tv, ok := propFloat(r, propsObj, engine.InternKey("times")); ok && !math.IsInf(tv, 1) {
+			if tv <= 0 || float64(f.Index) >= tv*float64(duration) {
+				active = false
+			}
+		}
+	}
+	sub := f.Loop(duration)
+	if layoutNone || vm.audioOnly || vm.precompOut != nil {
+		if !active {
+			return nil
+		}
+		return vm.mountSubFrame(sub, childrenVal)
+	}
+	var childErr error
+	el := render.Layer(vm.ctx)
+	vm.assignSiblingZ(el, 0, false, true)
+	el.Children(func() {
+		if active {
+			vm.withChildStack(true, func() {
+				childErr = vm.mountSubFrame(sub, childrenVal)
+			})
+		}
+	})
+	return childErr
 }
 
 func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {

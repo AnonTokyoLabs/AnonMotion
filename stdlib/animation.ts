@@ -32,6 +32,14 @@ export function interpolateColor(value: number, inputRange: number[], outputColo
 
 export const interpolateColors = interpolateColor;
 
+function getCurrentFrameSafe(): any {
+  try {
+    return globalThis.__am?.useFrame ? globalThis.__am.useFrame() : null;
+  } catch {
+    return null;
+  }
+}
+
 function closedFormSpring(frame: number, fps: number, from: number, to: number, cfg: any): number {
   if (frame <= 0) return from;
   const c = typeof cfg.damping === "number" && cfg.damping > 0 ? cfg.damping : 10;
@@ -51,26 +59,76 @@ function closedFormSpring(frame: number, fps: number, from: number, to: number, 
   return cfg.overshootClamping ? Math.max(Math.min(from, to), Math.min(Math.max(from, to), val)) : val;
 }
 
-export function spring(options?: any): number {
-  if (options && typeof options === "object" && options.config && typeof options.config === "object") {
-    const cur = globalThis.__am?.currentFrame ? globalThis.__am.currentFrame() : null;
-    const frame = typeof options.frame === "number" ? options.frame : cur ? cur.exact : 0;
-    const fps = typeof options.fps === "number" && options.fps > 0 ? options.fps : cur ? cur.fps : 30;
-    return closedFormSpring(frame, fps, typeof options.from === "number" ? options.from : 0, typeof options.to === "number" ? options.to : 1, options.config);
+const springDurCache = new Map<string, number>();
+
+function measureSpringNatural(fps: number, options: any, threshold: number): number {
+  const cfg = options?.config;
+  const key = cfg
+    ? `c|${fps}|${cfg.damping ?? 10}|${cfg.mass ?? 1}|${cfg.stiffness ?? 100}|${!!cfg.overshootClamping}|${threshold}`
+    : `h|${fps}|${options?.preset ?? ""}|${options?.durationMs ?? ""}|${options?.bounce ?? ""}|${options?.damping ?? ""}|${options?.mass ?? ""}|${options?.stiffness ?? ""}|${threshold}`;
+  const cached = springDurCache.get(key);
+  if (cached !== undefined) return cached;
+  const maxFrames = Math.ceil(fps * 15);
+  let res = maxFrames;
+  for (let f = 0, settled = 0; f <= maxFrames; f++) {
+    const v = cfg
+      ? closedFormSpring(f, fps, 0, 1, cfg)
+      : globalThis.__am.spring({ ...options, frame: f, fps, from: 0, to: 1 });
+    if (Math.abs(1 - v) < threshold) {
+      if (++settled >= 3) { res = Math.max(1, f - 2); break; }
+    } else {
+      settled = 0;
+    }
   }
-  return globalThis.__am.spring(options);
+  if (springDurCache.size >= 512) springDurCache.clear();
+  springDurCache.set(key, res);
+  return res;
+}
+
+export function spring(options?: any): number {
+  if (!options || typeof options !== "object") {
+    return globalThis.__am.spring(options);
+  }
+  const hasConfig = !!(options.config && typeof options.config === "object");
+  const delay = typeof options.delay === "number" ? options.delay : 0;
+  const durFrames = typeof options.durationInFrames === "number" && options.durationInFrames > 0 ? options.durationInFrames : 0;
+  const reverse = !!options.reverse;
+
+  if (!hasConfig && delay === 0 && durFrames === 0 && !reverse) {
+    return globalThis.__am.spring(options);
+  }
+
+  const needCur = typeof options.frame !== "number" || !(options.fps > 0);
+  const cur = needCur ? getCurrentFrameSafe() : null;
+  const rawFrame = typeof options.frame === "number" ? options.frame : (cur ? cur.exact : 0);
+  const fps = typeof options.fps === "number" && options.fps > 0 ? options.fps : (cur && cur.fps > 0 ? cur.fps : 30);
+  const from = typeof options.from === "number" ? options.from : 0;
+  const to = typeof options.to === "number" ? options.to : 1;
+  const threshold = typeof options.durationRestThreshold === "number" && options.durationRestThreshold > 0 ? options.durationRestThreshold : 0.005;
+
+  const evalAt = (tFrame: number, lo: number, hi: number): number =>
+    hasConfig
+      ? closedFormSpring(tFrame, fps, lo, hi, options.config)
+      : globalThis.__am.spring({ ...options, frame: tFrame, fps, from: lo, to: hi });
+
+  let f = rawFrame - delay;
+  if (durFrames > 0) {
+    if (reverse) f = durFrames - f;
+    if (f <= 0) return from;
+    if (f >= durFrames) return to;
+    const nat = measureSpringNatural(fps, options, threshold);
+    return evalAt(f * (nat / durFrames), from, to);
+  }
+  if (reverse) return evalAt(f, to, from);
+  return evalAt(f, from, to);
 }
 
 export const springIn = (frames: number, options?: any): number => globalThis.__am.springIn(frames, options);
 
 export function measureSpring(opts?: any): number {
-  const fps = opts?.fps || 30, threshold = opts?.threshold || 0.005, cfg = opts?.config || {}, maxFrames = Math.ceil(fps * 15);
-  for (let f = 0, settled = 0; f <= maxFrames; f++) {
-    if (Math.abs(1 - spring({ frame: f, fps, config: cfg })) < threshold) {
-      if (++settled >= 3) return Math.max(1, f - 2);
-    } else settled = 0;
-  }
-  return maxFrames;
+  const fps = opts?.fps > 0 ? opts.fps : 30;
+  const threshold = opts?.threshold ?? opts?.durationRestThreshold ?? 0.005;
+  return measureSpringNatural(fps, { config: opts?.config || {} }, threshold);
 }
 
 export const stepFrame = (frame: number, step: number): number => (!step || step <= 1 ? Math.floor(frame) : Math.floor(frame / step) * step);

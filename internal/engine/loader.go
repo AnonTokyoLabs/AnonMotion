@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
@@ -94,17 +95,148 @@ func ensureCanvas2DRuntime(rt *moejs.Runtime) error {
 	return err
 }
 
-// LoadedBundle holds a linked entry module along with its source file list
-// and static audio / precomputation metadata.
+// LoadedBundle holds a linked entry module along with its source file list,
+// dynamic import() resolver, and static audio / precomputation metadata.
 type LoadedBundle struct {
-	EntryPath      string
-	RootDir        string
-	Module         *moejs.Module
-	Files          []string
-	EntryExports   []string
-	HasAudio       bool
-	HasPrecompWork bool
-	HasStatefulUI  bool
+	EntryPath    string
+	RootDir      string
+	Module       *moejs.Module
+	Importer     *moejs.Importer
+	EntryExports []string
+
+	mu       sync.Mutex
+	files    []string
+	fileSet  map[string]struct{}
+	compiled map[string]*moejs.Module
+
+	hasAudio       atomic.Bool
+	hasPrecompWork atomic.Bool
+	hasStatefulUI  atomic.Bool
+}
+
+func (b *LoadedBundle) Files() []string {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	out := slices.Clone(b.files)
+	b.mu.Unlock()
+	return out
+}
+
+func (b *LoadedBundle) HasAudio() bool       { return b != nil && b.hasAudio.Load() }
+func (b *LoadedBundle) HasPrecompWork() bool { return b != nil && b.hasPrecompWork.Load() }
+func (b *LoadedBundle) HasStatefulUI() bool  { return b != nil && b.hasStatefulUI.Load() }
+
+func (b *LoadedBundle) recordFileLocked(absPath string) {
+	if b.fileSet == nil {
+		b.fileSet = make(map[string]struct{})
+	}
+	if _, ok := b.fileSet[absPath]; !ok {
+		b.fileSet[absPath] = struct{}{}
+		b.files = append(b.files, absPath)
+	}
+}
+
+func (b *LoadedBundle) loadDynamicModule(entryAbs string) (*moejs.Module, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if m, ok := b.compiled[entryAbs]; ok {
+		return m, nil
+	}
+
+	transformed := make(map[string]*transformedFile)
+	var visit func(absPath string) error
+	visit = func(absPath string) error {
+		if _, ok := transformed[absPath]; ok {
+			return nil
+		}
+		if _, ok := b.compiled[absPath]; ok {
+			return nil
+		}
+		srcBytes, err := os.ReadFile(absPath)
+		if err != nil {
+			return fmt.Errorf("anonmotion: read %s: %w", absPath, err)
+		}
+		code, isJSON, err := transformToJS(absPath, string(srcBytes))
+		if err != nil {
+			return err
+		}
+		tf := &transformedFile{
+			absPath: absPath, code: code, isJSON: isJSON,
+			directAudio: !isJSON && moduleDirectlyTouchesAudio(code),
+		}
+		transformed[absPath] = tf
+		b.recordFileLocked(absPath)
+		if isJSON {
+			return nil
+		}
+		baseDir := filepath.Dir(absPath)
+		for _, spec := range extractImportSpecifiers(code) {
+			if _, ok := stdlib.Resolve(spec); ok || !isRelativeSpec(spec) {
+				continue
+			}
+			target, err := resolveLocalPath(baseDir, spec)
+			if err != nil {
+				continue
+			}
+			tf.localDeps = append(tf.localDeps, target)
+			if err := visit(target); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := visit(entryAbs); err != nil {
+		return nil, err
+	}
+
+	reachesAudio := propagateAudioReachability(transformed)
+	for p, tf := range transformed {
+		if reachesAudio[p] {
+			b.hasAudio.Store(true)
+		}
+		if !tf.isJSON && moduleMayNeedPrecomp(tf.code) {
+			b.hasPrecompWork.Store(true)
+		}
+		if !tf.isJSON && moduleUsesStatefulUI(tf.code) {
+			b.hasStatefulUI.Store(true)
+		}
+	}
+	for p, tf := range transformed {
+		code := tf.code
+		if !tf.isJSON && !reachesAudio[p] {
+			code = appendNoAudioTags(code)
+		}
+		m, err := moejs.Compile(p, code)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: moejs compile %s failed: %w", p, err)
+		}
+		b.compiled[p] = m
+	}
+	return b.compiled[entryAbs], nil
+}
+
+func propagateAudioReachability(transformed map[string]*transformedFile) map[string]bool {
+	reachesAudio := make(map[string]bool, len(transformed))
+	for p, tf := range transformed {
+		reachesAudio[p] = tf.directAudio
+	}
+	for changed := true; changed; {
+		changed = false
+		for p, tf := range transformed {
+			if reachesAudio[p] {
+				continue
+			}
+			for _, dep := range tf.localDeps {
+				if reachesAudio[dep] {
+					reachesAudio[p], changed = true, true
+					break
+				}
+			}
+		}
+	}
+	return reachesAudio
 }
 
 type transformedFile struct {
@@ -184,24 +316,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 		return nil, err
 	}
 
-	reachesAudio := make(map[string]bool, len(transformed))
-	for p, tf := range transformed {
-		reachesAudio[p] = tf.directAudio
-	}
-	for changed := true; changed; {
-		changed = false
-		for p, tf := range transformed {
-			if reachesAudio[p] {
-				continue
-			}
-			for _, dep := range tf.localDeps {
-				if reachesAudio[dep] {
-					reachesAudio[p], changed = true, true
-					break
-				}
-			}
-		}
-	}
+	reachesAudio := propagateAudioReachability(transformed)
 
 	bundleHasAudio, bundleHasPrecomp, bundleHasStateful := false, false, false
 	for p, tf := range transformed {
@@ -267,10 +382,37 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 	if entryTF, ok := transformed[absEntry]; ok && !entryTF.isJSON {
 		entryExports = extractExportNames(entryTF.code)
 	}
-	return &LoadedBundle{
-		EntryPath: absEntry, RootDir: rootDir, Module: linked, Files: files, EntryExports: entryExports,
-		HasAudio: bundleHasAudio, HasPrecompWork: bundleHasPrecomp, HasStatefulUI: bundleHasStateful,
-	}, nil
+	fileSet := make(map[string]struct{}, len(files))
+	for _, f := range files {
+		fileSet[f] = struct{}{}
+	}
+	bundle := &LoadedBundle{
+		EntryPath: absEntry, RootDir: rootDir, Module: linked,
+		EntryExports: entryExports, files: files, fileSet: fileSet, compiled: compiled,
+	}
+	bundle.hasAudio.Store(bundleHasAudio)
+	bundle.hasPrecompWork.Store(bundleHasPrecomp)
+	bundle.hasStatefulUI.Store(bundleHasStateful)
+	bundle.Importer = &moejs.Importer{
+		Resolve: func(referrer moejs.Referrer, specifier string) (*moejs.Module, error) {
+			if m, ok, err := resolveStdlib(referrer, specifier); ok {
+				return m, err
+			}
+			if !isRelativeSpec(specifier) {
+				return nil, fmt.Errorf("anonmotion: unsupported bare module specifier %q (use an AnonMotion stdlib module like %q, %q, %q, or a relative path)", specifier, "@anonmotion/core", "@anonmotion/effects", "@anonmotion/shader")
+			}
+			baseDir := bundle.RootDir
+			if referrer != nil && referrer.Name() != "" && !stdlib.IsStdlibModule(referrer.Name()) {
+				baseDir = filepath.Dir(referrer.Name())
+			}
+			target, err := resolveLocalPath(baseDir, specifier)
+			if err != nil {
+				return nil, err
+			}
+			return bundle.loadDynamicModule(target)
+		},
+	}
+	return bundle, nil
 }
 
 // LoadModuleSource compiles and links an in-memory TSX/TS source string.
@@ -302,9 +444,21 @@ func LoadModuleSource(name, source string) (*LoadedBundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("anonmotion: link %s: %w", name, err)
 	}
-	return &LoadedBundle{
-		EntryPath: name, RootDir: ".", Module: linked, EntryExports: entryExports, HasAudio: hasAudio, HasPrecompWork: hasPrecomp, HasStatefulUI: hasStateful,
-	}, nil
+	bundle := &LoadedBundle{
+		EntryPath: name, RootDir: ".", Module: linked, EntryExports: entryExports,
+		Importer: &moejs.Importer{
+			Resolve: func(referrer moejs.Referrer, specifier string) (*moejs.Module, error) {
+				if m, ok, err := resolveStdlib(referrer, specifier); ok {
+					return m, err
+				}
+				return nil, fmt.Errorf("anonmotion: cannot resolve %q in memory source", specifier)
+			},
+		},
+	}
+	bundle.hasAudio.Store(hasAudio)
+	bundle.hasPrecompWork.Store(hasPrecomp)
+	bundle.hasStatefulUI.Store(hasStateful)
+	return bundle, nil
 }
 
 func tryPruneProjectEntry(absEntry, compositionID string) (string, bool) {

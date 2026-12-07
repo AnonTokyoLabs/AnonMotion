@@ -336,6 +336,9 @@ func (vm *workerVM) jsAudio(r *engine.Realm, _ engine.Value, args []engine.Value
 }
 
 func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oVal engine.Value) error {
+	if vm.muteAudio {
+		return nil
+	}
 	f, ok := vm.currentFrame()
 	if !ok {
 		return errors.New("audio() can only be called inside render()")
