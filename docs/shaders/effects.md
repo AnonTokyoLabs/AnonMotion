@@ -81,16 +81,16 @@ import { glow, shine, chromaticAberration, vignette } from "@anonmotion/effects"
 | Effect | Options | Description |
 |---|---|---|
 | `blur` | `{ radius? }` | Smooth isotropic GPU blur. |
-| `lensBlur` | `{ radius?, highlightBoost? }` | Bokeh-style disc blur with bright highlight blooming. |
+| `lensBlur` | `{ radius?, highlightBoost?, samples? }` | Bokeh-style disc blur with bright highlight blooming. |
 | `linearProgressiveBlur` | `{ radius?, angle?, start?, end? }` | Depth-of-field blur ramping linearly along `angle`. |
 | `radialProgressiveBlur` | `{ radius?, centerX?, centerY?, innerRadius?, outerRadius? }` | Sharp center transitioning smoothly to blurred periphery. |
 | `regionBlur` | `{ x?, y?, width?, height?, radius?, feather? }` | Blurs only a normalized rectangular region (privacy/focus mask). |
-| `zoomBlur` | `{ centerX?, centerY?, strength? }` | Radial motion/zoom blur streaming outward from a focal point. |
+| `zoomBlur` | `{ centerX?, centerY?, strength?, samples? }` | Radial motion/zoom blur streaming outward from a focal point. |
 | `dropShadow` | `{ offsetX?, offsetY?, blur?, color? }` | Alpha-aware GPU drop shadow following arbitrary shapes and text. |
-| `longShadows` | `{ angle?, length?, color? }` | Flat-design extruded directional long shadow. |
+| `longShadows` | `{ angle?, length?, color?, steps? }` | Flat-design extruded directional long shadow. |
 | `glow` | `{ radius?, intensity?, threshold?, color? }` | Bloom/glow extracted from pixels brighter than `threshold`. |
 | `outline` | `{ width?, color? }` | Alpha-silhouette outer stroke around any element or text. |
-| `lightTrail` | `{ angle?, length?, threshold?, intensity? }` | Directional bright-pixel light streaks. |
+| `lightTrail` | `{ angle?, length?, threshold?, intensity?, steps? }` | Directional bright-pixel light streaks. |
 
 ## 3. Reveal (6)
 
@@ -145,8 +145,8 @@ import { glow, shine, chromaticAberration, vignette } from "@anonmotion/effects"
 | `fractalNoise` | `{ scale?, evolution?, colorA?, colorB?, opacity? }` | Animated multi-octave FBM cloud/mist texture. |
 | `whiteNoise` | `{ seed?, opacity? }` | High-frequency TV static / white noise. |
 | `lightning` | `{ time?, color?, thickness?, intensity? }` | Procedural electric lightning bolt overlay. |
-| `rainFall` | `{ time?, density?, opacity?, slant? }` | Animated slanted rain streaks. |
-| `snowFall` | `{ time?, density?, opacity? }` | Animated drifting snow particles. |
+| `rainFall` | `{ time?, density?, opacity?, slant?, layers? }` | Animated slanted rain streaks. |
+| `snowFall` | `{ time?, density?, opacity?, layers? }` | Animated drifting snow particles. |
 | `gridlines` | `{ spacing?, lineWidth?, color?, opacity? }` | Blueprint / HUD coordinate grid overlay. |
 | `checkerboard` | `{ size?, colorA?, colorB?, opacity? }` | Procedural two-tone checkerboard pattern. |
 | `contourLines` | `{ scale?, levels?, thickness?, evolution?, color?, opacity? }` | Topographic elevation contour lines. |

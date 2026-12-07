@@ -3,6 +3,7 @@ import { Layer } from "@anonmotion/core";
 import { Canvas, Column, Row, Box, Text, Switch, Slider, Progress, Badge, PrimaryButton, Button, Path, ShaderFill, Image, Spacer } from "@anonmotion/ui";
 import { spring, interpolateColor } from "@anonmotion/animation";
 import * as fx from "@anonmotion/effects";
+import { shader, vec3, vec4, sin, cos, atan2, length, mix, smoothstep } from "@anonmotion/shader";
 import {
   htext, box, line, arrow, burst, sparkle, stroke, star, marker, ellipse, img, measure,
   clamp, inv, E, hr, boil, threes, lerp, INK, INK2, PINK, PINK2, MINT, YEL, GREY,
@@ -12,14 +13,14 @@ import { drawBG, PAL } from "./bg";
 import { Char, useClock, chapter, codeCard, tag, type Res } from "./ui";
 import { W, H, FPS, beatT, barT, beatPulse, beatPos, BEAT } from "./timing";
 
-type SP = { R: Res; from: number; shader?: any };
+type SP = { R: Res; from: number };
 
 const GUITAR_BODY = "M60 150 C60 66 132 38 204 70 C244 86 268 86 300 66 C362 34 436 72 432 150 C428 228 362 262 300 232 C268 216 244 216 204 232 C132 262 60 234 60 150 Z";
 const GUITAR_NECK = "M428 138 L640 130 L640 170 L428 162 M640 122 L704 110 L712 192 L640 178 Z";
 
 // ================================================================== 6. VISUAL LAYERS (29.72 – 40.09)
-export function TiersScene({ R, from, shader }: SP) {
-  const { t } = useClock(from);
+export function TiersScene({ R, from }: SP) {
+  const { t, lt } = useClock(from);
   const b = boil(t);
   const F = R.F;
   // Native UI & glass · Canvas 2D / SVG / Lottie · Custom TS shaders · (77 GPU effects in next scene)
@@ -35,6 +36,7 @@ export function TiersScene({ R, from, shader }: SP) {
   ];
   const chapters = ["界面", "手绘", "光影", "特效"];
   const cardIn = E.out3(clamp(lp / 0.3));
+  const stageBeat = beatPulse(t, 5);
   return (
     <Layer>
       <Canvas
@@ -79,11 +81,11 @@ export function TiersScene({ R, from, shader }: SP) {
             ctx.restore();
           } else {
             codeCard(ctx, F, 120, 540, 700, [
-              { s: "defineShader({", c: MINT },
-              { s: "  fragment(pos, u) {", c: "#E9E6FF" },
-              { s: "    const r = length(uv);", c: "#E9E6FF" },
-              { s: "    return vec4(mix(pink, mint, m), 1.0);", c: PINK2 },
-              { s: "  } })  // → GPU shader, runs natively", c: GREY },
+              { s: "const bg = shader((pos, ctx) => {", c: MINT },
+              { s: "  const uv = pos.sub(ctx.size.mul(0.5));", c: "#E9E6FF" },
+              { s: "  const r = length(uv.div(ctx.size.y));", c: "#E9E6FF" },
+              { s: "  return vec4(mix(pink, mint, m), 1.0);", c: PINK2 },
+              { s: "}); // → GPU shader, runs natively", c: GREY },
             ], clamp(lp / 1.8), b, { size: 24, title: "stage-light.ts" });
           }
         }}
@@ -95,9 +97,26 @@ export function TiersScene({ R, from, shader }: SP) {
           <Path absolute left={0} top={0} width={900} height={400} d={GUITAR_NECK} trim={[0, clamp((lp - 0.6) / 1.0)]} stroke="#F4F1FF" strokeWidth={4} />
         </Box>
       ) : null}
-      {tier === 2 && shader ? (
+      {tier === 2 ? (
         <Box absolute left={900} top={180} width={900} height={620} radius={24} clip opacity={cardIn} border={{ width: 2, color: "rgba(255,255,255,0.45)" }}>
-          <ShaderFill fill shader={shader} uniforms={{ Beat: beatPulse(t, 5) }} />
+          <ShaderFill
+            fill
+            shader={shader((pos, ctx) => {
+              const sz = ctx.size;
+              const uv = pos.sub(sz.mul(0.5)).div(sz.y);
+              const r = length(uv);
+              const a = atan2(uv.y, uv.x);
+              const rings = sin(r * 38.0 - lt * 6.0 + sin(a * 6.0) * 1.4);
+              const petals = cos(a * 5.0 + lt * 1.5);
+              const m = smoothstep(0.0, 0.12, rings * 0.5 + petals * 0.35);
+              const pink = vec3(1.0, 0.55, 0.75);
+              const mint = vec3(0.5, 0.95, 0.85);
+              const night = vec3(0.04, 0.03, 0.14);
+              const tint = mix(pink, mint, 0.5 + 0.5 * sin(a * 3.0 + lt));
+              const col = mix(night, tint, m * smoothstep(0.75, 0.05, r));
+              return vec4(col.add(stageBeat * 0.18), 1.0);
+            })}
+          />
         </Box>
       ) : null}
       {tier === 2 ? <Char src={R.I.face} x={1690} y={800} h={420} look="rim" alpha={cardIn} /> : null}

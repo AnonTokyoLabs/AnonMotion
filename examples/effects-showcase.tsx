@@ -164,10 +164,10 @@ export default defineComposition({
         <Row alignItems="center" justify="between">
           <Column gap={4}>
             <Text fontSize={36} bold color="#f8fafc">
-              @anonmotion/effects — 76 Composable GPU Effects
+              @anonmotion/effects — 77 Composable GPU Effects
             </Text>
             <Text fontSize={18} color="#94a3b8">
-              Pure TypeScript defineShader + Go Native Kage Compiler · Zero setup() boilerplate · Multi-pass effects[] chaining
+              Pure TypeScript shader() + Go Native GPU Compiler · Zero setup() boilerplate · Multi-pass effects[] chaining
             </Text>
           </Column>
           <Badge>{`Frame ${f.index} / 120`}</Badge>

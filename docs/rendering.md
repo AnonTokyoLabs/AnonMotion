@@ -104,7 +104,7 @@ the internal prefetch pool and encoder pipeline, see
   `<PixelCanvas pixels={() => rgba}>` so Pass 1 skips them and Pass 2
   parallelizes them across CPU cores.
 - **Move expensive per-pixel loops to GPU shaders**: replace CPU pixel loops
-  with `@anonmotion/shader` (`defineShader`) or built-in `@anonmotion/effects`
+  with `@anonmotion/shader` (`shader(...)`) or built-in `@anonmotion/effects`
   whenever computing procedural backgrounds, noise, lighting, or post-process
   passes.
 - **Preload everything in `setup(assets)`**: load images, videos, fonts,

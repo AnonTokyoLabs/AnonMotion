@@ -28,7 +28,7 @@ Every rule below follows from two core execution facts:
 |---|---|
 | `../anonmotion-visuals/SKILL.md` | choosing the right visual tier (Tier 0 Native UI/Glass, Tier 1 Vector Canvas / Canvas 2D / SVG Path / Lottie, Tier 2 PixelCanvas & CRT), layout/stacking rules, media, fonts, and captions |
 | `../anonmotion-motion/SKILL.md` | timeline staging (`Sequence`, `Series`, `Loop`, `Freeze`, `Camera`), the 3 layers of motion (frame math, `TransitionSeries` / morph / Magic Move, imperative `motion` timelines), and motion blur |
-| `../anonmotion-shaders/SKILL.md` | choosing from the 77 built-in GPU effects vs. authoring custom TypeScript GPU shaders (`defineShader`, `defineShaderFunction`), premultiplied alpha, and cross-GPU portability rules |
+| `../anonmotion-shaders/SKILL.md` | choosing from the 77 built-in GPU effects vs. authoring custom TypeScript GPU shaders (`shader`, `shader.color`, `shader.layer`, `shader.distort`, `"use gpu"`), premultiplied alpha, and cross-GPU portability rules |
 | `../anonmotion-audio/SKILL.md` | procedural 48 kHz soundtracks (`assets.track`, `assets.pluck`), `audio()` / `<Audio>` envelopes, Pass-1 pruning hygiene, and pure-Go FFT audio visualization |
 | `docs/README.md` | full user-facing documentation index (`getting-started.md`, `compositions.md`, `timeline.md`, `motion.md`, `audio.md`, `media.md`, `rendering.md`, `studio-and-player.md`, `cli.md`) |
 | `types/anonmotion.d.ts` | exact TypeScript & JSX signatures for every `@anonmotion/*` module |

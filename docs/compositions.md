@@ -67,9 +67,9 @@ When AnonMotion loads a composition (`engine.LoadFile`, `anonmotion render`,
 `anonmotion still`, or `anonmotion preview`), it runs in four stages:
 
 1. **Bundle and compile**: Relative `.tsx`, `.ts`, `.js`, and `.json` imports
-   are discovered, preprocessed for TypeScript shaders (`defineShader` /
-   `defineShaderFunction`), transformed to ES2022 modules via `esbuild`, and
-   linked against the embedded standard library in `moejs`.
+   are discovered, transformed to ES2022 modules via `esbuild`, scanned for
+   GPU shaders (`shader` / `"use gpu"`) with `moejs/syntax`, and linked against
+   the embedded standard library in `moejs`.
 2. **Metadata (`calculateMetadata`)**: Runs once on the boot VM with merged
    `props` (`defaultProps` overridden by CLI `-props` or `engine.Options.Props`),
    `defaultProps`, and `assets`. Any returned fields (`durationInFrames`,
@@ -138,7 +138,7 @@ Handles are immutable and safe to share across all concurrent worker VMs.
 | `assets.image(pathOrUrl)` | `ImageHandle` | Decode PNG/JPEG/WebP image into a reusable GPU bitmap. |
 | `assets.gif(pathOrUrl)` | `GifHandle` | Decode animated GIF or animated WebP frames and delays. |
 | `assets.video(pathOrUrl, opts?)` | `VideoHandle` | Open an FFmpeg streaming video decoder and optional audio track. |
-| `assets.shader(kageSource)` | `ShaderHandle` | Compile Kage shader source (including strings from `defineShader(...)`). |
+| `assets.shader(kageSource)` | `ShaderHandle` | Compile raw Kage shader source strings. |
 | `assets.shaderFile(path)` | `ShaderHandle` | Read and compile a Kage `.kage` shader file from disk. |
 | `assets.font(pathOrUrl, family?)` | `string` | Load a `.ttf`/`.otf` font file and return its registered family name. |
 | `assets.googleFont(family, opts?)` | `string` | Download, cache, and register a Google Font (`weight`, `italic`). |

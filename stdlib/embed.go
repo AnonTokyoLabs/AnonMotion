@@ -55,7 +55,7 @@ var Modules = []ModuleInfo{
 	pubMod("animation", "interpolate, interpolateColor(s), spring, springIn, measureSpring, stepFrame, transform builders"),
 	pubMod("ui", "Native MyGo UI & drawing primitives (Column, Row, Box, Text, Image, Path, Canvas, PixelCanvas, ShaderFill)"),
 	pubMod("canvas", "Pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas backed by flat Float32Array command buffer"),
-	pubMod("shader", "Write GPU shaders in pure TypeScript (defineShader, defineShaderFunction, t -> Go native Kage compiler)"),
+	pubMod("shader", "Write GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR Kage compiler)"),
 	pubMod("effects", "77 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform"),
 	pubMod("player", "Embeddable <Player> component for nested composition previews"),
 	pubMod("transitions", "TransitionSeries, linearTiming, springTiming, fade, slide, wipe, flip, clockWipe"),

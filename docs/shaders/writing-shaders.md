@@ -1,196 +1,161 @@
 # Writing GPU shaders
 
 `@anonmotion/shader` lets you author real GPU shaders directly in TypeScript
-with full IDE autocompletion and type checking. At load time, AnonMotion
-extracts your shader type annotations and compiles the TypeScript function
-body natively in Go into Kage shader IR, which MyGo executes on Metal,
-Direct3D 11, OpenGL, and CPU fallback.
+with strict `tsc` type checking, zero uniform boilerplate, and automatic
+closure capture. AnonMotion compiles your TypeScript shader functions directly
+in pure Go to run natively on Metal, Direct3D 11, OpenGL, and CPU fallback.
 
 ## A first shader (`<ShaderFill>`)
 
-Compile the shader once in `setup(assets)` using `assets.shader(defineShader(...))`
-and pass per-frame `uniforms` on `<ShaderFill>`:
+Write `shader((pos, ctx) => ...)` directly inside your component. Local JS
+variables (`time`, `clamped`, `vec3(...)`, `ImageHandle`) are automatically
+lifted into GPU uniforms — the shader compiles **once** and only updates
+uniform values each frame:
 
 ```tsx
 import { defineComposition, useFrame } from "@anonmotion/core";
 import { ShaderFill } from "@anonmotion/ui";
-import { defineShader, t, vec4, sin, rectSize } from "@anonmotion/shader";
+import { shader, vec3, vec4, sin, length, smoothstep } from "@anonmotion/shader";
 
-const WAVES = defineShader({
-  uniforms: { Time: t.float },
-  fragment(pos, u) {
-    const uv = pos / rectSize();
-    const v = 0.5 + 0.5 * sin(uv.x * 12.0 + u.Time * 3.0);
-    return vec4(v * 0.2, v * 0.5, 0.9, 1.0);
-  },
-});
+function GlowCard({ intensity }: { intensity: number }) {
+  const f = useFrame();
+  const clamped = Math.max(0, Math.min(1, intensity));
+  const tint = vec3(1.0, 0.4, 0.6);
 
-export default defineComposition({
-  id: "shader-waves",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 120,
-  setup(assets) {
-    return { waves: assets.shader(WAVES) };
-  },
-  render(_props, res) {
-    const f = useFrame();
-    return <ShaderFill fill shader={res.waves} uniforms={{ Time: f.seconds }} />;
-  },
-});
+  const bg = shader((pos, ctx) => {
+    const uv = pos.div(ctx.size);
+    const d = length(uv.sub(0.5));
+    const pulse = 0.8 + 0.2 * sin(f.seconds * 4.0);
+    const a = smoothstep(0.5, 0.0, d) * clamped * pulse;
+    return vec4(tint.mul(a), a);
+  });
+
+  return <ShaderFill fill shader={bg} />;
+}
 ```
-
-`defineShader(...)` returns a Kage shader source string. Pass it to
-`assets.shader(src)` in `setup(assets)` to compile it once into a reusable
-`ShaderHandle`. You can also pass raw Kage source strings directly to
-`assets.shader(kage)` or load a file with `assets.shaderFile("./fx.kage")`.
 
 ## Entry points
 
-A `ShaderDefinition` specifies exactly one of four GPU entry points:
+Import the single `shader` namespace from `@anonmotion/shader`:
 
 | Entry point | Signature | Used with | Purpose |
 |---|---|---|---|
-| `fragment` | `(pos: Vec2, u: Uniforms, dst?: Vec4) => Vec4` | `<ShaderFill>`, `<PixelCanvas shader={...}>` | Computes the premultiplied RGBA color of every pixel in a rectangle. |
-| `colorEffect` | `(pos: Vec2, color: Vec4, u: Uniforms) => Vec4` | `effects={[...]}` | Transforms each pixel's premultiplied `color` independently (color grading, tint, inversion). |
-| `distortionEffect` | `(pos: Vec2, u: Uniforms) => Vec2` | `effects={[...]}` | Returns the source coordinate to sample for pixel `pos` (waves, fisheye, ripples, pixelation). |
-| `layerEffect` | `(pos: Vec2, u: Uniforms) => Vec4` | `effects={[...]}` | Samples any pixels of the element via `layerAt(p)` / `layerSample(p)` (blur, glow, shadows, chromatic aberration, reveals). |
+| `shader(fn)` | `(pos: Vec2, ctx: ShaderContext) => Vec4` | `<ShaderFill shader={...} />` | Computes premultiplied RGBA for every pixel in a rectangle. |
+| `shader.color(fn)` | `(pos: Vec2, color: Vec4, ctx: ShaderContext) => Vec4` | `effects={[...]}` | Per-pixel color transform; automatically fused with adjacent effects. |
+| `shader.layer(fn)` | `(pos: Vec2, layer: Sampler) => Vec4` | `effects={[...]}` | Samples any pixels of the element via `layer.sample(pos)` / `layer.at(pos)` / `layer.size`. |
+| `shader.distort(fn)` | `(pos: Vec2, ctx: ShaderContext) => Vec2` | `effects={[...]}` | Returns the source coordinate to sample for pixel `pos`. |
 
-Shorthand: passing a single function `defineShader((pos, u) => ...)` is
-equivalent to `{ fragment: (pos, u) => ... }`.
+### Padding for out-of-bounds sampling (`.padding(...)`)
 
-### Using custom shaders as element effects
-
-Attach a compiled `colorEffect`, `distortionEffect`, or `layerEffect` shader
-directly to any element via `effect` or `effects`:
-
-```tsx
-<Layer
-  effects={[
-    {
-      shader: res.customRipple,
-      uniforms: { Time: f.seconds, Amp: 12.0 },
-      maxOffset: [16, 16], // padding in DIPs for distortion/blur samples outside bounds
-    },
-  ]}
->
-  <Hero />
-</Layer>
-```
-
-For `distortionEffect` and `layerEffect` shaders that read pixels outside
-the element's original box (such as blur, glow, or displacement), set
-`maxOffset: [dx, dy]` so MyGo expands the offscreen render target bounds
-accordingly.
-
-## Uniforms and constants
-
-Declare uniform types with `t.*` tokens (or equivalent string names):
-
-| Token | TypeScript type | JS uniform value |
-|---|---|---|
-| `t.float` | `Float` | `number` |
-| `t.int`, `t.uint` | `Int`, `Uint` | `number` |
-| `t.bool` | `Bool` | `boolean` |
-| `t.vec2`, `t.vec3`, `t.vec4` | `Vec2`, `Vec3`, `Vec4` | `[x, y]`, `[x, y, z]`, `[x, y, z, w]` |
-| `t.ivec2`..`t.ivec4`, `t.uvec2`..`t.uvec4` | `IVec*`, `UVec*` | integer tuple |
-| `t.mat2`, `t.mat3`, `t.mat4` | `Mat2`, `Mat3`, `Mat4` | column-major float array |
-| `t.array(elem, length)` | `readonly T[]` | flat fixed-length array |
-
-Compile-time scalar constants can be declared in `consts: { PI: 3.14159265, STEPS: 32 }`.
-
-## Reusable shader helpers (`defineShaderFunction`)
-
-Define typed GPU helper functions with `defineShaderFunction` and register
-them in `helpers`:
+When a `shader.layer` or `shader.distort` effect reads pixels outside the
+element's original bounding box (outline, blur, drop shadow, glow, wave),
+chain `.padding(r)` (or `.padding(dx, dy)`) so MyGo expands the offscreen
+render target accordingly:
 
 ```tsx
-import {
-  defineShader,
-  defineShaderFunction,
-  t,
-  vec2,
-  vec4,
-  length,
-  smoothstep,
-  rectSize,
-  type Vec2,
-  type Float,
-} from "@anonmotion/shader";
+import { shader, vec2, vec4, max, clamp } from "@anonmotion/shader";
 
-const sdCircle = defineShaderFunction((p: Vec2, r: Float): Float => {
-  return length(p) - r;
+const OUTLINE_DIRS = Array.from({ length: 12 }, (_, i) => {
+  const a = (i * Math.PI) / 6;
+  return vec2(Math.cos(a), Math.sin(a));
 });
 
-const CIRCLE = defineShader({
-  uniforms: { Radius: t.float },
-  helpers: [sdCircle],
-  fragment(pos, u) {
-    const p = pos - rectSize() * 0.5;
-    const d = sdCircle(p, u.Radius);
-    const a = 1.0 - smoothstep(-1.0, 1.0, d);
-    return vec4(0.95 * a, 0.45 * a, 0.71 * a, a);
-  },
+export function outline(width = 4, color = vec4(1, 1, 1, 1)) {
+  return shader.layer((pos, layer) => {
+    const src = layer.sample(pos);
+    if (src.a >= 0.996) return src;
+    let maxA = src.a;
+    for (let i = 0; i < OUTLINE_DIRS.length; i++) {
+      maxA = max(maxA, layer.sample(pos.add(OUTLINE_DIRS[i].mul(width))).a);
+    }
+    const ring = clamp(maxA - src.a, 0.0, 1.0) * color.a;
+    return src.add(vec4(color.rgb.mul(ring), ring).mul(1.0 - src.a));
+  }).padding(width + 2);
+}
+```
+
+`<Layer effects={[showOutline && outline(4), brightness({ amount: 1.2 })]}>`
+automatically ignores `null`, `false`, and `undefined` entries.
+
+## Hybrid typing: scalar operators + vector methods
+
+- **Scalars (`Float`, `Int`, `Uint`)** are standard TypeScript `number`s — use
+  native `+`, `-`, `*`, `/`, `<`, `>`, `Math.PI`, etc.
+- **Vectors (`Vec2`, `Vec3`, `Vec4`) and matrices (`Mat2`, `Mat3`, `Mat4`)**
+  are strictly typed interfaces (not `number`) with `.add()`, `.sub()`,
+  `.mul()`, `.div()`, `.scale()`, `.neg()` and swizzles (`.xy`, `.rgb`,
+  `.yzx`, ...). This gives 100% real `tsc` dimension checking with zero
+  compiler plugins: `vec2(1, 2).add(vec3(1, 2, 3))` fails immediately in your
+  IDE.
+- Scalar arguments broadcast automatically: `uv.sub(0.5)`, `max(ctx.size, 1.0)`,
+  and `clamp(rgb, 0.0, 1.0)`.
+
+## Reusable GPU helpers (`"use gpu"`)
+
+Mark any plain TypeScript function (function declaration or arrow function)
+with `"use gpu";` as its first statement — no wrapper function and no manual
+`helpers: [...]` list required. Helpers are traced recursively across files
+and monomorphized per call site, including **`Sampler` polymorphism**:
+
+```tsx
+import { shader, vec2, vec4, float, cos, sin, max, type Sampler, type Vec2, type Float, type Vec4 } from "@anonmotion/shader";
+
+// Works on `layer`, `ctx.backdrop`, and captured `ImageHandle`s!
+export function ringBlur(src: Sampler, pos: Vec2, r: Float): Vec4 {
+  "use gpu";
+  if (r <= 0.15) return src.sample(pos);
+  let acc = src.sample(pos).mul(0.2);
+  let wSum = 0.2;
+  for (let ring = 1; ring <= 2; ring++) {
+    const rad = r * (float(ring) * 0.5);
+    for (let k = 0; k < 8; k++) {
+      const ang = float(k) * 0.78539816;
+      acc = acc.add(src.sample(pos.add(vec2(cos(ang), sin(ang)).mul(rad))).mul(0.05));
+      wSum += 0.05;
+    }
+  }
+  return acc.div(max(wSum, 0.001));
+}
+
+// Blur a layer:
+const blurLayer = shader.layer((pos, layer) => ringBlur(layer, pos, 8)).padding(8);
+
+// Blur the backdrop behind a <ShaderFill>:
+const frosted = shader((pos, ctx) => ringBlur(ctx.backdrop, pos, 12));
+```
+
+## Sampling images & backdrop (`Sampler`)
+
+`layer`, `ctx.backdrop`, and `ImageHandle` (from `assets.image(...)`) all
+implement the same `Sampler` interface (`sample(pos)`, `at(pos)`, `size`):
+
+```tsx
+const blend = shader((pos, ctx) => {
+  const uv = pos.div(ctx.size);
+  // Captured ImageHandles auto-bind to image0..image3 (no images={[...]} prop needed!)
+  const a = res.photoA.sample(uv.mul(res.photoA.size));
+  const b = res.photoB.sample(uv.mul(res.photoB.size));
+  return mix(a, b, progress);
 });
 ```
 
-- Every parameter and the return type of `defineShaderFunction` must have an
-  explicit shader type annotation (`Float`, `Int`, `Uint`, `Bool`, `Vec2`,
-  `Vec3`, `Vec4`, `Mat2`, `Mat3`, `Mat4`).
-- `helpers` accepts either an array of named helper constants (`[sdCircle]`)
-  or an explicit map (`{ sdCircle }`).
+## Auto-uniforms vs compile-time constants (`comptime`)
 
-## Built-in GPU functions
-
-Imported from `@anonmotion/shader`:
-
-- **Constructors & casts**: `vec2`, `vec3`, `vec4`, `ivec2`, `ivec3`,
-  `ivec4`, `mat2`, `mat3`, `mat4`, `float`, `int`, `uint`
-- **Trigonometry & math**: `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
-  `atan2`, `pow`, `exp`, `exp2`, `log`, `log2`, `sqrt`, `inversesqrt`, `abs`,
-  `sign`, `floor`, `ceil`, `trunc`, `fract`, `mod`, `min`, `max`, `clamp`,
-  `mix`, `step`, `smoothstep` (`Math.sin`, `Math.PI`, etc. are also lowered
-  automatically)
-- **Vector & derivatives**: `length`, `distance`, `dot`, `cross`,
-  `normalize`, `reflect`, `refract`, `dfdx`, `dfdy`, `fwidth`
-- **Geometry & instancing**: `rectSize()`, `pixelScale()`,
-  `instanceData(idx)`, `instanceIndex()`
-- **Sampling images, layers, and backdrop**:
-  - `image0At(p)` / `image0Sample(p)` / `image0Size()` (and `image1*`,
-    `image2*`, `image3*` corresponding to `<ShaderFill images={[img0, ...]} />`)
-  - `layerAt(p)` / `layerSample(p)` (inside `layerEffect`; `*At` is nearest,
-    `*Sample` is bilinear)
-  - `backdropAt(p)` / `backdropSample(p)` (samples content painted behind
-    `<ShaderFill>`)
-- **Control**: `discard()` (see portability rules below)
-
-### Supported TypeScript subset
-
-Inside shader functions you can use `const`/`let`, arithmetic/boolean
-operators, vector swizzles (`.xy`, `.rgb`, `.yzx`, etc.), ternary `?:`,
-`if`/`else`, `for`, `while`, `break`, `continue`, `return`, fixed-size numeric
-array literals (`[1.0, 2.0, 3.0]`), `**` (lowered to `pow`), and `%` on
-floats (lowered to `mod`).
+- **Local variables** captured inside a component/effect function become
+  **uniforms** automatically (compiled once, updated every frame with zero
+  recompilation).
+- **Module-level `const`** values (numbers, vectors, arrays like `OUTLINE_DIRS`)
+  and explicit **`comptime(n)`** values are folded at compile time — use them
+  for `for` loop bounds so Direct3D 11 FXC can unroll loops cleanly.
 
 ## Premultiplied alpha and cross-GPU portability rules
 
-Keep these invariants in mind so shaders compile cleanly and look identical
-across Direct3D 11 (FXC), Metal (MSL), OpenGL (GLSL), and CPU fallback:
-
-1. **Premultiplied alpha**: `Fragment`, `ColorEffect`, and `LayerEffect`
-   receive and return **premultiplied** RGBA (`rgb` multiplied by `a`).
-   Always unpremultiply before color math (`rgb = c.rgb / max(c.a, 0.0001)`)
-   and premultiply again on return (`vec4(rgb * a, a)`).
-2. **Never combine `discard()` with `backdropSample(pos)`**: on Direct3D 11
-   FXC and certain drivers, combining `discard()` with backdrop sampling
-   causes validation errors. Return `vec4(0.0)` instead when alpha is zero.
-3. **Prefer `t.float` for scalar uniforms**: declare numeric scalar uniforms
-   (including boolean-like flags or counts) as `t.float` to stay portable
-   across Kage's uniform packing on all backends.
-4. **Avoid Go reserved words as identifiers**: while the compiler rewrites
-   common Go keywords safely, using clear names like `amount`, `phase`,
-   `radius`, and `uv` instead of `range`, `type`, or `map` keeps generated
-   Kage easy to read when debugging.
-5. **Constant loop bounds**: keep `for` loop iteration counts bounded by
-   compile-time constants so FXC/Metal can unroll or validate loops cleanly.
+1. **Premultiplied alpha**: `shader`, `shader.color`, and `shader.layer`
+   receive and return premultiplied RGBA. Use `fxUnpremul` / `fxPremul` before
+   and after color math.
+2. **Never combine `discard()` with `ctx.backdrop` sampling**: rejected at
+   compile time for Direct3D 11 FXC portability; return `vec4(0.0)` instead.
+3. **Constant loop bounds**: keep `for` loop bounds as literals, top-level
+   `const`s, or `comptime(n)`.
+4. **Raw Kage shaders**: you can still load raw Kage source strings or `.kage`
+   files directly via `assets.shader(kageSource)` or `assets.shaderFile(path)`.

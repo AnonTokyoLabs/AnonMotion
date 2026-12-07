@@ -10,15 +10,15 @@ hardware video encoding proxy.
   entry.tsx (+ local .ts/.tsx/.json)       stdlib/*.ts (//go:embed)
                 │                                    │
                 ▼                                    ▼
-      [1. Project Pruning]               [TS Shader Preprocessor]
+      [1. Project Pruning]                    esbuild (ES2022)
       (drops unused comps when -id set)              │
                 │                                    ▼
-                ▼                           esbuild (ES2022)
-      [2. TS Shader Preprocessor]                    │
-      (defineShader / defineShaderFunction)          ▼
-                │                              stdlibCache
-                ▼                                    │
-      [3. esbuild Transform (ES2022 + JSX)]          │
+                ▼                      [JS Shader AST Transform]
+      [2. esbuild Transform (ES2022 + JSX)]          │
+                │                                    ▼
+                ▼                              stdlibCache
+      [3. JS Shader AST Transform]                   │
+      (moejs/syntax -> TinyFunc + __gpu)             │
                 │                                    │
                 ▼                                    │
       [4. Static Audio & Precomp Analysis]           │
@@ -60,16 +60,15 @@ Runtime dependencies are all pure Go:
    receives a non-empty `compositionID`, `tryPruneProjectEntry` inspects
    `defineProject([...])` entry files and rewrites the entry so only the
    selected composition module is imported before traversing local files.
-2. **TypeScript shader preprocessing**: Before `esbuild` strips TypeScript
-   types, `shader.PreprocessTSShaders` scans `defineShaderFunction` and
-   `defineShader` calls and rewrites them into `.__compiled(...)` calls
-   carrying explicit parameter/return/uniform types. See
-   [Shader compiler and effects](shader-compiler.md).
-3. **esbuild transform**: Transforms `.tsx`/`.ts`/`.js` to `ES2022` ES modules
+2. **esbuild transform**: Transforms `.tsx`/`.ts`/`.js` to `ES2022` ES modules
    with automatic JSX (`jsxImportSource: "anonmotion"`). Local `.json` files
    are wrapped as `export default <json>;`.
-4. **Stdlib caching**: Embedded `stdlib/*.ts` modules are preprocessed,
-   transformed, compiled into `*moejs.Module`, and cached process-wide in
+3. **JS shader AST transform**: `shader.TransformJSShaders` parses the ES2022
+   output with `moejs/syntax`, registers `"use gpu"` and `shader[.<kind>](...)`
+   ASTs in `tinyFuncRegistry`, and rewrites them into `__gpu(...)` / `.__ast(...)`
+   calls capturing free variables. See [Shader compiler and effects](shader-compiler.md).
+4. **Stdlib caching**: Embedded `stdlib/*.ts` modules are transformed,
+   compiled into `*moejs.Module`, and cached process-wide in
    `stdlibCache` (`sync.Map`). Bare specifiers resolve via `stdlib.Resolve`
    (`@anonmotion/*`, `anonmotion/*`, `anon:*`). `@anonmotion/canvas` is also
    compiled lazily as a classic IIFE script (`compileCanvasScript`) when

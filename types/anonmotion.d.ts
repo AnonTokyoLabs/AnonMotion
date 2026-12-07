@@ -96,11 +96,17 @@ declare module "anonmotion" {
   }
 
   export interface EffectDescriptor {
-    readonly __amEffect: true; readonly name: string; readonly kage: string;
+    readonly __amEffect: true; readonly __amShader?: true; readonly name: string; readonly kage: string;
     readonly uniforms: Record<string, any>; readonly maxOffset?: [number, number]; readonly enabled?: boolean;
+    padding?(dx: number, dy?: number): this;
   }
-  export type EffectSpec = EffectDescriptor | {
-    shader?: ShaderHandle; uniforms?: Record<string, any>; maxOffset?: [number, number]; enabled?: boolean; [uniform: string]: any;
+  export interface ShaderDescriptor {
+    readonly __amShader: true; readonly __amEffect?: boolean; readonly name: string; readonly kage: string;
+    readonly uniforms: Record<string, any>; readonly imageIds?: readonly number[]; readonly maxOffset?: [number, number];
+    padding(dx: number, dy?: number): this;
+  }
+  export type EffectSpec = EffectDescriptor | ShaderDescriptor | {
+    shader?: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; maxOffset?: [number, number]; enabled?: boolean; [uniform: string]: any;
   };
   export interface GlassSpec { style?: "regular" | "clear"; tint?: string; clarity?: number; }
   export interface BaseElementProps extends StyleProps {
@@ -114,7 +120,12 @@ declare module "anonmotion" {
   export interface FrameInfo { index: number; exact: number; count: number; fps: number; seconds: number; progress: number; timeMs: number; }
   export interface VideoConfig { id: string; width: number; height: number; fps: number; durationInFrames: number; scale: number; }
   export interface SoundHandle { readonly __amAsset: "sound"; readonly id: number; readonly sampleRate: number; readonly channelCount: number; readonly durationInSeconds: number; }
-  export interface ImageHandle { readonly __amAsset: "image"; readonly id: number; readonly width: number; readonly height: number; }
+  export interface ImageHandle {
+    readonly __amAsset: "image"; readonly id: number; readonly width: number; readonly height: number;
+    sample(pos: import("anonmotion/shader").Vec2): import("anonmotion/shader").Vec4;
+    at(pos: import("anonmotion/shader").Vec2): import("anonmotion/shader").Vec4;
+    readonly size: import("anonmotion/shader").Vec2;
+  }
   export interface VideoHandle {
     readonly __amAsset: "video"; readonly id: number; readonly width: number; readonly height: number;
     readonly fps: number; readonly duration: number; readonly durationInSeconds: number; readonly hasAudio: boolean; readonly audio?: SoundHandle;
@@ -151,7 +162,7 @@ declare module "anonmotion" {
     gif(path: string): GifHandle;
     video(path: string, opts?: VideoLoadOptions): VideoHandle;
     track(durationSec: number, build: (t: TrackBuilder) => void): SoundHandle;
-    shader(kageSource: string): ShaderHandle;
+    shader(kageSource: string | ShaderDescriptor | EffectDescriptor): ShaderHandle;
     shaderFile(path: string): ShaderHandle;
     font(path: string, family?: string): string;
     googleFont(family: string, opts?: { weight?: number; italic?: boolean } | number): string;
@@ -258,8 +269,8 @@ declare module "anonmotion" {
   }
   export function createVirtualCanvas(width: number, height: number): { width: number; height: number; getContext(kind: "2d"): any };
   export function Canvas(props: BaseElementProps & { mode?: "2d"; draw: (ctx: any) => void }): any;
-  export function PixelCanvas(props: BaseElementProps & { pixelWidth?: number; pixelHeight?: number; pixels?: Uint8Array | Uint8ClampedArray | (() => Uint8Array | Uint8ClampedArray); shader?: ShaderHandle; uniforms?: Record<string, any>; draw?: (px: PixelContext) => void }): any;
-  export function ShaderFill(props: BaseElementProps & { shader: ShaderHandle; uniforms?: Record<string, any>; images?: ImageHandle[]; backdropBlur?: number }): any;
+  export function PixelCanvas(props: BaseElementProps & { pixelWidth?: number; pixelHeight?: number; pixels?: Uint8Array | Uint8ClampedArray | (() => Uint8Array | Uint8ClampedArray); shader?: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; draw?: (px: PixelContext) => void }): any;
+  export function ShaderFill(props: BaseElementProps & { shader: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; images?: ImageHandle[]; backdropBlur?: number }): any;
 
   export interface PlayerProps<P extends Record<string, any> = Record<string, any>> extends BaseElementProps {
     component: (props: P) => any; durationInFrames: number; fps: number; compositionWidth: number; compositionHeight: number;
@@ -274,6 +285,7 @@ declare module "anonmotion" {
   export const Image: FC<BaseElementProps & { src: ImageHandle; fit?: ObjectFit }>;
   export const Video: FC<BaseElementProps & AudioPlayOptions & { src: VideoHandle; frame?: number; fit?: ObjectFit }>;
   export const Path: FC<BaseElementProps & { d: string; trim?: number | [number, number]; stroke?: string; strokeWidth?: number; fillColor?: string; pathScale?: number }>;
+  export { shader, comptime } from "anonmotion/shader";
 }
 
 declare module "anonmotion/core" {
@@ -378,109 +390,155 @@ declare module "anonmotion/layout" {
 declare module "anon:layout" { export * from "anonmotion/layout"; }
 
 declare module "anonmotion/shader" {
+  import type { EffectDescriptor, ShaderDescriptor } from "anonmotion";
+  export type { EffectDescriptor, ShaderDescriptor };
+
   export type Float = number;
   export type Int = number;
   export type Uint = number;
   export type Bool = boolean;
-  export type Vec2 = number & { x: number; y: number; r: number; g: number; xx: Vec2; xy: Vec2; yx: Vec2; yy: Vec2; rg: Vec2; gr: Vec2 };
-  export type Vec3 = number & {
-    x: number; y: number; z: number; r: number; g: number; b: number;
+
+  interface VecOps<Self> {
+    add(b: Self | Float): Self;
+    sub(b: Self | Float): Self;
+    mul(b: Self | Float): Self;
+    div(b: Self | Float): Self;
+    scale(s: Float): Self;
+    neg(): Self;
+  }
+
+  export interface Vec2 extends VecOps<Vec2> {
+    readonly __amVec: 2;
+    x: Float; y: Float; r: Float; g: Float; s: Float; t: Float;
+    xx: Vec2; xy: Vec2; yx: Vec2; yy: Vec2; rg: Vec2; gr: Vec2; st: Vec2; ts: Vec2;
+    mul(b: Vec2 | Float | Mat2): Vec2;
+  }
+  export interface Vec3 extends VecOps<Vec3> {
+    readonly __amVec: 3;
+    x: Float; y: Float; z: Float; r: Float; g: Float; b: Float;
+    xx: Vec2; yy: Vec2; zz: Vec2; rr: Vec2; gg: Vec2; bb: Vec2;
     xy: Vec2; xz: Vec2; yx: Vec2; yz: Vec2; zx: Vec2; zy: Vec2;
+    xxx: Vec3; yyy: Vec3; zzz: Vec3; rrr: Vec3; ggg: Vec3; bbb: Vec3;
     xyz: Vec3; xzy: Vec3; yxz: Vec3; yzx: Vec3; zxy: Vec3; zyx: Vec3;
     rgb: Vec3; rbg: Vec3; grb: Vec3; gbr: Vec3; brg: Vec3; bgr: Vec3;
-  };
-  export type Vec4 = number & {
-    x: number; y: number; z: number; w: number; r: number; g: number; b: number; a: number;
+    mul(b: Vec3 | Float | Mat3): Vec3;
+  }
+  export interface Vec4 extends VecOps<Vec4> {
+    readonly __amVec: 4;
+    x: Float; y: Float; z: Float; w: Float;
+    r: Float; g: Float; b: Float; a: Float;
+    xx: Vec2; yy: Vec2; zz: Vec2; ww: Vec2;
     xy: Vec2; xz: Vec2; xw: Vec2; yz: Vec2; yw: Vec2; zw: Vec2;
-    xyz: Vec3; rgb: Vec3; bgr: Vec3; xyzw: Vec4; rgba: Vec4; bgra: Vec4;
-  };
+    xxx: Vec3; yyy: Vec3; zzz: Vec3; www: Vec3;
+    xyz: Vec3; xyw: Vec3; xzw: Vec3; yzw: Vec3; rgb: Vec3; bgr: Vec3;
+    xyzw: Vec4; rgba: Vec4; bgra: Vec4;
+    mul(b: Vec4 | Float | Mat4): Vec4;
+  }
   export type IVec2 = Vec2;
   export type IVec3 = Vec3;
   export type IVec4 = Vec4;
   export type UVec2 = Vec2;
   export type UVec3 = Vec3;
   export type UVec4 = Vec4;
-  export type Mat2 = number & { readonly __mat2?: true };
-  export type Mat3 = number & { readonly __mat3?: true };
-  export type Mat4 = number & { readonly __mat4?: true };
+  export interface Mat2 { readonly __amMat: 2; mul(v: Vec2): Vec2; mul(m: Mat2): Mat2; }
+  export interface Mat3 { readonly __amMat: 3; mul(v: Vec3): Vec3; mul(m: Mat3): Mat3; }
+  export interface Mat4 { readonly __amMat: 4; mul(v: Vec4): Vec4; mul(m: Mat4): Mat4; }
   export type FixedArray<T, _N extends number> = readonly T[];
+  export type Vec = Vec2 | Vec3 | Vec4;
+  export type NumOrVec = Float | Vec2 | Vec3 | Vec4;
   export type ShaderValue = Float | Int | Uint | Bool | Vec2 | Vec3 | Vec4 | Mat2 | Mat3 | Mat4 | void;
-  export interface ShaderTypeToken<T = any> { readonly __amShaderType: string; readonly __phantom?: T; }
-  type Tok<T> = ShaderTypeToken<T>;
 
-  export const t: {
-    readonly float: Tok<Float>; readonly int: Tok<Int>; readonly uint: Tok<Uint>; readonly bool: Tok<Bool>;
-    readonly vec2: Tok<Vec2>; readonly vec3: Tok<Vec3>; readonly vec4: Tok<Vec4>;
-    readonly ivec2: Tok<IVec2>; readonly ivec3: Tok<IVec3>; readonly ivec4: Tok<IVec4>;
-    readonly uvec2: Tok<UVec2>; readonly uvec3: Tok<UVec3>; readonly uvec4: Tok<UVec4>;
-    readonly mat2: Tok<Mat2>; readonly mat3: Tok<Mat3>; readonly mat4: Tok<Mat4>;
-    array<T>(elem: Tok<T>, length: number): Tok<readonly T[]>;
-  };
-
-  export type UniformSpec = string | Tok<any>;
-  export type UniformValueType<S> =
-    S extends Tok<infer V> ? V : S extends "float" ? Float : S extends "int" | "uint" ? Int : S extends "bool" ? Bool :
-    S extends "vec2" | "ivec2" | "uvec2" ? Vec2 : S extends "vec3" | "ivec3" | "uvec3" ? Vec3 : S extends "vec4" | "ivec4" | "uvec4" ? Vec4 :
-    S extends "mat2" ? Mat2 : S extends "mat3" ? Mat3 : S extends "mat4" ? Mat4 :
-    S extends `${infer Elem}[${string}]` ? readonly UniformValueType<Elem>[] :
-    S extends `[${string}]${infer Elem}` ? readonly UniformValueType<Elem>[] : any;
-  export type UniformsOf<U extends Record<string, UniformSpec>> = { readonly [K in keyof U]: UniformValueType<U[K]> };
-  export interface ShaderHelper { readonly __amShaderHelper: true; readonly helperName: string; readonly params: [string, string][]; readonly returns: string; readonly fn: Function; }
-  export interface ShaderDefinition<U extends Record<string, UniformSpec> = Record<string, UniformSpec>> {
-    uniforms?: U; consts?: Record<string, number | boolean>; helpers?: readonly ShaderHelper[] | Record<string, ShaderHelper>;
-    fragment?: (pos: Vec2, uniforms: UniformsOf<U>, dst?: Vec4) => Vec4;
-    colorEffect?: (pos: Vec2, color: Vec4, uniforms: UniformsOf<U>) => Vec4;
-    distortionEffect?: (pos: Vec2, uniforms: UniformsOf<U>) => Vec2;
-    layerEffect?: (pos: Vec2, uniforms: UniformsOf<U>) => Vec4;
+  /** Unified 2D texture/layer/backdrop sampling interface (`layer`, `ctx.backdrop`, `ImageHandle`). */
+  export interface Sampler {
+    sample(pos: Vec2): Vec4;
+    at(pos: Vec2): Vec4;
+    readonly size: Vec2;
   }
 
-  export function defineShaderFunction<F extends (...args: any[]) => ShaderValue>(impl: F): F & ShaderHelper;
-  export const defineShaderFuntion: typeof defineShaderFunction;
-  export function defineShader<U extends Record<string, UniformSpec>>(def: ShaderDefinition<U>): string;
-  export function defineShader<U extends Record<string, any> = Record<string, any>>(fragmentFn: (pos: Vec2, uniforms: U, dst?: Vec4) => Vec4): string;
+  /** Context passed to `shader`, `shader.color`, and `shader.distort` entry points. */
+  export interface ShaderContext {
+    readonly size: Vec2;
+    readonly pixelScale: Float;
+    readonly backdrop: Sampler;
+    readonly source: Sampler;
+    readonly image0: Sampler;
+    readonly image1: Sampler;
+    readonly image2: Sampler;
+    readonly image3: Sampler;
+    readonly dst: Vec4;
+    readonly instanceIndex: Int;
+    instanceData(idx: Int): Float;
+  }
+
+  export interface ShaderEntryOptions {
+    name?: string;
+    maxOffset?: [number, number];
+    enabled?: boolean;
+  }
+
+  export const shader: {
+    (fn: (pos: Vec2, ctx: ShaderContext) => Vec4, opts?: ShaderEntryOptions): ShaderDescriptor;
+    color(fn: (pos: Vec2, color: Vec4, ctx: ShaderContext) => Vec4, opts?: ShaderEntryOptions): EffectDescriptor;
+    layer(fn: (pos: Vec2, layer: Sampler, ctx: ShaderContext) => Vec4, opts?: ShaderEntryOptions): EffectDescriptor;
+    distort(fn: (pos: Vec2, ctx: ShaderContext) => Vec2, opts?: ShaderEntryOptions): EffectDescriptor;
+  };
+
+  /** Marks a captured JS value as a compile-time constant (for loop bounds & shader variants). */
+  export function comptime<T>(value: T): T;
 
   export function vec2(x: number, y?: number): Vec2;
+  export function vec2(xy: readonly [number, number] | readonly number[]): Vec2;
   export function vec3(x: number, y?: number, z?: number): Vec3;
   export function vec3(xy: Vec2, z: number): Vec3;
+  export function vec3(x: number, yz: Vec2): Vec3;
+  export function vec3(v: Vec4): Vec3;
+  export function vec3(rgb: readonly [number, number, number] | readonly number[]): Vec3;
   export function vec4(x: number, y?: number, z?: number, w?: number): Vec4;
   export function vec4(xyz: Vec3, w: number): Vec4;
+  export function vec4(x: number, yzw: Vec3): Vec4;
   export function vec4(xy: Vec2, zw: Vec2): Vec4;
+  export function vec4(xy: Vec2, z: number, w: number): Vec4;
+  export function vec4(x: number, yz: Vec2, w: number): Vec4;
+  export function vec4(x: number, y: number, zw: Vec2): Vec4;
+  export function vec4(rgba: readonly [number, number, number, number] | readonly number[]): Vec4;
   export function ivec2(...args: number[]): Vec2;
   export function ivec3(...args: number[]): Vec3;
   export function ivec4(...args: number[]): Vec4;
-  export function mat2(...args: number[]): Mat2;
-  export function mat3(...args: number[]): Mat3;
-  export function mat4(...args: number[]): Mat4;
+  export function uvec2(...args: number[]): Vec2;
+  export function uvec3(...args: number[]): Vec3;
+  export function uvec4(...args: number[]): Vec4;
+  export function mat2(...args: (number | Vec2)[]): Mat2;
+  export function mat3(...args: (number | Vec3)[]): Mat3;
+  export function mat4(...args: (number | Vec4)[]): Mat4;
   export function float(x: number): Float;
   export function int(x: number): Int;
-  export function uint(x: number): Int;
+  export function uint(x: number): Uint;
 
-  type U1 = <T extends number>(x: T) => T;
-  type B2 = <T extends number>(a: T, b: T | number) => T;
-  type B2Same = <T extends number>(a: T, b: T) => T;
-  type ImgFn = (p: Vec2) => Vec4;
-  type SizeFn = () => Vec2;
+  export function add<T extends NumOrVec>(a: T, b: T | Float): T;
+  export function sub<T extends NumOrVec>(a: T, b: T | Float): T;
+  export function mul<T extends NumOrVec>(a: T, b: T | Float): T;
+  export function div<T extends NumOrVec>(a: T, b: T | Float): T;
+  export function scale<T extends NumOrVec>(a: T, s: Float): T;
+  export function neg<T extends NumOrVec>(a: T): T;
+
+  type U1 = <T extends NumOrVec>(x: T) => T;
+  type B2 = <T extends NumOrVec>(a: T, b: T | Float) => T;
+  type B2Same = <T extends NumOrVec>(a: T, b: T) => T;
   export const sin: U1, cos: U1, tan: U1, asin: U1, acos: U1, atan: U1, exp: U1, exp2: U1, log: U1, log2: U1,
     sqrt: U1, inversesqrt: U1, abs: U1, sign: U1, floor: U1, ceil: U1, trunc: U1, fract: U1, normalize: U1, dfdx: U1, dfdy: U1, fwidth: U1;
   export const atan2: B2Same, pow: B2Same, reflect: B2Same;
   export const min: B2, max: B2;
-  export function mod<T extends number>(x: T, y: number): T;
-  export function clamp<T extends number>(x: T, lo: T | number, hi: T | number): T;
-  export function mix<T extends number>(a: T, b: T, t: T | number): T;
-  export function step<T extends number>(edge: T | number, x: T): T;
-  export function smoothstep<T extends number>(e0: T | number, e1: T | number, x: T): T;
-  export function length(v: number): Float;
-  export function distance(a: number, b: number): Float;
-  export function dot(a: number, b: number): Float;
+  export function mod<T extends NumOrVec>(x: T, y: T | Float): T;
+  export function clamp<T extends NumOrVec>(x: T, lo: T | Float, hi: T | Float): T;
+  export function mix<T extends NumOrVec>(a: T, b: T, t: T | Float): T;
+  export function step<T extends NumOrVec>(edge: T | Float, x: T): T;
+  export function smoothstep<T extends NumOrVec>(e0: T | Float, e1: T | Float, x: T): T;
+  export function length(v: NumOrVec): Float;
+  export function distance<T extends NumOrVec>(a: T, b: T): Float;
+  export function dot<T extends NumOrVec>(a: T, b: T): Float;
   export function cross(a: Vec3, b: Vec3): Vec3;
-  export function refract<T extends number>(i: T, n: T, eta: number): T;
+  export function refract<T extends NumOrVec>(i: T, n: T, eta: Float): T;
   export function discard(): void;
-  export const rectSize: SizeFn, image0Size: SizeFn, image1Size: SizeFn, image2Size: SizeFn, image3Size: SizeFn;
-  export function pixelScale(): Float;
-  export function instanceData(idx: number): Float;
-  export function instanceIndex(): Int;
-  export const image0At: ImgFn, image0Sample: ImgFn, image1At: ImgFn, image1Sample: ImgFn, image2At: ImgFn, image2Sample: ImgFn,
-    image3At: ImgFn, image3Sample: ImgFn, layerAt: ImgFn, layerSample: ImgFn, backdropAt: ImgFn, backdropSample: ImgFn;
 }
 declare module "anon:shader" { export * from "anonmotion/shader"; }
 
@@ -525,17 +583,22 @@ declare module "@anonmotion/effects" {
   export const repeatingLinearGradient: Fx<{ from?: ColorInput; to?: ColorInput; angle?: number; repeat?: number; opacity?: number }>;
 
   // 2. Blur & Shadow (11)
+  export function ringBlur(
+    src: import("anonmotion/shader").Sampler,
+    pos: import("anonmotion/shader").Vec2,
+    r: import("anonmotion/shader").Float,
+  ): import("anonmotion/shader").Vec4;
   export const blur: Fx<{ radius?: number }>;
-  export const lensBlur: Fx<{ radius?: number; highlightBoost?: number }>;
+  export const lensBlur: Fx<{ radius?: number; highlightBoost?: number; samples?: number }>;
   export const linearProgressiveBlur: Fx<{ radius?: number; angle?: number; start?: number; end?: number }>;
   export const radialProgressiveBlur: Fx<{ radius?: number; centerX?: number; centerY?: number; innerRadius?: number; outerRadius?: number }>;
   export const regionBlur: Fx<{ x?: number; y?: number; width?: number; height?: number; radius?: number; feather?: number }>;
-  export const zoomBlur: Fx<{ centerX?: number; centerY?: number; strength?: number }>;
+  export const zoomBlur: Fx<{ centerX?: number; centerY?: number; strength?: number; samples?: number }>;
   export const dropShadow: Fx<{ offsetX?: number; offsetY?: number; blur?: number; color?: ColorAlphaInput }>;
-  export const longShadows: Fx<{ angle?: number; length?: number; color?: ColorAlphaInput }>;
+  export const longShadows: Fx<{ angle?: number; length?: number; color?: ColorAlphaInput; steps?: number }>;
   export const glow: Fx<{ radius?: number; intensity?: number; threshold?: number; color?: ColorInput }>;
   export const outline: Fx<{ width?: number; color?: ColorAlphaInput }>;
-  export const lightTrail: Fx<{ angle?: number; length?: number; threshold?: number; intensity?: number }>;
+  export const lightTrail: Fx<{ angle?: number; length?: number; threshold?: number; intensity?: number; steps?: number }>;
 
   // 3. Reveal (6)
   export const evolve: Fx<{ progress?: number; scale?: number; softness?: number }>;
@@ -577,8 +640,8 @@ declare module "@anonmotion/effects" {
   export const fractalNoise: Fx<{ scale?: number; evolution?: number; colorA?: ColorInput; colorB?: ColorInput; opacity?: number }>;
   export const whiteNoise: Fx<{ seed?: number; opacity?: number }>;
   export const lightning: Fx<{ time?: number; color?: ColorInput; thickness?: number; intensity?: number }>;
-  export const rainFall: Fx<{ time?: number; density?: number; opacity?: number; slant?: number }>;
-  export const snowFall: Fx<{ time?: number; density?: number; opacity?: number }>;
+  export const rainFall: Fx<{ time?: number; density?: number; opacity?: number; slant?: number; layers?: number }>;
+  export const snowFall: Fx<{ time?: number; density?: number; opacity?: number; layers?: number }>;
   export const gridlines: Fx<{ spacing?: number; lineWidth?: number; color?: ColorInput; opacity?: number }>;
   export const checkerboard: Fx<{ size?: number; colorA?: ColorInput; colorB?: ColorInput; opacity?: number }>;
   export const contourLines: Fx<{ scale?: number; levels?: number; thickness?: number; evolution?: number; color?: ColorInput; opacity?: number }>;

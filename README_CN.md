@@ -58,7 +58,7 @@
 - **Tier 0 · 原生 UI 与液态玻璃**：`Column`、`Row`、`Box`、`Text`、`Image`（JPG/PNG/WebP）、自定义本地/远程/Google 字体、毛玻璃与液态玻璃（`glass` / `backdropBlur`），以及真实可动画的原生控件（`Switch`、`Slider`、`Progress`、`Badge`、`Button`）。
 - **Tier 1 · 矢量图形与 HTML5 Canvas 2D**：高兼容度的 `<Canvas mode="2d">`（`save`/`restore`、贝塞尔曲线、线性/径向/锥形渐变、`clip`、`measureText`、9 参数 `drawImage`、`Path2D`、`createVirtualCanvas`）、GPU SVG 路径修剪（`<Path d trim />`）、纯 TS Lottie 矢量播放（`<Lottie>`）以及 2D 镜头（`<Camera>`）。
 - **Tier 2 · 整数像素艺术与 CRT 仿真**：`<PixelCanvas>` 支持最近邻整数倍放大、1-bit 中日韩/Unicode 像素字形栅格化（`rasterizeGlyph`），以及原生 GPU CRT 曲面畸变、扫描线、荧光辉光与消磁特效。
-- **Tier 3 · 纯 TypeScript 编写 GPU 着色器**：通过 `@anonmotion/shader` 中的 `defineShader` / `defineShaderFunction` 直接用 TypeScript 编写片段与后处理着色器，在 Go 端原生编译为跨平台 GPU Kage 着色器，可配合 `<ShaderFill>`、`<PixelCanvas>` 或 `effects={[...]}` 使用。
+- **Tier 3 · 纯 TypeScript 编写 GPU 着色器**：通过 `@anonmotion/shader` 中的 `shader` / `shader.color` / `shader.layer` / `shader.distort` 与 `"use gpu"` 辅助函数直接用 TypeScript 编写片段与后处理着色器（支持闭包自动提取 uniform 与图片插槽），在 Go 端原生编译为跨平台 GPU Kage 着色器，可配合 `<ShaderFill>`、`<PixelCanvas>` 或 `effects={[...]}` 使用。
 - **Tier 4 · 77 种可链式组合的 GPU 特效**：通过 `effects={[...]}` 一键叠加 **色彩（Color）、模糊与阴影（Blur & Shadow）、转场揭示（Reveal）、扭曲（Distort）、风格化（Stylize）、程序化生成（Generate）、空间变换（Transform）** 七大类共 77 种 GPU 特效（如 `glow`、`shine`、`vignette`、`chromaticAberration`、`glitch`、`halftone`、`filmBurn`、`duotone`、`thermalVision`、`liquidContours`、`rainFall`、`lightning`、`pixelate`、`fisheye` 等），按需编译并全局缓存。
 
 ### 2. 三层动效系统
@@ -202,7 +202,7 @@ anonmotion init    <dir>                 初始化模块化 AnonMotion 视频项
 | `@anonmotion/animation` | `interpolate`、Oklab `interpolateColor(s)`、`spring`、`springIn`、`measureSpring`、`stepFrame`、`makeTransform` |
 | `@anonmotion/easing` | 贝塞尔、三次方、弹性、回弹、弹跳曲线及 `in`/`out`/`inOut` 组合子 |
 | `@anonmotion/canvas` | HTML5 Canvas 2D 运行时、`Path2D`、`createVirtualCanvas`（基于扁平 `Float32Array` 指令缓冲） |
-| `@anonmotion/shader` | 纯 TypeScript 编写 GPU 着色器（`defineShader`、`defineShaderFunction`、`t.*`），由 Go 原生编译 |
+| `@anonmotion/shader` | 纯 TypeScript 编写 GPU 着色器（`shader` / `shader.color` / `shader.layer` / `shader.distort`、`"use gpu"`、`comptime`），由 Go 原生编译 |
 | `@anonmotion/effects` | 77 种可组合 GPU 特效，覆盖色彩、模糊阴影、转场揭示、扭曲、风格化、程序化生成与空间变换 |
 | `@anonmotion/transitions` | `TransitionSeries`、`linearTiming`、`springTiming`、`fade`、`slide`、`wipe`、`flip`、`clockWipe` |
 | `@anonmotion/shapes` & `@anonmotion/paths` | SVG 几何生成器（`makeStar`、`makePie` 等）与路径测量/演进（`getLength`、`evolvePath` 等） |

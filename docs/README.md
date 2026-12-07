@@ -118,9 +118,9 @@ components built into `@anonmotion/ui`, `@anonmotion/canvas`,
 [Shaders and effects](shaders/README.md) documents writing custom GPU shaders
 in TypeScript and composing built-in post-processing passes:
 
-- [Writing GPU shaders](shaders/writing-shaders.md): `defineShader`,
-  `defineShaderFunction`, uniform types, entry points, built-in functions,
-  `<ShaderFill>`, and cross-GPU portability rules.
+- [Writing GPU shaders](shaders/writing-shaders.md): `shader`, `shader.color`,
+  `shader.layer`, `shader.distort`, `"use gpu"` helpers, closure capture,
+  built-in functions, `<ShaderFill>`, and cross-GPU portability rules.
 - [Built-in GPU effects](shaders/effects.md): all 77 composable effects across
   Color, Blur & Shadow, Reveal, Distort, Stylize, Generate, and Transform.
 

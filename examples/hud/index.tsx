@@ -1,11 +1,11 @@
 import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
 import { Canvas, ShaderFill } from "@anonmotion/ui";
-import type { ImageHandle, ShaderHandle } from "@anonmotion/core";
+import type { ImageHandle } from "@anonmotion/core";
 import K from "./cues.json";
 import { W, H, FPS, LOCK, prog, E, frameOf } from "./util";
 import { updateHolo, drawHoloExtras } from "./holo";
 import { drawHUD, DIVE, PUSH } from "./hud";
-import { hudGlobeShaderSrc, hudPostEffectSrc } from "./shaders";
+import { hudGlobeShader, hudPostEffect } from "./shaders";
 import { buildHudAudio } from "./audio";
 
 // Frame-quantized micro-glitch schedule matching 22-hud/index.html
@@ -32,15 +32,7 @@ function glitchAt(t: number): number {
 
 const SS = 1.26;
 
-function CyberpunkHudFilm({
-  earthTex,
-  globeShader,
-  postShader,
-}: {
-  earthTex: ImageHandle;
-  globeShader: ShaderHandle;
-  postShader: ShaderHandle;
-}) {
+function CyberpunkHudFilm({ earthTex }: { earthTex: ImageHandle }) {
   const f = useFrame();
   const t = f.seconds;
   const fr = frameOf(t);
@@ -89,25 +81,23 @@ function CyberpunkHudFilm({
   return (
     <Layer
       fill
-      effect={{
-        shader: postShader,
-        maxOffset: [42, 12],
-        Time: t,
-        Frame: fr,
-        Wave: wave,
-        Hex: hex,
-        Scope: scopeR,
-        HexS: 1 + 0.1 * dv,
-        TgtX: S.target.x,
-        TgtY: S.target.y,
-        Open: open,
-        Glitch: gl,
-        Flash: flash,
-        CA: ca,
-        Roll: 0.23,
-        CloseAmt: closeAmt,
-        BloomStr: bloomStr,
-      }}
+      effect={hudPostEffect({
+        time: t,
+        frame: fr,
+        wave,
+        hex,
+        scope: scopeR,
+        hexS: 1 + 0.1 * dv,
+        tgtX: S.target.x,
+        tgtY: S.target.y,
+        open,
+        glitch: gl,
+        flash,
+        ca,
+        roll: 0.23,
+        closeAmt,
+        bloomStr,
+      })}
     >
       <ShaderFill
         absolute
@@ -115,15 +105,20 @@ function CyberpunkHudFilm({
         left={0}
         right={0}
         bottom={0}
-        shader={globeShader}
-        images={[earthTex]}
-        uniforms={{
-          U0: [S._camPos[0], S._camPos[1], S._camPos[2], S._spinY],
-          U1: [S._camRight[0], S._camRight[1], S._camRight[2], S._tiltX],
-          U2: [S._camUp[0], S._camUp[1], S._camUp[2], S.zoom],
-          U3: [S._camFwd[0], S._camFwd[1], S._camFwd[2], holoGain],
-          U4: [t, scopeR, dv, coastGrow],
-        }}
+        shader={hudGlobeShader(earthTex, {
+          camPos: S._camPos,
+          camRight: S._camRight,
+          camUp: S._camUp,
+          camFwd: S._camFwd,
+          spinY: S._spinY,
+          tiltX: S._tiltX,
+          zoom: S.zoom,
+          gain: holoGain,
+          time: t,
+          scopeR,
+          dive: dv,
+          coastGrow,
+        })}
       />
       <Canvas
         absolute
@@ -154,19 +149,11 @@ export const hudComp = defineComposition({
     return {
       bgm: buildHudAudio(assets),
       earthTex: assets.image("./hud/assets/earth-holo.png"),
-      globeShader: assets.shader(hudGlobeShaderSrc),
-      postShader: assets.shader(hudPostEffectSrc),
     };
   },
   render(_props, res) {
     audio(res.bgm, { volume: 0.9 });
-    return (
-      <CyberpunkHudFilm
-        earthTex={res.earthTex}
-        globeShader={res.globeShader}
-        postShader={res.postShader}
-      />
-    );
+    return <CyberpunkHudFilm earthTex={res.earthTex} />;
   },
 });
 

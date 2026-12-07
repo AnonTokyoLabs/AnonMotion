@@ -1,6 +1,5 @@
 import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
-import type { ShaderHandle } from "@anonmotion/core";
 import {
   W,
   H,
@@ -29,9 +28,9 @@ import {
   poseCam,
 } from "./camera";
 import {
-  synthwaveWorldShaderSrc,
-  synthwaveChromeEffectSrc,
-  synthwaveVhsEffectSrc,
+  synthwaveWorldShader,
+  synthwaveChromeEffect,
+  synthwaveVhsEffect,
 } from "./shaders";
 import {
   drawWorldObjects,
@@ -43,14 +42,7 @@ import {
 } from "./scene";
 import { buildSynthwaveAudio } from "./audio";
 
-interface SynthwaveAssets {
-  bgm: ReturnType<typeof buildSynthwaveAudio>;
-  worldShader: ShaderHandle;
-  chromeEffect: ShaderHandle;
-  vhsEffect: ShaderHandle;
-}
-
-function SynthwaveFilm({ res }: { res: SynthwaveAssets }) {
+function SynthwaveFilm() {
   const f = useFrame();
   const t = f.seconds;
   const cam = poseCam(t);
@@ -156,61 +148,48 @@ function SynthwaveFilm({ res }: { res: SynthwaveAssets }) {
       {/* Main VHS-processed picture */}
       <Layer
         fill
-        effect={{
-          shader: res.vhsEffect,
-          maxOffset: [42, 18],
-          Frame: fi,
-          Track: track,
-          StaticAmt: staticAmt,
-          Glitch: glv,
-          GSeed: gseed,
-          Mask: mask,
-          Flash: flash,
-          Dim: dim,
-          ShakeX: shakeX,
-          ShakeY: shakeY,
-          Split: split,
-          VSlip: vslip,
-          CrtX: crt[0],
-          CrtY: crt[1],
-          CrtG: crt[2],
-          CrtA: crt[3],
-          BloomStr: bloomStr,
-        }}
+        effect={synthwaveVhsEffect({
+          frame: fi,
+          track,
+          staticAmt,
+          glitch: glv,
+          gSeed: gseed,
+          mask,
+          flash,
+          dim,
+          shakeX,
+          shakeY,
+          split,
+          vSlip: vslip,
+          crtX: crt[0],
+          crtY: crt[1],
+          crtG: crt[2],
+          crtA: crt[3],
+          bloomStr,
+        })}
       >
         {/* Layer 1: Full-GPU 3D World Shader (Sky, Stars, Sun, Wireframe Mountains, Neon Floor Grid) */}
         <ShaderFill
           fill
-          shader={res.worldShader}
-          uniforms={{
-            Time: ts,
-            Frame: fi,
-            SunTime: sunTime,
-            PulseAge: pulseAge,
-            Pulse: amp,
-            Lift: lift,
-            Shoot: shoot,
-            Blur: blur,
-            CarI: carI,
-            SunPx: sunPx,
-            CamPosX: cam.pos[0],
-            CamPosY: cam.pos[1],
-            CamPosZ: cam.pos[2],
-            CamRightX: cam.right[0],
-            CamRightY: cam.right[1],
-            CamRightZ: cam.right[2],
-            CamUpX: cam.up[0],
-            CamUpY: cam.up[1],
-            CamUpZ: cam.up[2],
-            CamFwdX: cam.fwd[0],
-            CamFwdY: cam.fwd[1],
-            CamFwdZ: cam.fwd[2],
-            TanHalfFov: cam.tanHalfFov,
-            TLlX: cxw - 0.62,
-            TLlZ: czw + 0.05,
-            TLrX: cxw + 0.62,
-            TLrZ: czw + 0.05,
-          }}
+          shader={synthwaveWorldShader({
+            time: ts,
+            frame: fi,
+            sunTime,
+            pulseAge,
+            pulse: amp,
+            lift,
+            shoot,
+            blur,
+            carI,
+            sunPx,
+            camPos: cam.pos,
+            camRight: cam.right,
+            camUp: cam.up,
+            camFwd: cam.fwd,
+            tanHalfFov: cam.tanHalfFov,
+            tlL: [cxw - 0.62, czw + 0.05],
+            tlR: [cxw + 0.62, czw + 0.05],
+          })}
         >
           {/* Layer 2: 3D World Objects (Posts, Palms, Oncoming Headlights, Launch Trails, Car) + Chrome Extrusion Back */}
           <Canvas
@@ -226,16 +205,14 @@ function SynthwaveFilm({ res }: { res: SynthwaveAssets }) {
               <Canvas
                 fill
                 mode="2d"
-                effect={{
-                  shader: res.chromeEffect,
-                  maxOffset: [8, 8],
-                  TopY: titleSt.topY,
-                  BotY: titleSt.botY,
-                  LeftX: titleSt.leftX,
-                  RightX: titleSt.rightX,
-                  Glint: titleSt.glint,
-                  Flash: titleSt.flash,
-                }}
+                effect={synthwaveChromeEffect({
+                  topY: titleSt.topY,
+                  botY: titleSt.botY,
+                  leftX: titleSt.leftX,
+                  rightX: titleSt.rightX,
+                  glint: titleSt.glint,
+                  flash: titleSt.flash,
+                })}
                 draw={(ctx) => {
                   drawChromeFaceMask(ctx, t, cam);
                 }}
@@ -286,14 +263,11 @@ export const synthwaveComp = defineComposition({
   setup(assets) {
     return {
       bgm: buildSynthwaveAudio(assets),
-      worldShader: assets.shader(synthwaveWorldShaderSrc),
-      chromeEffect: assets.shader(synthwaveChromeEffectSrc),
-      vhsEffect: assets.shader(synthwaveVhsEffectSrc),
     };
   },
   render(_props, res) {
     audio(res.bgm, { volume: 0.9 });
-    return <SynthwaveFilm res={res} />;
+    return <SynthwaveFilm />;
   },
 });
 

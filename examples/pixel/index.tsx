@@ -1,12 +1,27 @@
-import { defineComposition, useFrame, audio, type ShaderHandle } from "@anonmotion/core";
+import { defineComposition, useFrame, audio } from "@anonmotion/core";
 import { PixelCanvas } from "@anonmotion/ui";
+import {
+  shader,
+  vec2, vec3, vec4, float, sin, cos, abs, exp, pow, floor, fract, mod,
+  min, max, clamp, mix, dot, length, smoothstep,
+  type Sampler, type Vec2, type Vec3,
+} from "@anonmotion/shader";
 import cues from "./cues.json";
 import {
-  W, H, FPS, MP, NSLOT, PL1, PL2, SKYF, CB1, CB2, makeLUT, bay, clamp,
+  W, H, FPS, MP, NSLOT, PL1, PL2, SKYF, CB1, CB2, makeLUT, bay, clamp as clampNum,
 } from "./palette";
 import { drawPixelQuestSlots, lightAt, waveR, zoomAt, shakeAt } from "./world";
 import { buildPixelAudio } from "./audio";
-import { crtShaderSrc } from "./crt";
+
+function sharpSample(srcTex: Sampler, uv: Vec2, src: Vec2, outSz: Vec2): Vec3 {
+  "use gpu";
+  const tx = uv.mul(src);
+  const fl = floor(tx);
+  const sc = max(outSz.y / max(src.y, 1.0), 1.0);
+  const reg = 0.5 - 0.5 / sc;
+  const cd = tx.sub(fl).sub(0.5);
+  return srcTex.sample(fl.add(cd.sub(clamp(cd, -reg, reg)).mul(sc)).add(0.5)).rgb;
+}
 
 // CRT power-on sequence (f0 bright center dot -> f1..f4 scanline -> f5 open -> f6 roll -> f7..f10 wobble)
 const PWR = {
@@ -32,7 +47,7 @@ for (let i = 0; i < MP.length; i++) {
   MP32[i] = ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
 }
 
-function PixelQuestFilm({ crt }: { crt: ShaderHandle }) {
+function PixelQuestFilm() {
   const frameInfo = useFrame();
   const f = Math.min(299, Math.max(0, frameInfo.index));
 
@@ -41,10 +56,65 @@ function PixelQuestFilm({ crt }: { crt: ShaderHandle }) {
   const cw = Math.round(1920 / z);
   const ch = Math.round(1080 / z);
   const [zx, zy] = cues.zoom_center;
-  const ox = clamp(Math.round(zx - cw / 2), 0, W - cw);
-  const oy = clamp(Math.round(zy - ch / 2), 0, H - ch);
+  const ox = clampNum(Math.round(zx - cw / 2), 0, W - cw);
+  const oy = clampNum(Math.round(zy - ch / 2), 0, H - ch);
 
   const pw = (k: keyof typeof PWR, def: number) => (f < PWR.on.length ? PWR[k][f] : def);
+  const on = pw("on", 1);
+  const onX = pw("onx", 1);
+  const white = pw("wh", 0);
+  const gain = pw("gain", 1);
+  const roll = pw("roll", 0);
+  const wob = pw("wob", 0);
+  const shakeY = shakeAt(f);
+
+  const crt = shader((pos, ctx) => {
+    const outSz = max(ctx.size.mul(ctx.pixelScale), 1.0);
+    const uv = pos.div(max(ctx.size, 1.0));
+    const src = max(ctx.source.size, 1.0);
+
+    const c = uv.mul(2.0).sub(1.0);
+    let p = c.mul(1.0 + 0.03 * dot(c, c)).div(1.03).mul(0.5).add(0.5);
+    const e = min(p, vec2(1.0).sub(p));
+    const bez = smoothstep(0.0, 0.0022, e.x) * smoothstep(0.0, 0.004, e.y);
+    const dy = p.y - 0.5;
+    const dx0 = p.x - 0.5;
+    const onMask =
+      smoothstep(on * 0.5 + 0.0015, on * 0.5 - 0.0015, abs(dy)) *
+      smoothstep(onX * 0.5 + 0.002, onX * 0.5 - 0.002, abs(dx0));
+    p.y = 0.5 + dy / max(on, 0.004);
+
+    let blank = 1.0;
+    if (roll > 0.0) {
+      p.y = fract(p.y + roll);
+      blank = smoothstep(0.0, 0.012, p.y) * smoothstep(0.0, 0.012, 1.0 - p.y);
+    }
+    if (wob !== 0.0) {
+      let sgn = -1.0;
+      if (mod(floor(p.y * src.y), 2.0) < 1.0) sgn = 1.0;
+      p.x += (sgn * wob) / src.x;
+    }
+
+    const uc = clamp(p.add(vec2(0.0, shakeY).div(src)), 0.0, 1.0);
+    let col = sharpSample(ctx.source, uc, src, outSz);
+    const bw = mix(0.30, 0.47, dot(col, vec3(0.3, 0.59, 0.11)));
+    const scan = mix(0.64, 1.0, smoothstep(bw + 0.13, bw - 0.05, abs(fract(uc.y * src.y) - 0.5)));
+
+    let g = vec3(0.0);
+    const pixP = uc.mul(src);
+    for (let i = 0; i < 8; i++) {
+      const a = float(i) * 0.785398;
+      const d = vec2(cos(a), sin(a));
+      g = g.add(ctx.source.sample(pixP.add(d.mul(1.6))).rgb).add(ctx.source.sample(pixP.add(d.mul(3.4))).rgb.mul(0.6));
+    }
+    col = col.mul(scan * 1.10).add(max(g.div(12.8).sub(0.30), 0.0).mul(0.55));
+    col = mix(col.mul(1.0 - 0.24 * pow(length(c) / 1.4142, 2.6)), vec3(1.0), white).mul(gain * blank);
+    if (wob !== 0.0) col = col.mul(vec3(1.0 + 0.05 * wob, 1.0, 1.0 - 0.05 * wob));
+    const ph = vec3(0.10, 0.12, 0.17).mul(
+      white * exp(-abs(dy) * 6.0) * mix(exp(-abs(dx0) * 9.0), 1.0, min(onX, 1.0))
+    );
+    return vec4(clamp(col.mul(onMask).add(ph.mul(1.0 - onMask)).mul(bez), 0.0, 1.0), 1.0);
+  });
 
   return (
     <PixelCanvas
@@ -103,7 +173,7 @@ function PixelQuestFilm({ crt }: { crt: ShaderHandle }) {
               if (wv !== null && lt) {
                 const dx = X - lx;
                 d = Math.sqrt(dx * dx + dy2);
-                const q = Math.round(clamp((d - wv) / 12 + 0.5, 0, 1) * 2 + bay(X, Y) - 0.5);
+                const q = Math.round(clampNum((d - wv) / 12 + 0.5, 0, 1) * 2 + bay(X, Y) - 0.5);
                 L = q <= 0 ? lut : q === 1 ? LUT_M : LUT_N;
               }
               if (lt && !(SKYF[slot] && L === lut && wv === null)) {
@@ -125,17 +195,6 @@ function PixelQuestFilm({ crt }: { crt: ShaderHandle }) {
         return RGBA.subarray(0, cw * ch * 4);
       }}
       shader={crt}
-      uniforms={{
-        Crt: 1,
-        On: pw("on", 1),
-        OnX: pw("onx", 1),
-        White: pw("wh", 0),
-        Gain: pw("gain", 1),
-        Roll: pw("roll", 0),
-        Wob: pw("wob", 0),
-        ShakeX: 0,
-        ShakeY: shakeAt(f),
-      }}
     />
   );
 }
@@ -150,11 +209,11 @@ export const pixelComp = defineComposition({
   dark: true,
   background: "#000000",
   setup(assets) {
-    return { bgm: buildPixelAudio(assets), crt: assets.shader(crtShaderSrc) };
+    return { bgm: buildPixelAudio(assets) };
   },
   render(_props, res) {
     audio(res.bgm, { volume: 0.9 });
-    return <PixelQuestFilm crt={res.crt} />;
+    return <PixelQuestFilm />;
   },
 });
 

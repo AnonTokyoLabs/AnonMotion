@@ -55,7 +55,8 @@ CGO_ENABLED=0 go test -count=1 ./...
 | `props_test.go` | Styles, transforms, live `SetProps()` reactivity, `defaultProps` merging. |
 | `motion_test.go` | `motion={(el) => ...}` timelines, keyframes, stale-handle protection. |
 | `canvas2d_test.go` | GPU `<Canvas mode="2d">`, `Path2D`, `createVirtualCanvas`, golden image check. |
-| `shaders_bridge_test.go` | TS-to-Kage compiler, `defineShader`, `defineShaderFunction`, uniform types, custom Kage pixel shaders. |
+| `shaders_bridge_test.go` | TS-to-Kage compiler, `shader.*`, `"use gpu"` helpers, closure capture, `Sampler`, diagnostics, custom Kage pixel shaders. |
+| `shader/shader_test.go` | Compiler unit tests (`TransformJSShaders`, `CompileAST`, `FuseEffects`) driven by fixtures in `internal/engine/shader/testdata/` (including `testdata/errors/*.js` with `// want-err:`). |
 | `effects_test.go` | Compilation and rendering of all 77 built-in GPU effects (`testdata/effects/all_77.tsx`). |
 | `soundtrack_test.go` | Pass-1 audio-only pruning, envelope ramps, silent composition fast path. |
 | `prefetch_test.go` | Multi-worker prefetch pool ordering and `<Sequence>` isolation. |
@@ -66,7 +67,7 @@ CGO_ENABLED=0 go test -count=1 ./...
 
 ## Golden image and JSON tests (`golden_test.go`)
 
-Visual and structured regression fixtures live in `internal/engine/testdata/`.
+All JS/TSX/shader test cases and structured/visual regression fixtures live as standalone files under `testdata/` (`internal/engine/testdata/` and `internal/engine/shader/testdata/`) — load them via `LoadFile` / `testdataPath` / `os.ReadFile` rather than embedding inline JS/TSX source strings in `*_test.go`.
 `golden_test.go` provides three helpers:
 
 - `assertGoldenText(t, path, got)`

@@ -8,7 +8,7 @@ the cleanest and fastest primitive for the job:
 | **Tier 0 · Native UI & Liquid Glass** | `Column`, `Row`, `Box`, `Spacer`, `Text`, `Image`, `Video`, `Gif`, `Switch`, `Slider`, `Progress`, `Badge`, `Button`, `PrimaryButton`, `glass`, `backdropBlur` | Title cards, typography, product demos, dashboards, glassmorphic cards, native control animations. |
 | **Tier 1 · Vector & Canvas 2D** | `<Canvas>`, `<Canvas mode="2d">`, `Path2D`, `createVirtualCanvas`, `<Path>`, `<Lottie>`, `@anonmotion/shapes`, `@anonmotion/paths` | Motion graphics, generative diagrams, charts, flat-vector / line-art / cel-boil / isometric scenes, trimmed SVG strokes. |
 | **Tier 2 · Pixel Art & CRT** | `<PixelCanvas>`, `PixelContext`, `rasterizeGlyph` | Retro 8-bit/16-bit scenes, crisp integer-scaled pixel art, pixel sprites and CJK pixel typography, CRT monitors. |
-| **Tier 3 · Custom GPU Shaders** | `defineShader`, `defineShaderFunction`, `<ShaderFill>`, shader-backed `<PixelCanvas>` | Raymarching, fluid/aurora backgrounds, procedural lighting, custom distortions, CRT curvature and phosphor bloom. |
+| **Tier 3 · Custom GPU Shaders** | `shader`, `shader.color`, `shader.layer`, `shader.distort`, `"use gpu"`, `<ShaderFill>`, shader-backed `<PixelCanvas>` | Raymarching, fluid/aurora backgrounds, procedural lighting, custom distortions, CRT curvature and phosphor bloom. |
 | **Tier 4 · Built-in GPU Effects** | `effects={[...]}` from `@anonmotion/effects` | Color grading, glow, drop/long shadows, reveals, glitch, chromatic aberration, halftone, film burn, weather overlays. |
 
 ## Guides

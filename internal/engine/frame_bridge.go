@@ -87,7 +87,7 @@ func (vm *workerVM) hostBridge() map[string]any {
 		"random":                 moejs.NativeFunc(vm.jsRandom),
 		"rasterizeGlyph":         moejs.NativeFunc(vm.jsRasterizeGlyph),
 		"measureText":            moejs.NativeFunc(vm.jsMeasureText),
-		"compileTSShader":        moejs.NativeFunc(vm.jsCompileTSShader),
+		"buildShader":            moejs.NativeFunc(vm.jsBuildShader),
 		"getAudioData":           moejs.NativeFunc(vm.jsGetAudioData),
 		"getVideoMetadata":       moejs.NativeFunc(vm.jsGetVideoMetadata),
 		"visualizeAudio":         moejs.NativeFunc(vm.jsVisualizeAudio),

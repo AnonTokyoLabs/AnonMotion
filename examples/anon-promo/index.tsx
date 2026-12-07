@@ -3,33 +3,12 @@
 // Every frame, effect, caption and sound cue in this film is rendered by AnonMotion itself.
 import { defineComposition, useFrame, Layer, Sequence, audio } from "@anonmotion/core";
 import { lightLeak, noise, vignette, chromaticAberration, glow } from "@anonmotion/effects";
-import { defineShader, t as T, vec3, vec4, sin, cos, atan2, length, mix, smoothstep, rectSize } from "@anonmotion/shader";
 import { W, H, FPS, DURATION, SCENES, fr, barT, beatT, beatPulse, STOP1, STOP2, END_SEC } from "./timing";
 import { Captions, Flash, type Res } from "./ui";
 import { OpenScene, TitleScene, PipelineScene, CompareScene, GpuScene } from "./scenes1";
 import { TiersScene, EffectsScene, MotionScene } from "./scenes2";
 import { SpeedScene, AudioScene, StudioScene, FinaleScene } from "./scenes3";
 import { clamp } from "./sketch";
-
-// Custom shader demo: a fragment shader written in TypeScript, compiled natively on GPU.
-const ANON_SHADER = defineShader({
-  uniforms: { Time: T.float, Beat: T.float },
-  fragment(pos, u) {
-    const sz = rectSize();
-    const uv = (pos - sz * 0.5) / sz.y;
-    const r = length(uv);
-    const a = atan2(uv.y, uv.x);
-    const rings = sin(r * 38.0 - u.Time * 6.0 + sin(a * 6.0) * 1.4);
-    const petals = cos(a * 5.0 + u.Time * 1.5);
-    const m = smoothstep(0.0, 0.12, rings * 0.5 + petals * 0.35);
-    const pink = vec3(1.0, 0.55, 0.75);
-    const mint = vec3(0.5, 0.95, 0.85);
-    const night = vec3(0.04, 0.03, 0.14);
-    const tint = mix(pink, mint, 0.5 + 0.5 * sin(a * 3.0 + u.Time));
-    const col = mix(night, tint, m * smoothstep(0.75, 0.05, r));
-    return vec4(col + vec3(u.Beat * 0.18), 1.0);
-  },
-});
 
 const SCENE_COMPONENTS: Record<string, any> = {
   open: OpenScene, title: TitleScene, pipeline: PipelineScene, compare: CompareScene, gpu: GpuScene,
@@ -75,7 +54,6 @@ export default defineComposition({
         tr.sparkle(barT(57), 0.12);
         tr.sparkle(STOP2 + 0.15, 0.1);
       }),
-      shader: assets.shader(ANON_SHADER),
     };
   },
 
@@ -115,7 +93,7 @@ export default defineComposition({
           const a = fr(s.from), d = Math.max(1, fr(s.to) - a);
           return (
             <Sequence key={s.id} from={a} duration={d}>
-              <C R={res} from={a} shader={R.shader} />
+              <C R={res} from={a} />
             </Sequence>
           );
         })}

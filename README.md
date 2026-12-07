@@ -58,7 +58,7 @@ If you have used a well-known TSX/React programmatic video framework built on No
 - **Tier 0 · Native UI & Liquid Glass**: `Column`, `Row`, `Box`, `Text`, `Image` (JPG/PNG/WebP), custom local/remote/Google fonts, glassmorphism (`glass` / `backdropBlur`), and real animated native widgets (`Switch`, `Slider`, `Progress`, `Badge`, `Button`).
 - **Tier 1 · Vector & HTML5 Canvas 2D**: Full `<Canvas mode="2d">` compatibility (`save`/`restore`, curves, gradients, `clip`, `measureText`, 9-arg `drawImage`, `Path2D`, `createVirtualCanvas`), GPU SVG `<Path d trim />`, Lottie JSON playback (`<Lottie>`), and `<Camera x y zoom rotation />`.
 - **Tier 2 · Nearest-Neighbor Pixel Art & CRT**: `<PixelCanvas>` with integer-pixel scaling, 1-bit CJK/Unicode pixel glyph rasterization (`rasterizeGlyph`), and authentic GPU CRT curvature, scanlines, phosphor bloom, and degauss.
-- **Tier 3 · Pure TypeScript GPU Shaders**: Author real GPU fragment & post-process shaders directly in TypeScript via `defineShader` / `defineShaderFunction` (`@anonmotion/shader`) — natively compiled in Go to portable GPU Kage shaders and rendered with `<ShaderFill>`, `<PixelCanvas>`, or `effects={[...]}`.
+- **Tier 3 · Pure TypeScript GPU Shaders**: Author real GPU fragment & post-process shaders directly in TypeScript via `shader` / `shader.color` / `shader.layer` / `shader.distort` and `"use gpu"` helpers (`@anonmotion/shader`) — natively compiled in Go to portable GPU Kage shaders and rendered with `<ShaderFill>`, `<PixelCanvas>`, or `effects={[...]}`.
 - **Tier 4 · 77 Composable GPU Effects**: Chainable `effects={[...]}` across 7 categories — **Color**, **Blur & Shadow**, **Reveal**, **Distort**, **Stylize**, **Generate**, and **Transform** (e.g., `glow`, `shine`, `vignette`, `chromaticAberration`, `glitch`, `halftone`, `filmBurn`, `duotone`, `thermalVision`, `liquidContours`, `rainFall`, `lightning`, `pixelate`, `fisheye`, and more) — lazily compiled and cached process-wide.
 
 ### 2. Three Layers of Motion
@@ -202,7 +202,7 @@ All TypeScript standard library modules are embedded directly inside the Go bina
 | `@anonmotion/animation` | `interpolate`, Oklab `interpolateColor(s)`, `spring`, `springIn`, `measureSpring`, `stepFrame`, `makeTransform` |
 | `@anonmotion/easing` | Bezier, cubic, elastic, back, bounce curves & `in`/`out`/`inOut` combinators |
 | `@anonmotion/canvas` | HTML5 Canvas 2D runtime, `Path2D`, `createVirtualCanvas` backed by flat `Float32Array` command buffers |
-| `@anonmotion/shader` | Author GPU shaders in TypeScript (`defineShader`, `defineShaderFunction`, `t.*`) compiled natively in Go |
+| `@anonmotion/shader` | Author GPU shaders in TypeScript (`shader.*`, `"use gpu"`, `comptime`) compiled natively in Go |
 | `@anonmotion/effects` | 77 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform |
 | `@anonmotion/transitions` | `TransitionSeries`, `linearTiming`, `springTiming`, `fade`, `slide`, `wipe`, `flip`, `clockWipe` |
 | `@anonmotion/shapes` & `@anonmotion/paths` | SVG shape generators (`makeStar`, `makePie`, …) and path measurement/evolution (`getLength`, `evolvePath`, …) |

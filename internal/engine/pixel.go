@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"strings"
 
+	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/ui"
@@ -86,19 +88,37 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, prop
 
 	if propsObj != nil {
 		if sv, ok := propVal(r, propsObj, keyShader); ok && sv.IsObject() {
-			if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
-				sh, err := lookupShaderAsset(vm, id, "<PixelCanvas>")
-				if err != nil {
+			var sh *shader.Shader
+			uniforms := initUniforms(vm)
+			uniforms["SrcW"], uniforms["SrcH"] = float32(pw), float32(ph)
+			imgs := [4]*ui.Bitmap{bmp}
+
+			if cd, isCD := vm.resolveShaderDesc(sv); isCD {
+				if !cd.enabled {
+					return ui.Box(c), nil
+				}
+				if cd.kage != "" {
+					var cerr error
+					if sh, cerr = amshader.GetCachedDynamic(cd.kage); cerr != nil {
+						return ui.Box(c), fmt.Errorf("<PixelCanvas>: %w", cerr)
+					}
+					for k, v := range cd.uniforms {
+						uniforms[k] = v
+					}
+				}
+			} else if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
+				var err error
+				if sh, err = lookupShaderAsset(vm, id, "<PixelCanvas>"); err != nil {
 					return ui.Box(c), err
 				}
-				uniforms := initUniforms(vm)
-				uniforms["SrcW"], uniforms["SrcH"] = float32(pw), float32(ph)
+			}
+			if sh != nil {
 				if uv, ok := propVal(r, propsObj, keyUniforms); ok && uv.IsObject() {
 					if raw, err := vm.rt.ToGo(uv); err == nil {
 						mergeUniforms(uniforms, raw)
 					}
 				}
-				opts := shader.Options{Uniforms: uniforms, Images: [4]*ui.Bitmap{bmp}}
+				opts := shader.Options{Uniforms: uniforms, Images: imgs}
 				el := ui.Box(c)
 				el.Draw(func(p *ui.Painter, rect ui.Rect) { sh.Draw(p, rect, opts) })
 				return el, nil

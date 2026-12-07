@@ -461,6 +461,11 @@ type workerVM struct {
 	strokeCache       *amcanvas.TextStrokeCache
 	offscreenCanvases []*ui.Canvas
 	offscreenSlot     int
+	shaderPadFn       *engine.Object
+	audioDummyShader  *engine.Object
+	frameShaderDescs  []*compiledShaderDesc
+	frameShaderGen    uint64
+	permShaderDescs   []*compiledShaderDesc
 }
 
 func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *ui.Canvas {
@@ -485,6 +490,9 @@ func (e *Engine) createVM(memLimit int64) (*workerVM, error) {
 	vm := &workerVM{eng: e, rt: rt, strokeCache: amcanvas.NewTextStrokeCache()}
 	if err := rt.SetGlobal("__am", vm.hostBridge()); err != nil {
 		return nil, fmt.Errorf("anonmotion: install __am bridge: %w", err)
+	}
+	if err := rt.SetGlobal("__gpu", moejs.NativeFunc(jsRegisterGPUFunc)); err != nil {
+		return nil, fmt.Errorf("anonmotion: install __gpu helper: %w", err)
 	}
 	if err := rt.Load(e.bundle.Module); err != nil {
 		return nil, fmt.Errorf("anonmotion: evaluate module %s: %w", e.bundle.EntryPath, err)
@@ -571,6 +579,8 @@ func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
 	}
 
 	vm.ctx, vm.rootFrameIdx, vm.offscreenSlot = c, f.Index, 0
+	vm.frameShaderGen++
+	vm.frameShaderDescs = vm.frameShaderDescs[:0]
 	vm.frameStack = append(vm.frameStack[:0], f)
 	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
 	defer func() {
@@ -730,7 +740,21 @@ func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 			}
 			return e.makeSoundHandle(r, id)
 		}),
-		"shader": strArgFn(func(r *engine.Realm, src string, _ []engine.Value) (engine.Value, error) {
+		"shader": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			a0 := moejs.Arg(args, 0)
+			var src string
+			if a0.IsObject() {
+				if k, ok := propString(r, a0.AsObject(), engine.InternKey("kage")); ok && k != "" {
+					src = k
+				}
+			}
+			if src == "" {
+				s, err := r.ToString(a0)
+				if err != nil {
+					return moejs.Undefined(), err
+				}
+				src = s.GoString()
+			}
 			id, err := e.assets.CompileShader(src)
 			if err != nil {
 				return moejs.Undefined(), err

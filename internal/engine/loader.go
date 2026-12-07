@@ -42,12 +42,12 @@ func getStdlibModule(canonical string) (*moejs.Module, error) {
 	if err != nil {
 		return nil, err
 	}
-	if src, err = amshader.PreprocessTSShaders("stdlib/"+filename, src); err != nil {
-		return nil, fmt.Errorf("anonmotion: preprocess stdlib %s: %w", canonical, err)
-	}
 	code, err := esbuildTransform("stdlib/"+filename, src, api.LoaderTS, api.FormatESModule)
 	if err != nil {
 		return nil, fmt.Errorf("anonmotion: %w", err)
+	}
+	if code, err = amshader.TransformJSShaders("stdlib/"+filename, code); err != nil {
+		return nil, fmt.Errorf("anonmotion: shader transform stdlib %s: %w", canonical, err)
 	}
 	mod, err := moejs.Compile(canonical, code)
 	if err != nil {
@@ -358,13 +358,11 @@ func transformToJS(filename, source string) (code string, isJSON bool, err error
 		return "export default " + strings.TrimSpace(source) + ";\n", true, nil
 	}
 	loader := loaderForFile(filename)
-	if loader == api.LoaderTS || loader == api.LoaderTSX {
-		if source, err = amshader.PreprocessTSShaders(filename, source); err != nil {
-			return "", false, err
-		}
-	}
 	code, err = esbuildTransform(filename, source, loader, api.FormatESModule)
 	if err != nil {
+		return "", false, fmt.Errorf("anonmotion: %w", err)
+	}
+	if code, err = amshader.TransformJSShaders(filename, code); err != nil {
 		return "", false, fmt.Errorf("anonmotion: %w", err)
 	}
 	return code, false, nil

@@ -1,14 +1,6 @@
 import { defineComposition, useFrame, Layer, ShaderFill, Canvas, PixelCanvas, Box, Text, audio } from "anonmotion";
-import { defineShader, t, vec2, vec4, sin, max, rectSize } from "@anonmotion/shader";
+import { shader, vec2, vec4, sin, max } from "@anonmotion/shader";
 import { scanlines, noise, glow } from "@anonmotion/effects";
-
-const BG_SHADER = defineShader({
-  uniforms: { Time: t.float },
-  fragment(pos, u) {
-    const uv = pos / max(rectSize(), vec2(1.0));
-    return vec4(uv.x, uv.y, 0.5 + 0.5 * sin(u.Time * 4.0), 1.0);
-  },
-});
 
 export default defineComposition({
   id: "shader-smoke",
@@ -19,7 +11,6 @@ export default defineComposition({
   scale: 1,
   setup(assets) {
     return {
-      bg: assets.shader(BG_SHADER),
       bgm: assets.track(1.0, (tr) => {
         tr.kick(0);
         tr.snare(0.25, 0.3, true);
@@ -35,10 +26,17 @@ export default defineComposition({
   },
   render(_props, res) {
     const f = useFrame();
+    const time = f.seconds;
     audio(res.bgm);
+
+    const bg = shader((pos, ctx) => {
+      const uv = pos.div(max(ctx.size, vec2(1.0)));
+      return vec4(uv.x, uv.y, 0.5 + 0.5 * sin(time * 4.0), 1.0);
+    });
+
     return (
       <Layer effect={scanlines({ spacing: 4, opacity: 0.2 })}>
-        <ShaderFill fill shader={res.bg} uniforms={{ Time: f.seconds }} />
+        <ShaderFill fill shader={bg} />
         <Canvas
           fill
           draw={(ctx) => {

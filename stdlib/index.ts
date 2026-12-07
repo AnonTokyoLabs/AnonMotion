@@ -26,8 +26,6 @@ export { Path2D, createVirtualCanvas } from "./canvas";
 export { projectIso, morphPolygon } from "./shapes";
 export { rasterizeGlyph, framesFromSeconds, measureText, fitText } from "./layout";
 export {
-  defineShader,
-  defineShaderFunction,
-  defineShaderFuntion,
-  t as shaderType,
+  shader,
+  comptime,
 } from "./shader";

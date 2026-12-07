@@ -1,98 +1,88 @@
 package engine
 
 import (
-	"strings"
+	"image"
 	"testing"
 
 	"github.com/egoist/mygo/plugins/render"
 )
 
-func TestTypeScriptShaderCompilerAndEffects(t *testing.T) {
-	entry := testdataPath("shaders", "ts_compiler.tsx")
+func renderFixtureCPU(t *testing.T, fixture string, frame int) *image.RGBA {
+	t.Helper()
+	entry := testdataPath("shaders", fixture)
 	eng, err := LoadFile(entry, Options{})
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", entry, err)
 	}
-
-	img, err := render.Still(eng.Composition(), 10, render.Options{Renderer: render.CPU})
+	img, err := render.Still(eng.Composition(), frame, render.Options{Renderer: render.CPU})
 	if err != nil {
-		t.Fatalf("render.Still failed: %v", err)
+		t.Fatalf("render.Still(%s, frame=%d): %v", fixture, frame, err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error (%s): %v", fixture, jsErr)
+	}
+	return img
+}
+
+func countBrightPixels(img *image.RGBA, thresh uint8) int {
+	n := 0
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			if c.A > 0 && (c.R > thresh || c.G > thresh || c.B > thresh) {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func TestShaderCompilerEffectsAndClosureCapture(t *testing.T) {
+	img0 := renderFixtureCPU(t, "ts_compiler.tsx", 0)
+	img10 := renderFixtureCPU(t, "ts_compiler.tsx", 10)
+
+	if got := countBrightPixels(img10, 20); got < 5000 {
+		t.Fatalf("expected TS shader to paint frame pixels, got only %d bright pixels", got)
+	}
+	var sum0, sum10 int64
+	for y := 0; y < img0.Bounds().Dy(); y++ {
+		for x := 0; x < img0.Bounds().Dx(); x++ {
+			c0, c1 := img0.RGBAAt(x, y), img10.RGBAAt(x, y)
+			sum0 += int64(c0.R) + int64(c0.G) + int64(c0.B)
+			sum10 += int64(c1.R) + int64(c1.G) + int64(c1.B)
+		}
+	}
+	if sum10 <= sum0*2 {
+		t.Fatalf("expected frame 10 (luma sum %d) to be significantly brighter than frame 0 (luma sum %d)", sum10, sum0)
+	}
+}
+
+func TestShaderImageHandleAutoSlot(t *testing.T) {
+	img := renderFixtureCPU(t, "image_autoslot.tsx", 0)
+	if got := countBrightPixels(img, 0); got < 200 {
+		t.Fatalf("expected auto-slotted ImageHandle.sample() to render image pixels, got %d non-zero pixels", got)
+	}
+}
+
+func TestShaderBridgeCrossFrameCacheNestedObjAndDisabledPadding(t *testing.T) {
+	entry := testdataPath("shaders", "bridge_edge_cases.tsx")
+	eng, err := LoadFile(entry, Options{})
+	if err != nil {
+		t.Fatalf("LoadFile(%s): %v", entry, err)
+	}
+	// Render frame 0 to populate cachedRed, then frame 1 to test stale descriptor lookup.
+	if _, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU}); err != nil {
+		t.Fatalf("frame 0: %v", err)
+	}
+	img1, err := render.Still(eng.Composition(), 1, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("frame 1: %v", err)
 	}
 	if jsErr := eng.Err(); jsErr != nil {
 		t.Fatalf("JS runtime error: %v", jsErr)
 	}
-
-	nonZero := 0
-	for y := 0; y < img.Bounds().Dy(); y++ {
-		for x := 0; x < img.Bounds().Dx(); x++ {
-			c := img.RGBAAt(x, y)
-			if c.R > 20 || c.G > 20 || c.B > 20 {
-				nonZero++
-			}
-		}
-	}
-	if nonZero < 5000 {
-		t.Fatalf("expected TS shader to paint frame pixels, got only %d bright pixels", nonZero)
-	}
-}
-
-func TestDefineShaderFunctionEnforcesStrictTSTypes(t *testing.T) {
-	cases := []struct {
-		name    string
-		src     string
-		wantErr string
-	}{
-		{
-			name: "missing parameter type",
-			src: `
-import { defineComposition } from "anonmotion/core";
-import { defineShaderFunction, type Float } from "anonmotion/shader";
-const bad = defineShaderFunction((x): Float => x * 2);
-export default defineComposition({ durationInFrames: 1, render: () => null });
-`,
-			wantErr: "must declare an explicit TypeScript shader type",
-		},
-		{
-			name: "missing return type",
-			src: `
-import { defineComposition } from "anonmotion/core";
-import { defineShaderFunction, type Vec2 } from "anonmotion/shader";
-const bad = defineShaderFunction((p: Vec2) => p.x);
-export default defineComposition({ durationInFrames: 1, render: () => null });
-`,
-			wantErr: "missing explicit TypeScript return type annotation",
-		},
-		{
-			name: "unsupported bare number type",
-			src: `
-import { defineComposition } from "anonmotion/core";
-import { defineShaderFunction, type Float } from "anonmotion/shader";
-const bad = defineShaderFunction((x: number): Float => x * 2);
-export default defineComposition({ durationInFrames: 1, render: () => null });
-`,
-			wantErr: "unsupported shader type",
-		},
-		{
-			name: "legacy string signature rejected",
-			src: `
-import { defineComposition } from "anonmotion/core";
-import { defineShaderFunction, type Vec2, type Float } from "anonmotion/shader";
-const bad = defineShaderFunction("float", [["p", "vec2"]], (p: Vec2): Float => p.x);
-export default defineComposition({ durationInFrames: 1, render: () => null });
-`,
-			wantErr: "requires TypeScript type annotations directly",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := LoadSource("strict_check.tsx", tc.src, Options{})
-			if err == nil {
-				t.Fatalf("expected compile error containing %q, got nil", tc.wantErr)
-			}
-			if !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("error = %q, want substring %q", err.Error(), tc.wantErr)
-			}
-		})
+	c := img1.RGBAAt(16, 16)
+	if c.R < 200 || c.G > 20 || c.B > 20 {
+		t.Fatalf("expected red pixel from cachedRed on frame 1 (no slot aliasing with _unusedGreen), got RGBA=%+v", c)
 	}
 }

@@ -1,0 +1,192 @@
+package ir
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
+)
+
+// Validate checks cross-GPU portability invariants (Direct3D 11 FXC / Metal / OpenGL / CPU).
+func Validate(mod *Module, file string) error {
+	if mod.UsesDiscard && mod.UsesBackdrop {
+		return fmt.Errorf("%s: portability error: cannot combine discard() with backdrop sampling (incompatible with Direct3D 11 FXC); return vec4(0.0) instead", file)
+	}
+	return nil
+}
+
+// CanFuse reports whether a Module can participate in effect fusion and its EffectKind.
+func CanFuse(mod *Module) (EffectKind, bool) {
+	if mod == nil || mod.Entry == nil || mod.UsesBackdrop || mod.UsesImages {
+		return EffectUnknown, false
+	}
+	switch mod.EntryKind {
+	case "ColorEffect":
+		return EffectColor, true
+	case "LayerEffect":
+		return EffectLayer, true
+	case "DistortionEffect":
+		return EffectDistortion, true
+	}
+	return EffectUnknown, false
+}
+
+// Fuse merges a base effect (Color, Layer, or Distortion) followed by one or more
+// ColorEffects into a single Module, automatically deduplicating pure shared helpers.
+func Fuse(mods []*Module) (*Module, []map[string]string, error) {
+	if len(mods) < 2 {
+		return nil, nil, fmt.Errorf("ir.Fuse: need at least 2 modules")
+	}
+	baseKind, ok := CanFuse(mods[0])
+	if !ok {
+		return nil, nil, fmt.Errorf("ir.Fuse: stage 0 (%s) is not fusible", mods[0].EntryKind)
+	}
+	for i := 1; i < len(mods); i++ {
+		k, ok := CanFuse(mods[i])
+		if !ok || k != EffectColor {
+			return nil, nil, fmt.Errorf("ir.Fuse: stage %d must be a fusible ColorEffect", i)
+		}
+	}
+
+	fused := &Module{EntryKind: mods[0].EntryKind}
+	if baseKind == EffectDistortion {
+		fused.EntryKind = "LayerEffect"
+	}
+
+	uniformMaps := make([]map[string]string, len(mods))
+	entryNames := make([]string, len(mods))
+	sharedHelpers := make(map[string]string) // SourceID -> emitted helper name
+	usedHelperNames := map[string]bool{
+		fused.EntryKind: true,
+	}
+
+	for idx, m := range mods {
+		if m.UsesDiscard {
+			fused.UsesDiscard = true
+		}
+		stagePrefix := "_s" + strconv.Itoa(idx) + "_"
+		varPrefix := "S" + strconv.Itoa(idx) + "_"
+
+		uMap := make(map[string]string, len(m.Uniforms))
+		identRename := make(map[string]string, len(m.Uniforms)+len(m.Consts)+len(m.Helpers))
+		stageImpure := make(map[string]bool, len(m.Uniforms)+len(m.Consts)+len(m.Helpers))
+
+		for _, u := range m.Uniforms {
+			renamed := varPrefix + u.Name
+			uMap[u.Name] = renamed
+			identRename[u.Name] = renamed
+			stageImpure[u.Name] = true
+			fused.Uniforms = append(fused.Uniforms, Uniform{Name: renamed, Type: u.Type, Source: u.Source})
+		}
+		for _, c := range m.Consts {
+			renamed := stagePrefix + c.Name
+			identRename[c.Name] = renamed
+			stageImpure[c.Name] = true
+			fused.Consts = append(fused.Consts, Const{Name: renamed, Type: c.Type, Literal: c.Literal})
+		}
+
+		// m.Helpers is in bottom-up topological order (callees before callers), so tracking
+		// impure helpers in stageImpure catches transitive uniform/const dependencies too.
+		for _, h := range m.Helpers {
+			if h.SourceID != "" && !FuncUsesAnyIdent(h, stageImpure) {
+				if existingName, dup := sharedHelpers[h.SourceID]; dup {
+					identRename[h.Name] = existingName
+					continue
+				}
+				emittedName := h.Name
+				if usedHelperNames[emittedName] {
+					emittedName = stagePrefix + h.Name
+				}
+				usedHelperNames[emittedName] = true
+				sharedHelpers[h.SourceID] = emittedName
+				identRename[h.Name] = emittedName
+				fused.Helpers = append(fused.Helpers, CloneFuncWithRename(h, emittedName, identRename))
+				continue
+			}
+			emittedName := stagePrefix + h.Name
+			usedHelperNames[emittedName] = true
+			identRename[h.Name] = emittedName
+			stageImpure[h.Name] = true
+			fused.Helpers = append(fused.Helpers, CloneFuncWithRename(h, emittedName, identRename))
+		}
+
+		stageEntryName := stagePrefix + m.Entry.Name
+		entryNames[idx] = stageEntryName
+		fused.Helpers = append(fused.Helpers, CloneFuncWithRename(m.Entry, stageEntryName, identRename))
+		uniformMaps[idx] = uMap
+	}
+
+	posRef := &Ident{Name: "_amPos", Typ: types.TypeVec2}
+	colRef := &Ident{Name: "_amCol", Typ: types.TypeVec4}
+
+	switch baseKind {
+	case EffectColor:
+		var body []Stmt
+		for _, fnName := range entryNames {
+			body = append(body, &AssignStmt{
+				Op:    "=",
+				Left:  colRef,
+				Right: &Call{Callee: fnName, Args: []Expr{posRef, colRef}, Typ: types.TypeVec4},
+			})
+		}
+		body = append(body, &ReturnStmt{Value: colRef})
+		fused.Entry = &Func{
+			Name:   "ColorEffect",
+			Params: []Param{{Name: "_amPos", Type: types.TypeVec2}, {Name: "_amCol", Type: types.TypeVec4}},
+			Return: types.TypeVec4,
+			Body:   body,
+		}
+
+	case EffectLayer:
+		body := []Stmt{
+			&VarStmt{
+				Name: "_amCol",
+				Type: types.TypeVec4,
+				Init: &Call{Callee: entryNames[0], Args: []Expr{posRef}, Typ: types.TypeVec4},
+			},
+		}
+		for _, fnName := range entryNames[1:] {
+			body = append(body, &AssignStmt{
+				Op:    "=",
+				Left:  colRef,
+				Right: &Call{Callee: fnName, Args: []Expr{posRef, colRef}, Typ: types.TypeVec4},
+			})
+		}
+		body = append(body, &ReturnStmt{Value: colRef})
+		fused.Entry = &Func{
+			Name:   "LayerEffect",
+			Params: []Param{{Name: "_amPos", Type: types.TypeVec2}},
+			Return: types.TypeVec4,
+			Body:   body,
+		}
+
+	case EffectDistortion:
+		body := []Stmt{
+			&VarStmt{
+				Name: "_amCol",
+				Type: types.TypeVec4,
+				Init: &Call{
+					Callee: "layerSample",
+					Args:   []Expr{&Call{Callee: entryNames[0], Args: []Expr{posRef}, Typ: types.TypeVec2}},
+					Typ:    types.TypeVec4,
+				},
+			},
+		}
+		for _, fnName := range entryNames[1:] {
+			body = append(body, &AssignStmt{
+				Op:    "=",
+				Left:  colRef,
+				Right: &Call{Callee: fnName, Args: []Expr{posRef, colRef}, Typ: types.TypeVec4},
+			})
+		}
+		body = append(body, &ReturnStmt{Value: colRef})
+		fused.Entry = &Func{
+			Name:   "LayerEffect",
+			Params: []Param{{Name: "_amPos", Type: types.TypeVec2}},
+			Return: types.TypeVec4,
+			Body:   body,
+		}
+	}
+
+	return fused, uniformMaps, nil
+}

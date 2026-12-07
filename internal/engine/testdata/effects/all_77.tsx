@@ -117,6 +117,20 @@ export default defineComposition({
         throw new Error("Effect #" + i + " (" + e.name + ") failed Kage compile: " + err);
       }
     }
+    const variants: [string, fx.EffectDescriptor | null, string][] = [
+      ["lensBlur(samples=36)", fx.lensBlur({ radius: 12, samples: 36 }), "i < 36"],
+      ["zoomBlur(samples=16)", fx.zoomBlur({ strength: 0.15, samples: 16 }), "i < 16"],
+      ["longShadows(steps=16)", fx.longShadows({ length: 30, steps: 16 }), "i <= 16"],
+      ["lightTrail(steps=20)", fx.lightTrail({ length: 24, steps: 20 }), "i <= 20"],
+      ["rainFall(layers=5)", fx.rainFall({ time: 0.8, layers: 5 }), "i < 5"],
+      ["snowFall(layers=99->6)", fx.snowFall({ time: 0.8, layers: 99 }), "i < 6"],
+    ];
+    for (const [label, e, wantBound] of variants) {
+      if (!e || e.kage.indexOf(wantBound) < 0) {
+        throw new Error(label + " missing specialized loop bound " + wantBound + ":\n" + e?.kage);
+      }
+      assets.shader(e.kage);
+    }
     return { count: ALL_EFFECTS.length };
   },
   render() {

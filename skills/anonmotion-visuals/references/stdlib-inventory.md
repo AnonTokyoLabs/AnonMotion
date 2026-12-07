@@ -18,7 +18,7 @@ Run `anonmotion stdlib` to verify against the installed binary.
 | `@anonmotion/paths` | `getLength`, `getPointAtLength`, `getTangentAtLength`, `evolvePath`, `getBoundingBox`, `reversePath`, `translatePath`, `scalePath`, `interpolatePath` |
 | `@anonmotion/noise` | `noise2D`, `noise3D`, `noise4D` |
 | `@anonmotion/layout` | `measureText`, `fitText`, `fillTextBox`, `rasterizeGlyph`, `framesFromSeconds` |
-| `@anonmotion/shader` | `defineShader`, `defineShaderFunction`, `t` (`float`, `int`, `uint`, `bool`, `vec2..4`, `ivec2..4`, `uvec2..4`, `mat2..4`, `array`), math/vector/sampling builtins (`vec2..4`, `sin..smoothstep`, `rectSize`, `image0..3At/Sample/Size`, `layerAt/Sample`, `backdropAt/Sample`) |
+| `@anonmotion/shader` | `shader`, `shader.color`, `shader.layer`, `shader.distort`, `comptime`, `"use gpu"` helpers, unified `Sampler` (`layer`, `ctx.backdrop`, `ctx.source`, `ctx.image0..3`, `ImageHandle`), vector/matrix constructors (`vec2..4`, `ivec2..4`, `uvec2..4`, `mat2..4`) & math builtins (`sin..smoothstep`, `discard`) |
 | `@anonmotion/effects` | 77 composable GPU effects across 7 categories (also importable per category: `@anonmotion/effects/color`, `blur`, `reveal`, `distort`, `stylize`, `generate`, `transform`) |
 | `@anonmotion/gif` | `Gif`, `getGifFrameIndex` |
 | `@anonmotion/lottie` | `Lottie`, `getLottieDurationInFrames` |

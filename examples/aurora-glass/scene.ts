@@ -1,4 +1,5 @@
 // 12-aurora-glass — Faithful 1:1 choreography & math (camera, aurora blobs, 3D cards, Liquid Glass lens, wordmark).
+import { vec2, vec3, vec4, type Vec2, type Vec3, type Vec4 } from "@anonmotion/shader";
 import cues from "./cues.json";
 import envData from "./out/env.json";
 
@@ -745,59 +746,148 @@ export function ripple(t: number): [number, number, number, number] {
   ];
 }
 
-export function packAuroraUniforms(t: number, cam: { x: number; y: number; z: number }, O: number[], states: { c: CardDef; s: CardState }[]) {
-  const blob: number[] = [];
-  const blobE: number[] = [];
-  const blobC: number[] = [];
-  BLOBS.forEach((b, i) => {
-    const p = b.path(t);
-    blob.push(p[0] - cam.x * 0.35, p[1] - cam.y * 0.35, b.rx, b.i);
-    blobE.push(b.ry, b.ang * D2R + 0.08 * Math.sin(t * 0.3 + i), 0, 0);
-    blobC.push(b.col[0], b.col[1], b.col[2], 1);
-  });
-  const SC: number[] = [];
-  const SU: number[] = [];
-  const SV: number[] = [];
-  const SN: number[] = [];
-  const SH: number[] = [];
-  states.forEach(({ c, s }) => {
-    SC.push(s.C[0], s.C[1], s.C[2], 0);
-    SU.push(s.U[0], s.U[1], s.U[2], 0);
-    SV.push(s.V[0], s.V[1], s.V[2], 0);
-    SN.push(s.N[0], s.N[1], s.N[2], 0);
-    SH.push(c.w / 2, c.h / 2, c.r, s.op * (1 - s.part));
-  });
-  const base = hex(PAL.base);
+export interface AuroraUniforms {
+  Res: Vec2;
+  Time: number;
+  Blob: Vec4[];
+  BlobE: Vec4[];
+  BlobC: Vec4[];
+  Base: Vec3;
+  Gain: number;
+  Warp: number;
+  Ripple: Vec4;
+  CamO: Vec3;
+  Focal: number;
+  SC: Vec4[];
+  SU: Vec4[];
+  SV: Vec4[];
+  SN: Vec4[];
+  SH: Vec4[];
+  Motes: number;
+}
+
+export interface CardUniforms {
+  Res: Vec2;
+  CamO: Vec3;
+  Focal: number;
+  C: Vec3;
+  U: Vec3;
+  V: Vec3;
+  N: Vec3;
+  Half: Vec2;
+  Rad: number;
+  Opacity: number;
+  Frost: number;
+  Defocus: number;
+  Light: Vec2;
+  Sheen: number;
+  Glint: Vec2;
+  Edge: number;
+  Catch: Vec2;
+  ProjScale: number;
+  BlurPx: number;
+}
+
+export interface LensUniforms {
+  Res: Vec2;
+  LC: Vec2;
+  LH: Vec2;
+  LR: number;
+  LM: Vec4;
+  Bead: Vec4;
+  BeadKA: Vec2;
+  On: number;
+  Bezel: number;
+  Depth: number;
+  Ior: number;
+  Disp: number;
+  Mag: number;
+  RefrSign: number;
+  MaxDisp: number;
+  Lift: number;
+  Glint: number;
+  Light3: Vec3;
+  FrostRim: number;
+  RimGlow: number;
+  Ring: number;
+  Caustic: number;
+  Fres: number;
+  BzExp: number;
+  RingW: number;
+  Warm: number;
+  CW: number;
+  RGl: Vec2;
+  Wave: Vec4;
+}
+
+const RES = vec2(W, H);
+const BASE_RGB = vec3(hex(PAL.base));
+const CARD_LIGHT = vec2(-0.55, -0.83);
+const LENS_LIGHT3 = vec3(-0.5, -0.78, 0.62);
+
+export function packAuroraUniforms(
+  t: number,
+  cam: { x: number; y: number; z: number },
+  O: [number, number, number],
+  states: { c: CardDef; s: CardState }[],
+): AuroraUniforms {
   return {
-    Res: [W, H],
+    Res: RES,
     Time: t,
-    Blob: blob,
-    BlobE: blobE,
-    BlobC: blobC,
-    Base: [base[0], base[1], base[2], 1],
+    Blob: BLOBS.map((b) => {
+      const p = b.path(t);
+      return vec4(p[0] - cam.x * 0.35, p[1] - cam.y * 0.35, b.rx, b.i);
+    }),
+    BlobE: BLOBS.map((b, i) => vec4(b.ry, b.ang * D2R + 0.08 * Math.sin(t * 0.3 + i), 0, 0)),
+    BlobC: BLOBS.map((b) => vec4(b.col[0], b.col[1], b.col[2], 1)),
+    Base: BASE_RGB,
     Gain: gainK(t),
     Warp: 150,
-    Ripple: ripple(t),
-    CamO: [O[0], O[1], O[2], 0],
+    Ripple: vec4(ripple(t)),
+    CamO: vec3(O),
     Focal: F,
-    SC,
-    SU,
-    SV,
-    SN,
-    SH,
+    SC: states.map(({ s }) => vec4(s.C[0], s.C[1], s.C[2], 0)),
+    SU: states.map(({ s }) => vec4(s.U[0], s.U[1], s.U[2], 0)),
+    SV: states.map(({ s }) => vec4(s.V[0], s.V[1], s.V[2], 0)),
+    SN: states.map(({ s }) => vec4(s.N[0], s.N[1], s.N[2], 0)),
+    SH: states.map(({ c, s }) => vec4(c.w / 2, c.h / 2, c.r, s.op * (1 - s.part))),
     Motes: 1,
   };
 }
 
-export function packLensUniforms(t: number, lens: LensState) {
+export function packCardUniforms(c: CardDef, s: CardState, O: [number, number, number]): CardUniforms {
   return {
-    Res: [W, H],
-    LC: [lens.c[0], lens.c[1]],
-    LH: [lens.hx, lens.hy],
+    Res: RES,
+    CamO: vec3(O),
+    Focal: F,
+    C: vec3(s.C),
+    U: vec3(s.U),
+    V: vec3(s.V),
+    N: vec3(s.N),
+    Half: vec2(c.w / 2, c.h / 2),
+    Rad: c.r,
+    Opacity: s.op,
+    Frost: s.frost,
+    Defocus: s.defocus,
+    Light: CARD_LIGHT,
+    Sheen: s.sheen,
+    Glint: vec2(s.glint),
+    Edge: s.edge,
+    Catch: vec2(s.catchL),
+    ProjScale: project(s.C, O)[2],
+    BlurPx: s.thin > 0 ? lerp(24, 8, s.thin) : 24,
+  };
+}
+
+export function packLensUniforms(t: number, lens: LensState): LensUniforms {
+  return {
+    Res: RES,
+    LC: vec2(lens.c),
+    LH: vec2(lens.hx, lens.hy),
     LR: lens.r,
-    LM: [lens.M[0], lens.M[1], lens.M[2], lens.M[3]],
-    Bead: [lens.bead[0], lens.bead[1], lens.bead[2], 0],
-    BeadKA: [lens.beadK, lens.beadA],
+    LM: vec4(lens.M),
+    Bead: vec4(lens.bead[0], lens.bead[1], lens.bead[2], 0),
+    BeadKA: vec2(lens.beadK, lens.beadA),
     On: lens.on,
     Bezel: lens.bezel,
     Depth: lens.bezel * 0.9,
@@ -808,7 +898,7 @@ export function packLensUniforms(t: number, lens: LensState) {
     MaxDisp: lens.bezel * 0.85,
     Lift: lens.lift,
     Glint: t < 8 ? lerp(-1.8, 1.8, inv(5.5, 6.7, t)) : lerp(-1.8, 1.8, inv(8.7, 9.9, t)),
-    Light3: [-0.5, -0.78, 0.62, 0],
+    Light3: LENS_LIGHT3,
     FrostRim: 0.1,
     RimGlow: lerp(1, 1.6, seg(t, 7.6, SETTLE)),
     Ring: 0.2 * seg(t, 7.8, SETTLE + 0.2) + 0.9 * lens.flash,
@@ -818,7 +908,7 @@ export function packLensUniforms(t: number, lens: LensState) {
     RingW: lens.ringW,
     Warm: lens.warm,
     CW: lens.cw,
-    RGl: [lens.rgl[0], lens.rgl[1]],
-    Wave: [lens.wave[0], lens.wave[1], lens.wave[2], 0],
+    RGl: vec2(lens.rgl),
+    Wave: vec4(lens.wave[0], lens.wave[1], lens.wave[2], 0),
   };
 }
