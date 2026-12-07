@@ -7,12 +7,15 @@ and scaffolds new projects.
 ## Synopsis
 
 ```text
-anonmotion render  [flags] <entry.tsx>
-anonmotion still   [flags] <entry.tsx>
-anonmotion preview [flags] <entry.tsx>   (alias: studio)
-anonmotion list    <entry.tsx>           (alias: ls)
-anonmotion stdlib                        (alias: modules)
-anonmotion init    [dir]
+anonmotion render    [flags] <entry.tsx>
+anonmotion still     [flags] <entry.tsx>
+anonmotion preview   [flags] <entry.tsx>   (alias: studio)
+anonmotion list      <entry.tsx>           (alias: ls)
+anonmotion stdlib                          (alias: modules)
+anonmotion init      [dir]
+anonmotion doctor    [flags]
+anonmotion benchmark [flags] [entry.tsx]   (alias: bench)
+anonmotion clean     [flags]
 ```
 
 Pass flags before the `<entry.tsx>` positional argument (standard Go `flag`
@@ -177,6 +180,84 @@ anonmotion init [dir]
 Scaffolds a modular multi-file AnonMotion project in `dir` (default `.`),
 creating `src/theme.ts`, `src/cues.json`, `src/audio.ts`,
 `src/scenes/Intro.tsx`, and `src/index.tsx`.
+
+## anonmotion doctor
+
+```sh
+anonmotion doctor [flags]
+```
+
+Probes the host environment and reports system info, GPU/CPU renderer
+availability, `ffmpeg` and `ffprobe` binaries, supported FFmpeg hardware and
+software video encoders (H.264 / HEVC and Linux VAAPI device), disk cache
+usage, and actionable warnings.
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-fast` | `false` | Skip FFmpeg hardware encoder probing for a faster offline check. |
+| `-json` | `false` | Emit a machine-readable JSON report. |
+
+## anonmotion benchmark
+
+```sh
+anonmotion benchmark [flags] [entry.tsx]
+anonmotion bench     [flags] [entry.tsx]
+```
+
+Benchmarks rendering and encoding throughput across a configurable matrix of
+renderers, encoders, and worker counts, then highlights the fastest video
+pipeline. Omit `<entry.tsx>` to run the built-in 1080p synthetic TSX benchmark
+scene, or pass your own composition file (supports `-id` and `-props`).
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-frames` | `""` | Inclusive frame range `START-END` (or prefix count `N`) for an entry file, or frame count `N` for the synthetic benchmark (default `60`). |
+| `-width`, `-height` | `1920`, `1080` | Resolution for the built-in synthetic benchmark (ignored when `<entry.tsx>` is provided). |
+| `-runs` | `2` | Number of timed runs per matrix cell. |
+| `-warmup` | `1` | Number of untimed warmup runs per matrix cell. |
+| `-renderers` | `auto` | Comma-separated renderers to test (`auto`, `gpu`, `cpu`). |
+| `-encoders` | auto matrix | Comma-separated encoders (`frames`, `system`, `ffmpeg`, or `ffmpeg:<hwenc>` such as `ffmpeg:nvenc` or `ffmpeg:none`). Defaults to `frames,system,ffmpeg` when FFmpeg is installed. |
+| `-workers` | `0` | Comma-separated worker counts (`0` or `auto`, e.g. `1,2,4,8`). |
+| `-codec` | `h264` | Video codec: `h264`, `hevc`, `prores`, `prores4444`, or `vp9`. |
+| `-preset` | `""` | Software `x264`/`x265` preset when benchmarking FFmpeg software encoding. |
+| `-json` | `false` | Emit a machine-readable JSON report. |
+
+### Examples
+
+```sh
+# Run the built-in 1080p synthetic benchmark across default encoders
+anonmotion benchmark
+
+# Compare GPU vs CPU and worker counts on a real composition
+anonmotion benchmark -frames 0-59 -renderers gpu,cpu -encoders frames,ffmpeg -workers 1,4 examples/promo.tsx
+
+# Output JSON for CI or AI coding agents
+anonmotion benchmark -json -frames 30
+```
+
+## anonmotion clean
+
+```sh
+anonmotion clean [flags]
+```
+
+Removes AnonMotion's disk cache (downloaded remote media and Google Fonts under
+`<UserCacheDir>/anonmotion`) and stray `.anonmotion-*` / `anonmotion-bench-*`
+temporary files. When neither `-cache` nor `-temp` is specified, both are
+cleaned.
+
+### Flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `-dry-run` | `false` | Preview files and disk space that would be freed without deleting anything. |
+| `-cache` | `false` | Clean only the remote media and Google Fonts disk cache. |
+| `-temp` | `false` | Clean only stray temporary files. |
+| `-json` | `false` | Emit a machine-readable JSON result. |
 
 ## Environment variables
 

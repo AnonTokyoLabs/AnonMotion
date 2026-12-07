@@ -43,12 +43,24 @@ func httpGet(rawURL, ua string) (*http.Response, error) {
 	return resp, nil
 }
 
-func remoteCacheDir() (string, error) {
+// CacheRootDir returns the base directory AnonMotion uses for disk caches
+// without creating it on disk.
+func CacheRootDir() string {
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
 		base = os.TempDir()
 	}
-	dir := filepath.Join(base, "anonmotion", "remote")
+	return filepath.Join(base, "anonmotion")
+}
+
+// RemoteCacheDir returns the directory used to cache downloaded remote media
+// and fonts without creating it on disk.
+func RemoteCacheDir() string {
+	return filepath.Join(CacheRootDir(), "remote")
+}
+
+func remoteCacheDir() (string, error) {
+	dir := RemoteCacheDir()
 	return dir, os.MkdirAll(dir, 0o755)
 }
 

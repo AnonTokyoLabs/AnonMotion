@@ -180,12 +180,15 @@ export default () => (
 ## 🛠️ 命令行（CLI）速查
 
 ```text
-anonmotion render  [flags] <entry.tsx>   导出视频（.mp4/.mov/.webm/.gif/.webp/.wav/.mp3）或 PNG 序列（frames/%04d.png）
-anonmotion still   [flags] <entry.tsx>   渲染指定单帧为 PNG 图片
-anonmotion preview [flags] <entry.tsx>   启动原生 GPU Studio 预览窗口（支持热重载）
-anonmotion list    <entry.tsx>           列出单合成或多合成入口文件中的所有合成
-anonmotion stdlib                        查看所有内置标准库模块及别名
-anonmotion init    <dir>                 初始化模块化 AnonMotion 视频项目
+anonmotion render    [flags] <entry.tsx>   导出视频（.mp4/.mov/.webm/.gif/.webp/.wav/.mp3）或 PNG 序列（frames/%04d.png）
+anonmotion still     [flags] <entry.tsx>   渲染指定单帧为 PNG 图片
+anonmotion preview   [flags] <entry.tsx>   启动原生 GPU Studio 预览窗口（支持热重载）
+anonmotion list      <entry.tsx>           列出单合成或多合成入口文件中的所有合成
+anonmotion stdlib                          查看所有内置标准库模块及别名
+anonmotion init      <dir>                 初始化模块化 AnonMotion 视频项目
+anonmotion doctor    [flags]               诊断 GPU/CPU 渲染器、FFmpeg、硬件编码器及磁盘缓存
+anonmotion benchmark [flags] [entry.tsx]   压测渲染器/编码器/并发组合吞吐性能（支持内置场景或入口文件）
+anonmotion clean     [flags]               清理远程资源/字体磁盘缓存及残留临时文件
 ```
 
 **常用参数**：

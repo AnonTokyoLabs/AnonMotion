@@ -6,7 +6,7 @@ This file documents the repository layout, build/test commands, and engineering 
 
 ```text
 AnonMotion/
-├── cmd/anonmotion/           # CLI entrypoint (render, still, preview, list, stdlib, init)
+├── cmd/anonmotion/           # CLI entrypoint (render, still, preview, list, stdlib, init, doctor, benchmark, clean)
 ├── internal/
 │   ├── engine/               # Core TSX/TS VM engine, loader, mount, prefetch, encoder, tests
 │   │   ├── audio/            # Pure-Go PCM, WAV writer, Radix-2 FFT spectrum & waveform DSP

@@ -180,12 +180,15 @@ export default () => (
 ## 🛠️ CLI Reference
 
 ```text
-anonmotion render  [flags] <entry.tsx>   Render video (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3) or PNG sequence (frames/%04d.png)
-anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
-anonmotion preview [flags] <entry.tsx>   Launch native GPU Studio preview window with hot reload
-anonmotion list    <entry.tsx>           List compositions in a single- or multi-composition entry file
-anonmotion stdlib                        Inspect all embedded standard library modules & aliases
-anonmotion init    <dir>                 Scaffold an engineered multi-file AnonMotion project
+anonmotion render    [flags] <entry.tsx>   Render video (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3) or PNG sequence (frames/%04d.png)
+anonmotion still     [flags] <entry.tsx>   Render a single frame to PNG
+anonmotion preview   [flags] <entry.tsx>   Launch native GPU Studio preview window with hot reload
+anonmotion list      <entry.tsx>           List compositions in a single- or multi-composition entry file
+anonmotion stdlib                          Inspect all embedded standard library modules & aliases
+anonmotion init      <dir>                 Scaffold an engineered multi-file AnonMotion project
+anonmotion doctor    [flags]               Check GPU/CPU renderers, FFmpeg, hardware encoders, and disk cache
+anonmotion benchmark [flags] [entry.tsx]   Benchmark renderer/encoder/worker throughput (built-in or entry file)
+anonmotion clean     [flags]               Clean cached remote media/fonts and stray temporary files
 ```
 
 **Key Flags**:

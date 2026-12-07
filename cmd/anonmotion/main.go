@@ -47,6 +47,12 @@ func main() {
 		return
 	case "init":
 		err = runInit(args)
+	case "doctor":
+		err = runDoctor(args)
+	case "benchmark", "bench":
+		err = runBenchmark(args)
+	case "clean":
+		err = runClean(args)
 	case "-h", "--help", "help":
 		usage()
 		return
@@ -67,9 +73,12 @@ Usage:
   anonmotion render  [flags] <entry.tsx>   Render composition to video (.mp4/.mov/.webm) or images (frames/%04d.png)
   anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
   anonmotion preview [flags] <entry.tsx>   Open native Studio preview window with hot reload
-  anonmotion list    <entry.tsx>           List compositions in a single file or multi-composition entry
-  anonmotion stdlib                        List built-in AnonMotion standard library modules & aliases
-  anonmotion init    <dir>                 Scaffold an engineered multi-file AnonMotion video project
+  anonmotion list      <entry.tsx>           List compositions in a single file or multi-composition entry
+  anonmotion stdlib                          List built-in AnonMotion standard library modules & aliases
+  anonmotion init      <dir>                 Scaffold an engineered multi-file AnonMotion video project
+  anonmotion doctor    [flags]               Check GPU/CPU renderers, FFmpeg, hardware encoders, and disk cache
+  anonmotion benchmark [flags] [entry.tsx]   Benchmark renderer/encoder/worker throughput (built-in or entry file)
+  anonmotion clean     [flags]               Remove cached remote assets/fonts and stray temporary files
 
 Common flags:
   -id ID          Select composition id from a multi-composition entry file
@@ -99,6 +108,29 @@ Preview / Player flags:
   -loop           Loop playback within [in, out] (default true)
   -muted          Start muted
   -no-controls    Hide built-in transport controls
+
+Doctor flags:
+  -fast           Skip FFmpeg hardware encoder probing
+  -json           Output structured JSON report
+
+Benchmark flags:
+  -frames RANGE   Frame range START-END (for entry) or frame count N (for built-in synthetic benchmark, default 60)
+  -width N        Synthetic benchmark width (default 1920)
+  -height N       Synthetic benchmark height (default 1080)
+  -runs N         Timed runs per configuration (default 2)
+  -warmup N       Untimed warmup runs per configuration (default 1)
+  -renderers LIST Comma-separated renderers: auto, gpu, cpu (default "auto")
+  -encoders LIST  Comma-separated encoders: frames, system, ffmpeg, ffmpeg:<hwenc> (default: auto matrix)
+  -workers LIST   Comma-separated worker counts (0 = auto, e.g. "0" or "1,2,4,8")
+  -codec NAME     h264, hevc, prores, prores4444, vp9 (default "h264")
+  -preset NAME    Software x264/x265 preset when using ffmpeg software encoding
+  -json           Output structured JSON report
+
+Clean flags:
+  -dry-run        Preview files and space that would be freed without deleting
+  -cache          Clean only remote media & Google Fonts disk cache
+  -temp           Clean only stray .anonmotion-* temporary files
+  -json           Output structured JSON result
 `)
 }
 
