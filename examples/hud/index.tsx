@@ -1,6 +1,5 @@
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import { Composition, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
 import { Canvas, ShaderFill } from "@anonmotion/ui";
-import type { ImageHandle } from "@anonmotion/core";
 import K from "./cues.json";
 import { W, H, FPS, LOCK, prog, E, frameOf } from "./util";
 import { updateHolo, drawHoloExtras } from "./holo";
@@ -136,25 +135,25 @@ function CyberpunkHudFilm({ earthTex }: { earthTex: ImageHandle }) {
   );
 }
 
-export const hudComp = defineComposition({
-  id: "hud",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: true,
-  background: "#020A0D",
-  setup(assets) {
-    return {
+export function Hud(_props: Record<string, any>, res: { bgm: SoundHandle; earthTex: ImageHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <CyberpunkHudFilm earthTex={res.earthTex} />;
+}
+
+export default () => (
+  <Composition
+    id="hud"
+    component={Hud}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={true}
+    background="#020A0D"
+    setup={(assets) => ({
       bgm: buildHudAudio(assets),
       earthTex: assets.image("./hud/assets/earth-holo.png"),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <CyberpunkHudFilm earthTex={res.earthTex} />;
-  },
-});
-
-export default hudComp;
+    })}
+  />
+);

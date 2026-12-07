@@ -45,7 +45,7 @@ anonmotion init my-film
 ```text
 my-film/
 └── src/
-    ├── index.tsx         defineComposition entry, TransitionSeries, vignette layer
+    ├── index.tsx         <Composition /> entry, TransitionSeries, vignette layer
     ├── theme.ts          shared color palette tokens
     ├── cues.json         shared FPS, duration, and scene timing constants
     ├── audio.ts          procedural 48 kHz soundtrack builder
@@ -142,7 +142,7 @@ List every embedded standard library module and its import aliases:
 anonmotion stdlib
 ```
 
-List all compositions in a multi-composition `defineProject([...])` file:
+List all compositions in a multi-composition entry file:
 
 ```sh
 anonmotion list examples/project.tsx

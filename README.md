@@ -55,7 +55,7 @@ If you have used a well-known TSX/React programmatic video framework built on No
 ## 🎨 Core Capabilities
 
 ### 1. Five Visual Tiers — Pick the Right Primitive
-- **Tier 0 · Native UI & Liquid Glass**: `Column`, `Row`, `Box`, `Text`, `Image` (JPG/PNG/WebP), custom local/remote/Google fonts, glassmorphism (`glass` / `backdropBlur`), and real animated native widgets (`Switch`, `Slider`, `Progress`, `Badge`, `Button`).
+- **Tier 0 · Native UI & Liquid Glass**: `Column`, `Row`, `Box`, `Text`, `Image`/`Img` (JPG/PNG/WebP), basic HTML tags (`div`, `span`, `p`, `h1`–`h6`, `img`), `style={{ ... }}` objects with CSS named colors, custom local/remote/Google fonts, glassmorphism (`glass` / `backdropBlur`), and real animated native widgets (`Switch`, `Slider`, `Progress`, `Badge`, `Button`).
 - **Tier 1 · Vector & HTML5 Canvas 2D**: Full `<Canvas mode="2d">` compatibility (`save`/`restore`, curves, gradients, `clip`, `measureText`, 9-arg `drawImage`, `Path2D`, `createVirtualCanvas`), GPU SVG `<Path d trim />`, Lottie JSON playback (`<Lottie>`), and `<Camera x y zoom rotation />`.
 - **Tier 2 · Nearest-Neighbor Pixel Art & CRT**: `<PixelCanvas>` with integer-pixel scaling, 1-bit CJK/Unicode pixel glyph rasterization (`rasterizeGlyph`), and authentic GPU CRT curvature, scanlines, phosphor bloom, and degauss.
 - **Tier 3 · Pure TypeScript GPU Shaders**: Author real GPU fragment & post-process shaders directly in TypeScript via `shader` / `shader.color` / `shader.layer` / `shader.distort` and `"use gpu"` helpers (`@anonmotion/shader`) — natively compiled in Go to portable GPU Kage shaders and rendered with `<ShaderFill>`, `<PixelCanvas>`, or `effects={[...]}`.
@@ -113,58 +113,66 @@ anonmotion render -o out.mp4 my-film/src/index.tsx
 ### Minimal TSX Composition
 
 ```tsx
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import {
+  Composition,
+  useFrame,
+  useAssets,
+  Layer,
+  audio,
+  type SoundHandle,
+} from "@anonmotion/core";
 import { Column, Text } from "@anonmotion/ui";
 import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import { glow, vignette } from "@anonmotion/effects";
 
-export default defineComposition({
-  id: "anon-tokyo-intro",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 120,
-  scale: 2,
-  dark: true,
-  background: "#0b1120",
-  defaultProps: { title: "ANON TOKYO" },
+function AnonTokyoIntro({ title }: { title: string }) {
+  const f = useFrame();
+  const res = useAssets<{ chime: SoundHandle }>();
+  audio(res.chime, { volume: 0.85 });
 
-  setup(assets) {
-    return {
+  const pop = spring({ preset: "bouncy" });
+  const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+  });
+
+  return (
+    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+      <Column fill align="center" justify="center" gap={16}>
+        <Text
+          fontSize={88}
+          bold
+          scale={0.7 + 0.3 * pop}
+          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
+        >
+          {title}
+        </Text>
+        <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
+          Pure Go · Native GPU · Zero Browser
+        </Text>
+      </Column>
+    </Layer>
+  );
+}
+
+export default () => (
+  <Composition
+    id="anon-tokyo-intro"
+    component={AnonTokyoIntro}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={120}
+    scale={2}
+    dark
+    background="#0b1120"
+    defaultProps={{ title: "ANON TOKYO" }}
+    setup={(assets) => ({
       chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }),
-    };
-  },
-
-  render(props, res) {
-    const f = useFrame();
-    audio(res.chime, { volume: 0.85 });
-
-    const pop = spring({ preset: "bouncy" });
-    const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
-      easing: Easing.out(Easing.cubic),
-    });
-
-    return (
-      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-        <Column fill align="center" justify="center" gap={16}>
-          <Text
-            fontSize={88}
-            bold
-            scale={0.7 + 0.3 * pop}
-            color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
-            effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
-          >
-            {props.title}
-          </Text>
-          <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
-            Pure Go · Native GPU · Zero Browser
-          </Text>
-        </Column>
-      </Layer>
-    );
-  },
-});
+    })}
+  />
+);
 ```
 
 ---
@@ -175,13 +183,13 @@ export default defineComposition({
 anonmotion render  [flags] <entry.tsx>   Render video (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3) or PNG sequence (frames/%04d.png)
 anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
 anonmotion preview [flags] <entry.tsx>   Launch native GPU Studio preview window with hot reload
-anonmotion list    <entry.tsx>           List compositions in a file or defineProject([...]) registry
+anonmotion list    <entry.tsx>           List compositions in a single- or multi-composition entry file
 anonmotion stdlib                        Inspect all embedded standard library modules & aliases
 anonmotion init    <dir>                 Scaffold an engineered multi-file AnonMotion project
 ```
 
 **Key Flags**:
-- `-id <ID>` — Select a composition from a `defineProject([...])` registry
+- `-id <ID>` — Select a composition from a multi-composition entry file (`<Composition />` / `<Folder>`)
 - `-props '<JSON>'` — Override `defaultProps` at render/preview time
 - `-frames <START-END|N>` — Render a specific inclusive frame range (e.g. `-frames 60-180`)
 - `-codec <h264|hevc|prores|prores4444|vp9>` — Select output codec (supports alpha transparency with `prores4444` / `.gif` / `.webp`)
@@ -197,8 +205,8 @@ All TypeScript standard library modules are embedded directly inside the Go bina
 
 | Module | Purpose |
 |---|---|
-| `@anonmotion/core` | `defineComposition`, `defineProject`, `useFrame`, `Sequence`, `Series`, `Loop`, `Layer`, `AbsoluteFill`, `Freeze`, `Camera`, `audio`, `random` |
-| `@anonmotion/ui` | Native UI & drawing primitives (`Column`, `Row`, `Box`, `Text`, `Image`, `Path`, `Canvas`, `PixelCanvas`, `ShaderFill`, widgets) |
+| `@anonmotion/core` | `Composition`, `Folder`, `useFrame`, `useCurrentFrame`, `useVideoConfig`, `useAssets`, `Sequence`, `Series`, `Loop`, `Layer`, `AbsoluteFill`, `Freeze`, `Camera`, `audio`, `Audio`, `random`, `staticFile` |
+| `@anonmotion/ui` | Native UI & drawing primitives (`Column`, `Row`, `Box`, `Text`, `Image`, `Img`, `Video`, `Path`, `Canvas`, `PixelCanvas`, `ShaderFill`, widgets; plus HTML tags `div`, `span`, `p`, `h1`–`h6`, `img`) |
 | `@anonmotion/animation` | `interpolate`, Oklab `interpolateColor(s)`, `spring`, `springIn`, `measureSpring`, `stepFrame`, `makeTransform` |
 | `@anonmotion/easing` | Bezier, cubic, elastic, back, bounce curves & `in`/`out`/`inOut` combinators |
 | `@anonmotion/canvas` | HTML5 Canvas 2D runtime, `Path2D`, `createVirtualCanvas` backed by flat `Float32Array` command buffers |

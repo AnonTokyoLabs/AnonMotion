@@ -55,7 +55,7 @@
 ## 🎨 核心特性一览
 
 ### 1. 五层视觉原语，按需取用
-- **Tier 0 · 原生 UI 与液态玻璃**：`Column`、`Row`、`Box`、`Text`、`Image`（JPG/PNG/WebP）、自定义本地/远程/Google 字体、毛玻璃与液态玻璃（`glass` / `backdropBlur`），以及真实可动画的原生控件（`Switch`、`Slider`、`Progress`、`Badge`、`Button`）。
+- **Tier 0 · 原生 UI 与液态玻璃**：`Column`、`Row`、`Box`、`Text`、`Image`/`Img`（JPG/PNG/WebP）、基础 HTML 标签（`div`、`span`、`p`、`h1`–`h6`、`img`）、`style={{ ... }}` 样式对象与 CSS 命名颜色、自定义本地/远程/Google 字体、毛玻璃与液态玻璃（`glass` / `backdropBlur`），以及真实可动画的原生控件（`Switch`、`Slider`、`Progress`、`Badge`、`Button`）。
 - **Tier 1 · 矢量图形与 HTML5 Canvas 2D**：高兼容度的 `<Canvas mode="2d">`（`save`/`restore`、贝塞尔曲线、线性/径向/锥形渐变、`clip`、`measureText`、9 参数 `drawImage`、`Path2D`、`createVirtualCanvas`）、GPU SVG 路径修剪（`<Path d trim />`）、纯 TS Lottie 矢量播放（`<Lottie>`）以及 2D 镜头（`<Camera>`）。
 - **Tier 2 · 整数像素艺术与 CRT 仿真**：`<PixelCanvas>` 支持最近邻整数倍放大、1-bit 中日韩/Unicode 像素字形栅格化（`rasterizeGlyph`），以及原生 GPU CRT 曲面畸变、扫描线、荧光辉光与消磁特效。
 - **Tier 3 · 纯 TypeScript 编写 GPU 着色器**：通过 `@anonmotion/shader` 中的 `shader` / `shader.color` / `shader.layer` / `shader.distort` 与 `"use gpu"` 辅助函数直接用 TypeScript 编写片段与后处理着色器（支持闭包自动提取 uniform 与图片插槽），在 Go 端原生编译为跨平台 GPU Kage 着色器，可配合 `<ShaderFill>`、`<PixelCanvas>` 或 `effects={[...]}` 使用。
@@ -113,58 +113,66 @@ anonmotion render -o out.mp4 my-film/src/index.tsx
 ### 最小 TSX 视频合成示例
 
 ```tsx
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import {
+  Composition,
+  useFrame,
+  useAssets,
+  Layer,
+  audio,
+  type SoundHandle,
+} from "@anonmotion/core";
 import { Column, Text } from "@anonmotion/ui";
 import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import { glow, vignette } from "@anonmotion/effects";
 
-export default defineComposition({
-  id: "anon-tokyo-intro",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 120,
-  scale: 2,
-  dark: true,
-  background: "#0b1120",
-  defaultProps: { title: "ANON TOKYO" },
+function AnonTokyoIntro({ title }: { title: string }) {
+  const f = useFrame();
+  const res = useAssets<{ chime: SoundHandle }>();
+  audio(res.chime, { volume: 0.85 });
 
-  setup(assets) {
-    return {
+  const pop = spring({ preset: "bouncy" });
+  const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+  });
+
+  return (
+    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+      <Column fill align="center" justify="center" gap={16}>
+        <Text
+          fontSize={88}
+          bold
+          scale={0.7 + 0.3 * pop}
+          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
+        >
+          {title}
+        </Text>
+        <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
+          纯 Go · 原生 GPU · 零浏览器
+        </Text>
+      </Column>
+    </Layer>
+  );
+}
+
+export default () => (
+  <Composition
+    id="anon-tokyo-intro"
+    component={AnonTokyoIntro}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={120}
+    scale={2}
+    dark
+    background="#0b1120"
+    defaultProps={{ title: "ANON TOKYO" }}
+    setup={(assets) => ({
       chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }),
-    };
-  },
-
-  render(props, res) {
-    const f = useFrame();
-    audio(res.chime, { volume: 0.85 });
-
-    const pop = spring({ preset: "bouncy" });
-    const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
-      easing: Easing.out(Easing.cubic),
-    });
-
-    return (
-      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-        <Column fill align="center" justify="center" gap={16}>
-          <Text
-            fontSize={88}
-            bold
-            scale={0.7 + 0.3 * pop}
-            color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
-            effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
-          >
-            {props.title}
-          </Text>
-          <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
-            纯 Go · 原生 GPU · 零浏览器
-          </Text>
-        </Column>
-      </Layer>
-    );
-  },
-});
+    })}
+  />
+);
 ```
 
 ---
@@ -175,13 +183,13 @@ export default defineComposition({
 anonmotion render  [flags] <entry.tsx>   导出视频（.mp4/.mov/.webm/.gif/.webp/.wav/.mp3）或 PNG 序列（frames/%04d.png）
 anonmotion still   [flags] <entry.tsx>   渲染指定单帧为 PNG 图片
 anonmotion preview [flags] <entry.tsx>   启动原生 GPU Studio 预览窗口（支持热重载）
-anonmotion list    <entry.tsx>           列出单文件或 defineProject([...]) 中的所有合成
+anonmotion list    <entry.tsx>           列出单合成或多合成入口文件中的所有合成
 anonmotion stdlib                        查看所有内置标准库模块及别名
 anonmotion init    <dir>                 初始化模块化 AnonMotion 视频项目
 ```
 
 **常用参数**：
-- `-id <ID>`：从 `defineProject([...])` 多合成工程中选择指定合成
+- `-id <ID>`：从多合成入口文件（`<Composition />` / `<Folder>`）中选择指定合成
 - `-props '<JSON>'`：在渲染或预览时动态覆盖 `defaultProps`
 - `-frames <START-END|N>`：仅渲染指定帧区间（如 `-frames 60-180`）
 - `-codec <h264|hevc|prores|prores4444|vp9>`：指定视频编码格式（`prores4444` / `.gif` / `.webp` 支持透明通道）
@@ -197,8 +205,8 @@ anonmotion init    <dir>                 初始化模块化 AnonMotion 视频项
 
 | 模块名 | 功能说明 |
 |---|---|
-| `@anonmotion/core` | `defineComposition`、`defineProject`、`useFrame`、`Sequence`、`Series`、`Loop`、`Layer`、`AbsoluteFill`、`Freeze`、`Camera`、`audio`、`random` |
-| `@anonmotion/ui` | 原生 UI 与绘图原语（`Column`、`Row`、`Box`、`Text`、`Image`、`Path`、`Canvas`、`PixelCanvas`、`ShaderFill`、原生控件） |
+| `@anonmotion/core` | `Composition`、`Folder`、`useFrame`、`useCurrentFrame`、`useVideoConfig`、`useAssets`、`Sequence`、`Series`、`Loop`、`Layer`、`AbsoluteFill`、`Freeze`、`Camera`、`audio`、`Audio`、`random`、`staticFile` |
+| `@anonmotion/ui` | 原生 UI 与绘图原语（`Column`、`Row`、`Box`、`Text`、`Image`、`Img`、`Video`、`Path`、`Canvas`、`PixelCanvas`、`ShaderFill`、原生控件；另支持基础 HTML 标签 `div`、`span`、`p`、`h1`–`h6`、`img`） |
 | `@anonmotion/animation` | `interpolate`、Oklab `interpolateColor(s)`、`spring`、`springIn`、`measureSpring`、`stepFrame`、`makeTransform` |
 | `@anonmotion/easing` | 贝塞尔、三次方、弹性、回弹、弹跳曲线及 `in`/`out`/`inOut` 组合子 |
 | `@anonmotion/canvas` | HTML5 Canvas 2D 运行时、`Path2D`、`createVirtualCanvas`（基于扁平 `Float32Array` 指令缓冲） |

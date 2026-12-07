@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { W, H } from "./iso3d";
 import { PAL, renderIsometricFrame } from "./world";
@@ -17,22 +17,22 @@ function IsometricCityScene() {
   );
 }
 
-export const isometricComp = defineComposition({
-  id: "isometric",
-  width: W,
-  height: H,
-  fps: 30,
-  durationInFrames: 300,
-  scale: 1,
-  dark: false,
-  background: PAL.bgMid,
-  setup(assets) {
-    return { bgm: buildIsometricAudio(assets) };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <IsometricCityScene />;
-  },
-});
+export function Isometric(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <IsometricCityScene />;
+}
 
-export default isometricComp;
+export default () => (
+  <Composition
+    id="isometric"
+    component={Isometric}
+    width={W}
+    height={H}
+    fps={30}
+    durationInFrames={300}
+    scale={1}
+    dark={false}
+    background={PAL.bgMid}
+    setup={(assets) => ({ bgm: buildIsometricAudio(assets) })}
+  />
+);

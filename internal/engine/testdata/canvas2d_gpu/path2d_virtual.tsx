@@ -1,19 +1,12 @@
-import { defineComposition, useFrame, Canvas, Path2D, createVirtualCanvas } from "anonmotion";
+import { Composition, useFrame, Canvas, Path2D, createVirtualCanvas } from "anonmotion";
 
-export default defineComposition({
-  id: "canvas2d-test",
-  width: 320,
-  height: 180,
-  fps: 30,
-  durationInFrames: 4,
-  scale: 1,
-  render() {
-    const f = useFrame();
-    return (
-      <Canvas
-        fill
-        mode="2d"
-        draw={(ctx) => {
+const Main = () => {
+  const f = useFrame();
+  return (
+    <Canvas
+      fill
+      mode="2d"
+      draw={(ctx) => {
           const g = ctx.createLinearGradient(0, 0, 320, 180);
           g.addColorStop(0, "#1e293b");
           g.addColorStop(1, "#0f172a");
@@ -59,8 +52,19 @@ export default defineComposition({
           vctx.fill();
           ctx.globalAlpha = 0.8;
           ctx.drawImage(vc, 12, 12, 32, 32);
-        }}
-      />
-    );
-  },
-});
+      }}
+    />
+  );
+};
+
+export default () => (
+  <Composition
+    id="canvas2d-test"
+    component={Main}
+    width={320}
+    height={180}
+    fps={30}
+    durationInFrames={4}
+    scale={1}
+  />
+);

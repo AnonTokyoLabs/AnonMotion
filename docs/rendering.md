@@ -33,7 +33,7 @@ The output container or format is chosen from `-o` (or the `outPath` passed to
 | MP3 audio | `.mp3` | FFmpeg `libmp3lame -q:a 2` (skips GPU rendering) | — |
 
 To preserve transparency in `prores4444`, `vp9`, `.gif`, `.webp`, or PNG
-outputs, set `transparent: true` in `defineComposition({...})`.
+outputs, pass `transparent` (`transparent={true}`) on `<Composition />`.
 
 ## System encoder vs. FFmpeg pipeline (`-ffmpeg` and `-hwenc`)
 

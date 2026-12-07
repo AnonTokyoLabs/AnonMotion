@@ -101,6 +101,7 @@ type LoadedBundle struct {
 	RootDir        string
 	Module         *moejs.Module
 	Files          []string
+	EntryExports   []string
 	HasAudio       bool
 	HasPrecompWork bool
 	HasStatefulUI  bool
@@ -123,8 +124,8 @@ func isRelativeSpec(spec string) bool {
 }
 
 // LoadModuleFileForComposition compiles and links entryPath, automatically
-// pruning unrelated compositions from a multi-composition defineProject([...])
-// registry when compositionID selects a single imported composition module.
+// pruning unrelated compositions from a multi-composition project entry
+// when compositionID selects a single imported composition module.
 func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundle, error) {
 	absEntry, err := filepath.Abs(entryPath)
 	if err != nil {
@@ -262,8 +263,12 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 	if err != nil {
 		return nil, fmt.Errorf("anonmotion: link %s: %w", absEntry, err)
 	}
+	var entryExports []string
+	if entryTF, ok := transformed[absEntry]; ok && !entryTF.isJSON {
+		entryExports = extractExportNames(entryTF.code)
+	}
 	return &LoadedBundle{
-		EntryPath: absEntry, RootDir: rootDir, Module: linked, Files: files,
+		EntryPath: absEntry, RootDir: rootDir, Module: linked, Files: files, EntryExports: entryExports,
 		HasAudio: bundleHasAudio, HasPrecompWork: bundleHasPrecomp, HasStatefulUI: bundleHasStateful,
 	}, nil
 }
@@ -273,6 +278,10 @@ func LoadModuleSource(name, source string) (*LoadedBundle, error) {
 	code, isJSON, err := transformToJS(name, source)
 	if err != nil {
 		return nil, err
+	}
+	var entryExports []string
+	if !isJSON {
+		entryExports = extractExportNames(code)
 	}
 	hasAudio := !isJSON && moduleDirectlyTouchesAudio(code)
 	hasPrecomp := !isJSON && moduleMayNeedPrecomp(code)
@@ -294,7 +303,7 @@ func LoadModuleSource(name, source string) (*LoadedBundle, error) {
 		return nil, fmt.Errorf("anonmotion: link %s: %w", name, err)
 	}
 	return &LoadedBundle{
-		EntryPath: name, RootDir: ".", Module: linked, HasAudio: hasAudio, HasPrecompWork: hasPrecomp, HasStatefulUI: hasStateful,
+		EntryPath: name, RootDir: ".", Module: linked, EntryExports: entryExports, HasAudio: hasAudio, HasPrecompWork: hasPrecomp, HasStatefulUI: hasStateful,
 	}, nil
 }
 
@@ -303,11 +312,11 @@ func tryPruneProjectEntry(absEntry, compositionID string) (string, bool) {
 		return "", false
 	}
 	srcBytes, err := os.ReadFile(absEntry)
-	if err != nil || !strings.Contains(string(srcBytes), "defineProject") {
+	if err != nil {
 		return "", false
 	}
 	src := string(srcBytes)
-	idPat, err := regexp.Compile(`\bid\s*:\s*["']` + regexp.QuoteMeta(compositionID) + `["']`)
+	idPat, err := regexp.Compile(`\bid\s*(?:=|:)\s*["']` + regexp.QuoteMeta(compositionID) + `["']`)
 	if err != nil || idPat.MatchString(src) {
 		return "", false
 	}
@@ -340,7 +349,7 @@ func tryPruneProjectEntry(absEntry, compositionID string) (string, bool) {
 	if matchCount != 1 {
 		return "", false
 	}
-	return fmt.Sprintf("import { defineProject } from \"@anonmotion/core\";\nimport __amTargetComp from %q;\nexport default defineProject([__amTargetComp]);\n", matchedSpec), true
+	return fmt.Sprintf("import __amTargetComp from %q;\nexport default __amTargetComp;\n", matchedSpec), true
 }
 
 var reStatefulUI = regexp.MustCompile(`\b(?:transition|contentTransition|pose|motion)\s*:`)
@@ -409,7 +418,7 @@ func moduleDirectlyTouchesAudio(jsCode string) bool {
 	return false
 }
 
-func appendNoAudioTags(jsCode string) string {
+func scanExportIdentifiers(jsCode string, useExportAlias bool) []string {
 	var names []string
 	seen := make(map[string]struct{})
 	add := func(name string) {
@@ -426,10 +435,23 @@ func appendNoAudioTags(jsCode string) string {
 	for _, m := range reExportList.FindAllStringSubmatch(jsCode, -1) {
 		for _, part := range strings.Split(m[1], ",") {
 			if fields := strings.Fields(part); len(fields) > 0 {
-				add(fields[0])
+				if useExportAlias && len(fields) >= 3 && fields[1] == "as" {
+					add(fields[2])
+				} else {
+					add(fields[0])
+				}
 			}
 		}
 	}
+	return names
+}
+
+func extractExportNames(jsCode string) []string {
+	return scanExportIdentifiers(jsCode, true)
+}
+
+func appendNoAudioTags(jsCode string) string {
+	names := scanExportIdentifiers(jsCode, false)
 	if len(names) == 0 {
 		return jsCode
 	}

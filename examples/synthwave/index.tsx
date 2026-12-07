@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import { Composition, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import {
   W,
@@ -251,24 +251,24 @@ function SynthwaveFilm() {
   );
 }
 
-export const synthwaveComp = defineComposition({
-  id: "synthwave",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: true,
-  background: "#000000",
-  setup(assets) {
-    return {
-      bgm: buildSynthwaveAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <SynthwaveFilm />;
-  },
-});
+export function Synthwave(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <SynthwaveFilm />;
+}
 
-export default synthwaveComp;
+export default () => (
+  <Composition
+    id="synthwave"
+    component={Synthwave}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={true}
+    background="#000000"
+    setup={(assets) => ({
+      bgm: buildSynthwaveAudio(assets),
+    })}
+  />
+);

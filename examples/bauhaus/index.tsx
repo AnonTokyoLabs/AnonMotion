@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import {
   shader, vec2, vec3, vec4, fract, floor, dot, mix, length, clamp,
@@ -75,25 +75,25 @@ function BauhausFilm() {
   );
 }
 
-export const bauhausComp = defineComposition({
-  id: "bauhaus",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: false,
-  background: PAPER,
-  motionBlur: { samples: 6, shutter: 0.5 },
-  setup(assets) {
-    return {
-      bgm: buildBauhausAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <BauhausFilm />;
-  },
-});
+export function Bauhaus(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <BauhausFilm />;
+}
 
-export default bauhausComp;
+export default () => (
+  <Composition
+    id="bauhaus"
+    component={Bauhaus}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={false}
+    background={PAPER}
+    motionBlur={{ samples: 6, shutter: 0.5 }}
+    setup={(assets) => ({
+      bgm: buildBauhausAudio(assets),
+    })}
+  />
+);

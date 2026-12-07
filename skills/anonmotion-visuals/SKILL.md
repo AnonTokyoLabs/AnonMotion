@@ -27,7 +27,7 @@ overhead that `<Canvas mode="2d">` or a GPU shader renders effortlessly.
 
 | Tier | Primitives | Choose when | Avoid when |
 |---|---|---|---|
-| **Tier 0 · Native UI & Glass** | `Column`, `Row`, `Box`, `Spacer`, `Text`, `Image`, `Video`, `Gif`, `Switch`, `Slider`, `Progress`, `Badge`, `Button`, `PrimaryButton`, `glass`, `backdropBlur` | Title cards, typography, product demos, dashboards, glass cards, native widget demos, subtitle bars | Hundreds of free-form procedural strokes or per-pixel art |
+| **Tier 0 · Native UI & Glass** | `Column`, `Row`, `Box`, `Spacer`, `Text`, `Image`/`Img`, `Video`, `Gif`, HTML tags (`div`, `span`, `p`, `h1`–`h6`, `img`), `Switch`, `Slider`, `Progress`, `Badge`, `Button`, `PrimaryButton`, `glass`, `backdropBlur` | Title cards, typography, product demos, dashboards, glass cards, native widget demos, subtitle bars | Hundreds of free-form procedural strokes or per-pixel art |
 | **Tier 1 · Vector & Canvas 2D** | `<Canvas>`, `<Canvas mode="2d">`, `Path2D`, `createVirtualCanvas`, `<Path>`, `<Lottie>`, `@anonmotion/shapes`, `@anonmotion/paths` | Motion graphics, diagrams, charts, flat-vector / line-art / cel-boil / isometric scenes, trimmed SVG strokes | Crisp nearest-neighbor 8-bit pixel art (use Tier 2) or full-screen per-pixel math (use Tier 3) |
 | **Tier 2 · Pixel Art & CRT** | `<PixelCanvas>`, `PixelContext`, `rasterizeGlyph` | Retro 8-bit/16-bit scenes, crisp integer-scaled sprites, 1-bit CJK pixel text, CRT monitors | High-resolution vector typography (use Tier 0/1) |
 | **Tier 3 · GPU Shaders** | `<ShaderFill>`, `shader(...)`, shader-backed `<PixelCanvas>` | Raymarching, aurora/liquid fields, procedural lighting, CRT curvature, noise fields | Simple static fills or standard blur/glow (use Tier 0/4) |
@@ -36,6 +36,13 @@ overhead that `<Canvas mode="2d">` or a GPU shader renders effortlessly.
 ## Tier 0: Layout, styling, glass, and stacking rules
 
 - **Coordinates are in DIPs** (`width / scale` × `height / scale`).
+- **`style={{ ... }}`, HTML tags, and CSS named colors**: Every element accepts
+  either direct props (`background`, `justify`, `radius`) or React-style
+  `style={{ backgroundColor: "crimson", justifyContent: "center", borderRadius: 12 }}`
+  with standard CSS named colors (`"white"`, `"crimson"`, `"rebeccapurple"`,
+  etc.), hex, `rgb()`/`rgba()`, and `oklch()`. Basic HTML tags (`div`, `span`,
+  `p`, `h1`–`h6`, `strong`, `em`, `img`) render natively on the GPU with
+  inherited container text styles (`fontSize`, `color`, `fontWeight`).
 - **Stage stacking semantics**: Inside `<Layer>`, `<Sequence>`, `<Camera>`, or
   the composition root (without flex props `gap`/`padding`/`align`/`justify`):
   - Multiple direct `fill` children overlay at `(0, 0, W, H)` rather than
@@ -96,10 +103,14 @@ crisp 1-bit CJK and Unicode pixel typography.
 
 ## Media, fonts, and captions
 
-- **Preload in `setup(assets)`**: `assets.image`, `assets.video`,
-  `assets.gif`, `assets.font`, `assets.googleFont` (or `loadFont` /
-  `loadGoogleFont` from `@anonmotion/fonts`). Relative paths resolve from the
-  entry file; `http://`/`https://` URLs are cached by SHA-256 on disk.
+- **Preload in `setup(assets)` (read via `useAssets()`) or pass string `src`**:
+  Preload with `assets.image`, `assets.video`, `assets.gif`, `assets.font`,
+  `assets.googleFont` (or `loadFont` / `loadGoogleFont` from `@anonmotion/fonts`)
+  when you need load options, handle dimensions, or Canvas/shader sampling. For
+  simple static media, `<Image>`, `<Img>`, `<img>`, `<Video>`, and `<Gif>` also
+  accept string paths directly (`src={staticFile("...")}`) with automatic
+  caching. Relative paths resolve from the entry file; `http://`/`https://`
+  URLs are cached by SHA-256 on disk.
 - **`<Video>`**: pass `maxWidth`/`maxHeight` in `assets.video(path, opts)`
   to avoid decoding 4K frames for a 720p PiP box; set `muted` / `noAudio` if
   you don't need the clip's audio track.
@@ -108,7 +119,7 @@ crisp 1-bit CJK and Unicode pixel typography.
 - **Captions (`@anonmotion/captions`)**: call `parseSrt` / `parseVtt` and
   `createTikTokStyleCaptions` once at module scope or in `setup()` — not per
   frame — then look up `getActiveCaption(captions, f.timeMs)` or
-  `getActivePage(pages, f.timeMs)` inside `render()`.
+  `getActivePage(pages, f.timeMs)` inside your component.
 
 ## Done when
 

@@ -105,6 +105,9 @@ func parseColor(s string) (ui.Color, error) {
 			}
 		}
 	}
+	if c, ok := cssNamedColors[lower]; ok {
+		return c, nil
+	}
 	return ui.Color{}, fmt.Errorf("unsupported color format %q", s)
 }
 
@@ -133,9 +136,12 @@ var wrappedOuterProps = map[string]struct{}{
 	"width": {}, "w": {}, "height": {}, "h": {}, "size": {},
 	"widthPercent": {}, "heightPercent": {},
 	"minWidth": {}, "maxWidth": {}, "minHeight": {}, "maxHeight": {},
-	"grow": {}, "alignSelf": {}, "margin": {}, "m": {},
-	"absolute": {}, "top": {}, "right": {}, "bottom": {}, "left": {},
+	"grow": {}, "flex": {}, "flexGrow": {}, "flexShrink": {}, "flexBasis": {},
+	"alignSelf": {}, "margin": {}, "m": {},
+	"marginTop": {}, "marginRight": {}, "marginBottom": {}, "marginLeft": {},
+	"absolute": {}, "position": {}, "top": {}, "right": {}, "bottom": {}, "left": {},
 	"opacity": {}, "blur": {},
+	"transform": {},
 	"translate": {}, "translateX": {}, "translateY": {}, "translatePercent": {}, "translateZ": {},
 	"scale": {}, "rotate": {}, "rotateX": {}, "rotateY": {}, "skew": {},
 	"transformOrigin": {}, "perspective": {}, "backfaceHidden": {},
@@ -150,7 +156,9 @@ var wrappedOuterLayerProps = map[string]struct{}{
 	"widthPercent": {}, "heightPercent": {},
 	"minWidth": {}, "maxWidth": {}, "minHeight": {}, "maxHeight": {},
 	"margin": {}, "m": {},
+	"marginTop": {}, "marginRight": {}, "marginBottom": {}, "marginLeft": {},
 	"opacity": {}, "blur": {},
+	"transform": {},
 	"translate": {}, "translateX": {}, "translateY": {}, "translatePercent": {}, "translateZ": {},
 	"scale": {}, "rotate": {}, "rotateX": {}, "rotateY": {}, "skew": {},
 	"transformOrigin": {}, "perspective": {}, "backfaceHidden": {},
@@ -161,13 +169,21 @@ var skipFillProp = map[string]struct{}{
 	"fill": {},
 }
 
-// applyOuterProps applies the subset of props in allowed (minus extraSkip) onto
-// the outermost wrapper element of a multi-effect chain.
-func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, allowed, extraSkip map[string]struct{}) error {
+func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
 	if propsObj == nil {
 		return nil
 	}
-	for _, k := range propsObj.OwnEnumerableStringKeys() {
+	if sv, ok := propVal(r, propsObj, keyStyle); ok && sv.IsObject() {
+		return sv.AsObject()
+	}
+	return nil
+}
+
+func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allowed, extraSkip map[string]struct{}) error {
+	if obj == nil {
+		return nil
+	}
+	for _, k := range obj.OwnEnumerableStringKeys() {
 		name := k.GoString()
 		if _, ok := allowed[name]; !ok {
 			continue
@@ -178,7 +194,7 @@ func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, al
 		if name == "transition" || name == "pose" {
 			continue
 		}
-		v, err := propsObj.Get(r, k, engine.ObjectValue(propsObj))
+		v, err := obj.Get(r, k, engine.ObjectValue(obj))
 		if err != nil {
 			return err
 		}
@@ -186,6 +202,23 @@ func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, al
 			if err := applySingleProp(r, el, name, v); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// applyOuterProps applies the subset of props in allowed (minus extraSkip) onto
+// the outermost wrapper element of a multi-effect chain.
+func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, allowed, extraSkip map[string]struct{}) error {
+	if propsObj == nil {
+		return nil
+	}
+	if err := applyOuterObjProps(r, el, propsObj, allowed, extraSkip); err != nil {
+		return err
+	}
+	if styleObj := propStyleObj(r, propsObj); styleObj != nil {
+		if err := applyOuterObjProps(r, el, styleObj, allowed, extraSkip); err != nil {
+			return err
 		}
 	}
 	if _, ok := allowed["transition"]; ok {
@@ -232,7 +265,7 @@ func parseImageFit(s string) ui.Fit {
 var alignTable = map[string]ui.Align{
 	"start": ui.Start, "flex-start": ui.Start, "left": ui.Start, "top": ui.Start,
 	"center": ui.Center,
-	"end": ui.End, "flex-end": ui.End, "right": ui.End, "bottom": ui.End,
+	"end":    ui.End, "flex-end": ui.End, "right": ui.End, "bottom": ui.End,
 	"stretch": ui.Stretch,
 	"between": ui.SpaceBetween, "space-between": ui.SpaceBetween,
 	"around": ui.SpaceAround, "space-around": ui.SpaceAround,
@@ -366,11 +399,11 @@ func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.Animation {
 }
 
 var ignoredProps = map[string]struct{}{
-	"children": {}, "key": {}, "motion": {}, "transition": {}, "contentTransition": {}, "pose": {},
+	"children": {}, "key": {}, "style": {}, "motion": {}, "transition": {}, "contentTransition": {}, "pose": {},
 	"effect": {}, "effects": {}, "glass": {}, "backdropBlur": {}, "zIndex": {},
 	"from": {}, "duration": {}, "offset": {}, "layout": {}, "checked": {}, "value": {}, "min": {}, "max": {}, "src": {},
 	"d": {}, "trim": {}, "stroke": {}, "strokeWidth": {}, "fillColor": {}, "pathScale": {},
-	"draw": {}, "pixelWidth": {}, "pixelHeight": {}, "pixels": {}, "shader": {}, "uniforms": {}, "fit": {},
+	"draw": {}, "pixelWidth": {}, "pixelHeight": {}, "pixels": {}, "shader": {}, "uniforms": {}, "fit": {}, "alt": {}, "className": {},
 	"x": {}, "y": {}, "zoom": {}, "rotation": {}, "originX": {}, "originY": {},
 }
 
@@ -388,6 +421,11 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 	r := vm.rt.Realm()
 	if err := applyPropsLoop(r, el, propsObj, true, skip); err != nil {
 		return err
+	}
+	if styleObj := propStyleObj(r, propsObj); styleObj != nil {
+		if err := applyPropsLoop(r, el, styleObj, false, skip); err != nil {
+			return err
+		}
 	}
 
 	if gv, ok := propVal(r, propsObj, engine.InternKey("glass")); ok && !gv.IsNullish() && !gv.IsFalse() {
@@ -425,12 +463,17 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 }
 
 func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipReserved bool, extraSkip map[string]struct{}) error {
+	var borderW float32
+	var borderCol ui.Color
+	hasBorderW, hasBorderCol := false, false
 	for _, k := range obj.OwnEnumerableStringKeys() {
 		name := k.GoString()
 		if skipReserved {
 			if _, skip := ignoredProps[name]; skip {
 				continue
 			}
+		} else if name == "zIndex" {
+			continue
 		}
 		if _, skip := extraSkip[name]; skip {
 			continue
@@ -439,14 +482,168 @@ func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipRese
 		if err != nil {
 			return err
 		}
-		if !v.IsNullish() {
-			if err := applySingleProp(r, el, name, v); err != nil {
-				return err
-			}
+		if v.IsNullish() {
+			continue
 		}
+		if name == "borderWidth" {
+			if n, ok := parseCSSPx(r, v); ok {
+				borderW, hasBorderW = n, true
+			}
+			continue
+		}
+		if name == "borderColor" {
+			if s, err := r.ToString(v); err == nil {
+				c, err := parseColor(s.GoString())
+				if err != nil {
+					return err
+				}
+				borderCol, hasBorderCol = c, true
+			}
+			continue
+		}
+		if err := applySingleProp(r, el, name, v); err != nil {
+			return err
+		}
+	}
+	if hasBorderW || hasBorderCol {
+		if !hasBorderW {
+			borderW = 1
+		}
+		el.Border(borderW, borderCol)
 	}
 	return nil
 }
+
+type inheritedTextStyle struct {
+	hasFontSize      bool
+	fontSize         float32
+	hasColor         bool
+	color            ui.Color
+	hasFont          bool
+	font             string
+	hasFontWeight    bool
+	fontWeight       int
+	hasBold          bool
+	bold             bool
+	hasItalic        bool
+	italic           bool
+	hasLetterSpacing bool
+	letterSpacing    float32
+	hasLineHeight    bool
+	lineHeight       float32
+	hasTextAlign     bool
+	textAlign        ui.Align
+}
+
+func (s inheritedTextStyle) apply(el ui.Element) {
+	if s.hasFontSize {
+		el.FontSize(s.fontSize)
+	}
+	if s.hasColor {
+		el.TextColor(s.color)
+	}
+	if s.hasFont {
+		el.Font(s.font)
+	}
+	if s.hasFontWeight {
+		el.FontWeight(s.fontWeight)
+	}
+	if s.hasBold && s.bold {
+		el.Bold()
+	}
+	if s.hasItalic && s.italic {
+		el.Italic()
+	}
+	if s.hasLetterSpacing {
+		el.LetterSpacing(s.letterSpacing)
+	}
+	if s.hasLineHeight {
+		el.LineHeight(s.lineHeight)
+	}
+	if s.hasTextAlign {
+		el.TextAlign(s.textAlign)
+	}
+}
+
+func overlayTextStyleFromObj(s *inheritedTextStyle, r *engine.Realm, obj *engine.Object) {
+	if obj == nil {
+		return
+	}
+	if v, ok := propVal(r, obj, keyFontSize); ok {
+		if n, ok := parseCSSPx(r, v); ok {
+			s.hasFontSize, s.fontSize = true, n
+		}
+	}
+	if str, ok := propString(r, obj, keyColor); ok {
+		if c, err := parseColor(str); err == nil {
+			s.hasColor, s.color = true, c
+		}
+	} else if str, ok := propString(r, obj, keyTextColor); ok {
+		if c, err := parseColor(str); err == nil {
+			s.hasColor, s.color = true, c
+		}
+	}
+	if str, ok := propString(r, obj, keyFontFamily); ok {
+		s.hasFont, s.font = true, str
+	} else if str, ok := propString(r, obj, keyFont); ok {
+		s.hasFont, s.font = true, str
+	}
+	if v, ok := propVal(r, obj, keyFontWeight); ok {
+		if w, ok := parseFontWeight(r, v); ok {
+			s.hasFontWeight, s.fontWeight = true, w
+		}
+	}
+	if b, ok := propBool(r, obj, keyBold); ok {
+		s.hasBold, s.bold = true, b
+	}
+	if b, ok := propBool(r, obj, keyItalic); ok {
+		s.hasItalic, s.italic = true, b
+	}
+	if str, ok := propString(r, obj, keyFontStyle); ok {
+		s.hasItalic, s.italic = true, strings.EqualFold(strings.TrimSpace(str), "italic")
+	}
+	if v, ok := propVal(r, obj, keyLetterSpacing); ok {
+		if n, ok := parseCSSPx(r, v); ok {
+			s.hasLetterSpacing, s.letterSpacing = true, n
+		}
+	}
+	if v, ok := propVal(r, obj, keyLineHeight); ok {
+		if n, ok := parseCSSPx(r, v); ok {
+			s.hasLineHeight, s.lineHeight = true, n
+		}
+	}
+	if str, ok := propString(r, obj, keyTextAlign); ok {
+		if a, ok := parseAlign(str); ok {
+			s.hasTextAlign, s.textAlign = true, a
+		}
+	}
+}
+
+func mergeInheritedTextStyle(base inheritedTextStyle, r *engine.Realm, propsObj *engine.Object) inheritedTextStyle {
+	if propsObj == nil {
+		return base
+	}
+	overlayTextStyleFromObj(&base, r, propsObj)
+	if styleObj := propStyleObj(r, propsObj); styleObj != nil {
+		overlayTextStyleFromObj(&base, r, styleObj)
+	}
+	return base
+}
+
+var (
+	keyFontSize      = engine.InternKey("fontSize")
+	keyColor         = engine.InternKey("color")
+	keyTextColor     = engine.InternKey("textColor")
+	keyFontFamily    = engine.InternKey("fontFamily")
+	keyFont          = engine.InternKey("font")
+	keyFontWeight    = engine.InternKey("fontWeight")
+	keyBold          = engine.InternKey("bold")
+	keyItalic        = engine.InternKey("italic")
+	keyFontStyle     = engine.InternKey("fontStyle")
+	keyLetterSpacing = engine.InternKey("letterSpacing")
+	keyLineHeight    = engine.InternKey("lineHeight")
+	keyTextAlign     = engine.InternKey("textAlign")
+)
 
 var (
 	flagProps = map[string]func(ui.Element) ui.Element{
@@ -454,25 +651,42 @@ var (
 		"absolute": ui.Element.Absolute, "clip": ui.Element.Clip,
 		"bold": ui.Element.Bold, "italic": ui.Element.Italic, "backfaceHidden": ui.Element.BackfaceHidden,
 	}
+	lengthProps = map[string]struct {
+		px  func(ui.Element, float32) ui.Element
+		pct func(ui.Element, float32) ui.Element
+	}{
+		"width":     {ui.Element.Width, ui.Element.WidthPercent},
+		"w":         {ui.Element.Width, ui.Element.WidthPercent},
+		"height":    {ui.Element.Height, ui.Element.HeightPercent},
+		"h":         {ui.Element.Height, ui.Element.HeightPercent},
+		"minWidth":  {ui.Element.MinWidth, ui.Element.MinWidthPercent},
+		"maxWidth":  {ui.Element.MaxWidth, ui.Element.MaxWidthPercent},
+		"minHeight": {ui.Element.MinHeight, ui.Element.MinHeightPercent},
+		"maxHeight": {ui.Element.MaxHeight, ui.Element.MaxHeightPercent},
+		"top":       {ui.Element.Top, ui.Element.TopPercent},
+		"right":     {ui.Element.Right, ui.Element.RightPercent},
+		"bottom":    {ui.Element.Bottom, ui.Element.BottomPercent},
+		"left":      {ui.Element.Left, ui.Element.LeftPercent},
+		"flexBasis": {ui.Element.Basis, ui.Element.BasisPercent},
+	}
 	floatProps = map[string]func(ui.Element, float32) ui.Element{
-		"width": ui.Element.Width, "w": ui.Element.Width,
-		"height": ui.Element.Height, "h": ui.Element.Height,
 		"widthPercent": ui.Element.WidthPercent, "heightPercent": ui.Element.HeightPercent,
-		"minWidth": ui.Element.MinWidth, "maxWidth": ui.Element.MaxWidth,
-		"minHeight": ui.Element.MinHeight, "maxHeight": ui.Element.MaxHeight,
-		"grow": ui.Element.Grow, "gap": ui.Element.Gap,
-		"top": ui.Element.Top, "right": ui.Element.Right, "bottom": ui.Element.Bottom, "left": ui.Element.Left,
+		"grow": ui.Element.Grow, "flex": ui.Element.Grow, "flexGrow": ui.Element.Grow,
+		"flexShrink": ui.Element.Shrink, "gap": ui.Element.Gap,
+		"paddingTop": ui.Element.PaddingTop, "paddingRight": ui.Element.PaddingRight,
+		"paddingBottom": ui.Element.PaddingBottom, "paddingLeft": ui.Element.PaddingLeft,
+		"marginTop": ui.Element.MarginTop, "marginRight": ui.Element.MarginRight,
+		"marginBottom": ui.Element.MarginBottom, "marginLeft": ui.Element.MarginLeft,
 		"opacity": ui.Element.Opacity, "blur": ui.Element.Blur,
 		"fontSize": ui.Element.FontSize, "letterSpacing": ui.Element.LetterSpacing, "lineHeight": ui.Element.LineHeight,
 		"translateZ": ui.Element.TranslateZ, "rotate": ui.Element.Rotate,
 		"rotateX": ui.Element.RotateX, "rotateY": ui.Element.RotateY, "perspective": ui.Element.Perspective,
 	}
-	intProps = map[string]func(ui.Element, int) ui.Element{
-		"fontWeight": ui.Element.FontWeight,
-	}
 	alignProps = map[string]func(ui.Element, ui.Align) ui.Element{
 		"align": ui.Element.AlignItems, "alignItems": ui.Element.AlignItems,
-		"alignSelf": ui.Element.AlignSelf, "justify": ui.Element.Justify, "textAlign": ui.Element.TextAlign,
+		"alignSelf": ui.Element.AlignSelf,
+		"justify":   ui.Element.Justify, "justifyContent": ui.Element.Justify,
+		"textAlign": ui.Element.TextAlign,
 	}
 	edgeProps = map[string]func(ui.Element, ...float32) ui.Element{
 		"padding": ui.Element.Padding, "p": ui.Element.Padding,
@@ -487,15 +701,202 @@ var (
 		"size": ui.Element.Size, "scale": ui.Element.Scale,
 	}
 	colorProps = map[string]func(ui.Element, ui.Color) ui.Element{
-		"background": ui.Element.Background, "bg": ui.Element.Background,
+		"background": ui.Element.Background, "bg": ui.Element.Background, "backgroundColor": ui.Element.Background,
 		"color": ui.Element.TextColor, "textColor": ui.Element.TextColor,
 	}
 )
 
+func parseCSSPx(r *engine.Realm, v engine.Value) (float32, bool) {
+	if v.IsNumber() {
+		if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
+			return float32(n), true
+		}
+		return 0, false
+	}
+	if v.IsString() {
+		s := strings.TrimSpace(v.AsString().GoString())
+		s = strings.TrimSuffix(s, "px")
+		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(f) {
+			return float32(f), true
+		}
+	}
+	return 0, false
+}
+
+func parseCSSLength(r *engine.Realm, v engine.Value) (val float32, isPct, ok bool) {
+	if v.IsString() {
+		s := strings.TrimSpace(v.AsString().GoString())
+		if strings.HasSuffix(s, "%") {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(s[:len(s)-1]), 64); err == nil && !math.IsNaN(f) {
+				return float32(f), true, true
+			}
+			return 0, false, false
+		}
+		s = strings.TrimSuffix(s, "px")
+		if f, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err == nil && !math.IsNaN(f) {
+			return float32(f), false, true
+		}
+		return 0, false, false
+	}
+	if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
+		return float32(n), false, true
+	}
+	return 0, false, false
+}
+
+func parseFontWeight(r *engine.Realm, v engine.Value) (int, bool) {
+	if v.IsString() {
+		s := strings.ToLower(strings.TrimSpace(v.AsString().GoString()))
+		switch s {
+		case "thin":
+			return 100, true
+		case "extralight":
+			return 200, true
+		case "light":
+			return 300, true
+		case "normal", "regular":
+			return 400, true
+		case "medium":
+			return 500, true
+		case "semibold":
+			return 600, true
+		case "bold":
+			return 700, true
+		case "extrabold":
+			return 800, true
+		case "black":
+			return 900, true
+		default:
+			if n, err := strconv.Atoi(s); err == nil && n > 0 {
+				return n, true
+			}
+			return 0, false
+		}
+	}
+	if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) && n > 0 {
+		return int(math.Round(n)), true
+	}
+	return 0, false
+}
+
+func applyCSSTransformString(el ui.Element, s string) {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.EqualFold(s, "none") {
+		return
+	}
+	for len(s) > 0 {
+		open := strings.IndexByte(s, '(')
+		if open < 0 {
+			break
+		}
+		closeIdx := strings.IndexByte(s[open+1:], ')')
+		if closeIdx < 0 {
+			break
+		}
+		name := strings.ToLower(strings.TrimSpace(s[:open]))
+		argStr := strings.TrimSpace(s[open+1 : open+1+closeIdx])
+		s = strings.TrimSpace(s[open+1+closeIdx+1:])
+
+		rawParts := strings.Split(argStr, ",")
+		parseNum := func(raw string) (float32, bool, bool) {
+			t := strings.TrimSpace(raw)
+			if strings.HasSuffix(t, "%") {
+				f, err := strconv.ParseFloat(strings.TrimSpace(t[:len(t)-1]), 64)
+				return float32(f), true, err == nil
+			}
+			for _, suf := range [...]string{"px", "deg", "rad", "turn"} {
+				if strings.HasSuffix(t, suf) {
+					f, err := strconv.ParseFloat(strings.TrimSpace(t[:len(t)-len(suf)]), 64)
+					if err != nil {
+						return 0, false, false
+					}
+					switch suf {
+					case "rad":
+						f = f * 180 / math.Pi
+					case "turn":
+						f = f * 360
+					}
+					return float32(f), false, true
+				}
+			}
+			f, err := strconv.ParseFloat(t, 64)
+			return float32(f), false, err == nil
+		}
+
+		v0, pct0, ok0 := float32(0), false, false
+		v1, pct1, ok1 := float32(0), false, false
+		if len(rawParts) >= 1 {
+			v0, pct0, ok0 = parseNum(rawParts[0])
+		}
+		if len(rawParts) >= 2 {
+			v1, pct1, ok1 = parseNum(rawParts[1])
+		}
+		if !ok0 {
+			continue
+		}
+		switch name {
+		case "translate":
+			if pct0 || pct1 {
+				el.TranslatePercent(v0, v1)
+			} else {
+				el.Translate(v0, v1)
+			}
+		case "translatex":
+			if pct0 {
+				el.TranslatePercent(v0, 0)
+			} else {
+				el.Translate(v0, 0)
+			}
+		case "translatey":
+			if pct0 {
+				el.TranslatePercent(0, v0)
+			} else {
+				el.Translate(0, v0)
+			}
+		case "translatez":
+			el.TranslateZ(v0)
+		case "scale":
+			if ok1 {
+				el.Scale(v0, v1)
+			} else {
+				el.Scale(v0, v0)
+			}
+		case "scalex":
+			el.Scale(v0, 1)
+		case "scaley":
+			el.Scale(1, v0)
+		case "rotate", "rotatez":
+			el.Rotate(v0)
+		case "rotatex":
+			el.RotateX(v0)
+		case "rotatey":
+			el.RotateY(v0)
+		case "skew":
+			el.Skew(v0, v1)
+		case "skewx":
+			el.Skew(v0, 0)
+		case "skewy":
+			el.Skew(0, v0)
+		case "perspective":
+			el.Perspective(v0)
+		}
+	}
+}
+
 func applySingleProp(r *engine.Realm, el ui.Element, name string, v engine.Value) error {
+	if lp, ok := lengthProps[name]; ok {
+		if n, isPct, valid := parseCSSLength(r, v); valid {
+			if isPct {
+				lp.pct(el, n)
+			} else {
+				lp.px(el, n)
+			}
+		}
+		return nil
+	}
 	if fn, ok := floatProps[name]; ok {
-		if n, err := r.ToNumber(v); err == nil {
-			fn(el, float32(n))
+		if n, ok := parseCSSPx(r, v); ok {
+			fn(el, n)
 		}
 		return nil
 	}
@@ -524,9 +925,20 @@ func applySingleProp(r *engine.Realm, el ui.Element, name string, v engine.Value
 		return nil
 	}
 	if fn, ok := edgeProps[name]; ok {
-		if nums, err := jsFloat32Slice(r, v); err == nil && len(nums) > 0 {
+		if v.IsString() {
+			fields := strings.Fields(v.AsString().GoString())
+			var nums []float32
+			for _, f := range fields {
+				if p, err := strconv.ParseFloat(strings.TrimSuffix(f, "px"), 64); err == nil && !math.IsNaN(p) {
+					nums = append(nums, float32(p))
+				}
+			}
+			if len(nums) > 0 {
+				fn(el, nums...)
+			}
+		} else if nums, err := jsFloat32Slice(r, v); err == nil && len(nums) > 0 {
 			fn(el, nums...)
-		} else if n, err := r.ToNumber(v); err == nil {
+		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
 			fn(el, float32(n))
 		}
 		return nil
@@ -540,19 +952,68 @@ func applySingleProp(r *engine.Realm, el ui.Element, name string, v engine.Value
 	if fn, ok := pairOrScalarProps[name]; ok {
 		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
 			fn(el, float32(nums[0]), float32(nums[1]))
-		} else if n, err := r.ToNumber(v); err == nil {
+		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
 			fn(el, float32(n), float32(n))
-		}
-		return nil
-	}
-	if fn, ok := intProps[name]; ok {
-		if n, err := r.ToNumber(v); err == nil {
-			fn(el, int(n))
 		}
 		return nil
 	}
 
 	switch name {
+	case "fontWeight":
+		if w, ok := parseFontWeight(r, v); ok {
+			el.FontWeight(w)
+		}
+	case "fontStyle":
+		if s, err := r.ToString(v); err == nil && strings.EqualFold(strings.TrimSpace(s.GoString()), "italic") {
+			el.Italic()
+		}
+	case "textDecoration":
+		if s, err := r.ToString(v); err == nil {
+			dec := strings.ToLower(s.GoString())
+			if strings.Contains(dec, "underline") {
+				el.Underline()
+			}
+			if strings.Contains(dec, "line-through") {
+				el.Strikethrough()
+			}
+		}
+	case "flexDirection":
+		if s, err := r.ToString(v); err == nil {
+			switch strings.ToLower(strings.TrimSpace(s.GoString())) {
+			case "row":
+				el.Row()
+			case "row-reverse":
+				el.Row().Reverse()
+			case "column":
+				el.Column()
+			case "column-reverse":
+				el.Column().Reverse()
+			}
+		}
+	case "flexWrap":
+		if s, err := r.ToString(v); err == nil {
+			switch strings.ToLower(strings.TrimSpace(s.GoString())) {
+			case "wrap":
+				el.Wrap()
+			case "wrap-reverse":
+				el.WrapReverse()
+			}
+		}
+	case "position":
+		if s, err := r.ToString(v); err == nil && strings.EqualFold(strings.TrimSpace(s.GoString()), "absolute") {
+			el.Absolute()
+		}
+	case "overflow":
+		if s, err := r.ToString(v); err == nil {
+			ov := strings.ToLower(strings.TrimSpace(s.GoString()))
+			if ov == "hidden" || ov == "clip" {
+				el.Clip()
+			}
+		}
+	case "transform":
+		if s, err := r.ToString(v); err == nil {
+			applyCSSTransformString(el, s.GoString())
+		}
 	case "gradient", "backgroundGradient":
 		if v.IsObject() {
 			g, err := parseLinearGradient(r, v.AsObject())
@@ -562,7 +1023,23 @@ func applySingleProp(r *engine.Realm, el ui.Element, name string, v engine.Value
 			el.LinearGradient(g)
 		}
 	case "border":
-		if v.IsObject() {
+		if v.IsString() {
+			// Parse CSS shorthand e.g. "2px solid red" or "1px solid #fff"
+			fields := strings.Fields(v.AsString().GoString())
+			if len(fields) >= 1 {
+				w := float32(1)
+				if f, err := strconv.ParseFloat(strings.TrimSuffix(fields[0], "px"), 64); err == nil {
+					w = float32(f)
+				}
+				var col ui.Color
+				if len(fields) >= 3 {
+					col, _ = parseColor(strings.Join(fields[2:], " "))
+				} else if len(fields) == 2 {
+					col, _ = parseColor(fields[1])
+				}
+				el.Border(w, col)
+			}
+		} else if v.IsObject() {
 			o := v.AsObject()
 			w, _ := propFloat(r, o, keyWidth)
 			c, err := parseColor(propStrOr(r, o, "color", ""))
@@ -609,12 +1086,12 @@ func applySingleProp(r *engine.Realm, el ui.Element, name string, v engine.Value
 			el.ZIndex(scaleUserZIndex(int(math.Round(n)), 0))
 		}
 	case "translateX":
-		if n, err := r.ToNumber(v); err == nil {
-			el.Translate(float32(n), 0)
+		if n, ok := parseCSSPx(r, v); ok {
+			el.Translate(n, 0)
 		}
 	case "translateY":
-		if n, err := r.ToNumber(v); err == nil {
-			el.Translate(0, float32(n))
+		if n, ok := parseCSSPx(r, v); ok {
+			el.Translate(0, n)
 		}
 	}
 	return nil

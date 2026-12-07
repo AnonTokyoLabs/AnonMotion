@@ -1,4 +1,4 @@
-import { defineComposition, useCurrentFrame, AbsoluteFill, Freeze, staticFile } from "anonmotion/core";
+import { Composition, useCurrentFrame, AbsoluteFill, Freeze, staticFile } from "anonmotion/core";
 import { Easing } from "anon:easing";
 import { interpolate, interpolateColors, spring, measureSpring, makeTransform, translateX, rotate } from "@anonmotion/animation";
 import { Column, Text, Path, Canvas } from "anonmotion/ui";
@@ -21,14 +21,8 @@ function SceneB() {
   return <AbsoluteFill bg="#0f172a"><Text fontSize={24} color="#38bdf8">Scene B</Text></AbsoluteFill>;
 }
 
-export default defineComposition({
-  id: "stdlib-test",
-  width: 640,
-  height: 360,
-  fps: 30,
-  durationInFrames: 90,
-  render() {
-    const f = useCurrentFrame();
+const Main = () => {
+  const f = useCurrentFrame();
 
     const eased = interpolate(f, [0, 30], [0, 100], { easing: Easing.out(Easing.cubic) });
     if (f === 0 && eased !== 0) throw new Error("eased(0) != 0");
@@ -104,7 +98,17 @@ export default defineComposition({
             ctx.fill();
           }}
         />
-      </AbsoluteFill>
-    );
-  },
-});
+    </AbsoluteFill>
+  );
+};
+
+export default () => (
+  <Composition
+    id="stdlib-test"
+    component={Main}
+    width={640}
+    height={360}
+    fps={30}
+    durationInFrames={90}
+  />
+);

@@ -61,18 +61,18 @@ func main() {
 }
 
 func usage() {
-	fmt.Print(`AnonMotion — Remotion-like video rendering engine powered by MyGo + MoeJS
+	fmt.Print(`AnonMotion — Programmable video rendering engine powered by MyGo + MoeJS
 
 Usage:
   anonmotion render  [flags] <entry.tsx>   Render composition to video (.mp4/.mov/.webm) or images (frames/%04d.png)
   anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
   anonmotion preview [flags] <entry.tsx>   Open native Studio preview window with hot reload
-  anonmotion list    <entry.tsx>           List compositions in a single file or defineProject() registry
+  anonmotion list    <entry.tsx>           List compositions in a single file or multi-composition entry
   anonmotion stdlib                        List built-in AnonMotion standard library modules & aliases
   anonmotion init    <dir>                 Scaffold an engineered multi-file AnonMotion video project
 
 Common flags:
-  -id ID          Select composition id from a defineProject([...]) entry file
+  -id ID          Select composition id from a multi-composition entry file
   -props JSON     Override composition defaultProps (e.g. '{"title":"Hello"}')
 
 Render flags:
@@ -103,7 +103,7 @@ Preview / Player flags:
 }
 
 func bindCommonFlags(fs *flag.FlagSet) (compID, propsRaw *string) {
-	return fs.String("id", "", "composition id when loading a defineProject() entry"),
+	return fs.String("id", "", "composition id when loading a multi-composition entry"),
 		fs.String("props", "", "JSON object overriding defaultProps")
 }
 
@@ -384,7 +384,7 @@ export function Intro({ title }: { title: string }) {
   );
 }
 `,
-		"src/index.tsx": `import { defineComposition, Layer, audio, useFrame } from "@anonmotion/core";
+		"src/index.tsx": `import { Composition, Layer, audio, useFrame, useAssets, type SoundHandle } from "@anonmotion/core";
 import { Column, Text } from "@anonmotion/ui";
 import { interpolate } from "@anonmotion/animation";
 import { TransitionSeries, linearTiming, fade } from "@anonmotion/transitions";
@@ -403,39 +403,42 @@ function Outro() {
   );
 }
 
-export default defineComposition({
-  id: "my-film",
-  width: 1920,
-  height: 1080,
-  fps: cues.fps,
-  durationInFrames: cues.durationInFrames,
-  scale: 2,
-  dark: true,
-  background: theme.bg,
-  defaultProps: { title: "Hello AnonMotion" },
-  setup(assets) {
-    return { bgm: buildSoundtrack(assets) };
-  },
-  render(props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return (
-      <Layer effects={[vignette({ amount: 0.3, radius: 0.55, softness: 0.6 })]}>
-        <TransitionSeries>
-          <TransitionSeries.Sequence durationInFrames={cues.introDuration}>
-            <Intro title={props.title} />
-          </TransitionSeries.Sequence>
-          <TransitionSeries.Transition
-            presentation={fade()}
-            timing={linearTiming({ durationInFrames: Math.abs(cues.outroOverlap) })}
-          />
-          <TransitionSeries.Sequence durationInFrames={cues.outroDuration}>
-            <Outro />
-          </TransitionSeries.Sequence>
-        </TransitionSeries>
-      </Layer>
-    );
-  },
-});
+export function MyFilm(props: { title: string }) {
+  const res = useAssets<{ bgm: SoundHandle }>();
+  audio(res.bgm, { volume: 0.9 });
+  return (
+    <Layer effects={[vignette({ amount: 0.3, radius: 0.55, softness: 0.6 })]}>
+      <TransitionSeries>
+        <TransitionSeries.Sequence durationInFrames={cues.introDuration}>
+          <Intro title={props.title} />
+        </TransitionSeries.Sequence>
+        <TransitionSeries.Transition
+          presentation={fade()}
+          timing={linearTiming({ durationInFrames: Math.abs(cues.outroOverlap) })}
+        />
+        <TransitionSeries.Sequence durationInFrames={cues.outroDuration}>
+          <Outro />
+        </TransitionSeries.Sequence>
+      </TransitionSeries>
+    </Layer>
+  );
+}
+
+export default () => (
+  <Composition
+    id="my-film"
+    component={MyFilm}
+    width={1920}
+    height={1080}
+    fps={cues.fps}
+    durationInFrames={cues.durationInFrames}
+    scale={2}
+    dark
+    background={theme.bg}
+    defaultProps={{ title: "Hello AnonMotion" }}
+    setup={(assets) => ({ bgm: buildSoundtrack(assets) })}
+  />
+);
 `,
 	}
 	for rel, content := range files {

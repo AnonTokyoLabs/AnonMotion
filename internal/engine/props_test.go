@@ -40,3 +40,28 @@ func TestCalculateMetadataAndSetupProps(t *testing.T) {
 	}
 	assertGoldenPNG(t, testdataPath("metadata", "golden.png"), img, 3, 0.002)
 }
+
+func TestParseCSSNamedColors(t *testing.T) {
+	cases := []struct {
+		in      string
+		r, g, b uint8
+	}{
+		{"white", 255, 255, 255},
+		{"BLACK", 0, 0, 0},
+		{"rebeccapurple", 102, 51, 153},
+		{"cornflowerblue", 100, 149, 237},
+	}
+	for _, tc := range cases {
+		c, err := parseColor(tc.in)
+		if err != nil {
+			t.Fatalf("parseColor(%q): %v", tc.in, err)
+		}
+		s := c.SRGB()
+		if s.R != tc.r || s.G != tc.g || s.B != tc.b || s.A != 255 {
+			t.Fatalf("parseColor(%q) = %v, want (%d,%d,%d,255)", tc.in, s, tc.r, tc.g, tc.b)
+		}
+	}
+	if _, err := parseColor("not-a-color"); err == nil {
+		t.Fatalf("expected error for invalid color name")
+	}
+}

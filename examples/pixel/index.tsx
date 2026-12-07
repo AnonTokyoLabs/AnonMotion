@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { PixelCanvas } from "@anonmotion/ui";
 import {
   shader,
@@ -199,22 +199,22 @@ function PixelQuestFilm() {
   );
 }
 
-export const pixelComp = defineComposition({
-  id: "pixel",
-  width: 1920,
-  height: 1080,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 2,
-  dark: true,
-  background: "#000000",
-  setup(assets) {
-    return { bgm: buildPixelAudio(assets) };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <PixelQuestFilm />;
-  },
-});
+export function Pixel(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <PixelQuestFilm />;
+}
 
-export default pixelComp;
+export default () => (
+  <Composition
+    id="pixel"
+    component={Pixel}
+    width={1920}
+    height={1080}
+    fps={FPS}
+    durationInFrames={300}
+    scale={2}
+    dark={true}
+    background="#000000"
+    setup={(assets) => ({ bgm: buildPixelAudio(assets) })}
+  />
+);

@@ -1,5 +1,5 @@
 // Command player-demo demonstrates embedding AnonMotion's native GPU Player
-// component (modeled after @remotion/player) inside a custom MyGo desktop app,
+// component inside a custom MyGo desktop app,
 // complete with live SetInputProps reactivity, imperative PlayerRef controls,
 // inFrame/outFrame trimming, and real-time event listeners.
 //
@@ -69,7 +69,7 @@ func main() {
 	}
 
 	title := "AnonMotion Player"
-	subtitle := "Live native GPU @remotion/player"
+	subtitle := "Live native GPU Player"
 	trimActive := false
 	splitPos := float32(820)
 

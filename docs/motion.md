@@ -70,7 +70,7 @@ import { spring, springIn, measureSpring } from "@anonmotion/animation";
 // Perceptual preset (uses current useFrame().exact automatically)
 const pop = spring({ preset: "bouncy" }); // "smooth" | "snappy" | "bouncy"
 
-// Physical spring with explicit frame and Remotion-compatible config
+// Physical spring with explicit frame and physics config
 const s = spring({
   frame: f.exact - 10,
   fps: f.fps,
@@ -276,18 +276,20 @@ AnonMotion supports both composition-wide and per-element motion blur:
 
 ### Composition-wide shutter blur
 
-Set `motionBlur` on `defineComposition`:
+Set `motionBlur` on `<Composition />`:
 
 ```tsx
-export default defineComposition({
-  id: "fast-pan",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 90,
-  motionBlur: { samples: 6, shutter: 180 },
-  render() { ... },
-});
+export default () => (
+  <Composition
+    id="fast-pan"
+    component={FastPanScene}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={90}
+    motionBlur={{ samples: 6, shutter: 180 }}
+  />
+);
 ```
 
 Each frame averages `samples` sub-frames spread across `shutter` degrees

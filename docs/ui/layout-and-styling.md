@@ -28,6 +28,39 @@ import { Column, Row, Box, Spacer, Text } from "@anonmotion/ui";
 | `<Spacer>` | Flexible empty space that pushes siblings apart in a `Row` or `Column`. |
 | `<Text>` | Shaped typography with font weights, stroke, shadow, and `contentTransition` morph/numeric animations. |
 
+## HTML tags and `style={{ ... }}` objects
+
+In addition to `@anonmotion/ui` primitives and direct props, AnonMotion supports
+basic HTML elements and CSS-style `style={{ ... }}` objects natively on the GPU:
+
+```tsx
+<AbsoluteFill style={{ backgroundColor: "white", padding: 24 }}>
+  <div style={{ display: "flex", gap: 16, alignItems: "center" }}>
+    <div style={{ width: 80, height: 80, backgroundColor: "crimson", borderRadius: 12 }} />
+    <img src={staticFile("logo.png")} style={{ width: 80, height: 80, objectFit: "contain" }} />
+  </div>
+  <div style={{ marginTop: 20, color: "darkgreen" }}>
+    <h1>Heading</h1>
+    <p>
+      Inline <strong>bold</strong> and <span>styled</span> text
+    </p>
+  </div>
+</AbsoluteFill>
+```
+
+- **HTML tags**: container tags (`div`, `section`, `main`, `article`, `header`,
+  `footer`, `nav`, `aside`), text tags (`span`, `p`, `h1`–`h6`, `strong`, `b`,
+  `em`, `i`, `label`, `code`, `pre`, `br`), and `img` (equivalent to
+  `<Image>` / `<Img>`).
+- **`style={{ ... }}` objects**: accepted on every native and HTML element
+  alongside or instead of direct props, including CSS aliases such as
+  `backgroundColor`, `borderRadius`, `flexDirection`, `justifyContent`,
+  `alignItems`, `marginTop` / `paddingLeft`, `position: "absolute"`,
+  `overflow: "hidden"`, `objectFit`, and `transform: "scale(1) rotate(12deg)"`.
+- **Inherited text styles**: `fontSize`, `color`, `fontWeight`, `fontFamily`,
+  and `fontStyle` set on a parent container (`<AbsoluteFill>`, `<div>`, etc.)
+  flow down to nested text nodes and `<Text>` / `<span>` / `<p>` / `<h1>`–`<h6>`.
+
 ### Sizing and flex props
 
 Dimensions are expressed in **DIPs** (composition `width / scale` by
@@ -61,7 +94,7 @@ Dimensions are expressed in **DIPs** (composition `width / scale` by
 
 | Prop | Type | Description |
 |---|---|---|
-| `background` / `bg` | `string` | Fill color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`, `rgba(...)`). |
+| `background` / `bg` / `backgroundColor` | `string` | Fill color (`#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb(...)`, `rgba(...)`, `oklch(...)`, `transparent`, or any standard CSS named color such as `"white"`, `"crimson"`, `"rebeccapurple"`). |
 | `gradient` | `{ from: string; to: string; angle?: number; oklab?: boolean }` | Linear gradient background (supports perceptually uniform Oklab blending). |
 | `opacity` | `number` | Element opacity (`0..1`). |
 | `radius` | `number \| number[]` | Corner radius (uniform or per-corner `[tl, tr, br, bl]`). |

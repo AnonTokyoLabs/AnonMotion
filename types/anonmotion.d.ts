@@ -77,19 +77,31 @@ declare module "anonmotion" {
 
   export interface StyleProps {
     fill?: boolean; fillWidth?: boolean; fillHeight?: boolean;
-    width?: number; height?: number; widthPercent?: number; heightPercent?: number;
-    minWidth?: number; maxWidth?: number; minHeight?: number; maxHeight?: number;
-    size?: number | [number, number]; grow?: number; gap?: number;
-    align?: Align; alignItems?: Align; alignSelf?: Align; justify?: Align;
-    padding?: number | number[]; margin?: number | number[];
-    absolute?: boolean; top?: number; right?: number; bottom?: number; left?: number; zIndex?: number; clip?: boolean;
-    background?: string; bg?: string; gradient?: { from: string; to: string; angle?: number; oklab?: boolean };
-    opacity?: number; radius?: number | number[]; border?: { width: number; color: string };
+    width?: number | string; height?: number | string; widthPercent?: number; heightPercent?: number;
+    minWidth?: number | string; maxWidth?: number | string; minHeight?: number | string; maxHeight?: number | string;
+    size?: number | [number, number]; grow?: number; flex?: number; flexGrow?: number; flexShrink?: number; flexBasis?: number | string;
+    flexDirection?: "row" | "row-reverse" | "column" | "column-reverse";
+    flexWrap?: "nowrap" | "wrap" | "wrap-reverse";
+    display?: "flex" | "inline-flex" | "block" | "inline" | "none";
+    gap?: number | string;
+    align?: Align; alignItems?: Align; alignSelf?: Align; justify?: Align; justifyContent?: Align;
+    padding?: number | string | number[]; paddingTop?: number | string; paddingRight?: number | string; paddingBottom?: number | string; paddingLeft?: number | string;
+    margin?: number | string | number[]; marginTop?: number | string; marginRight?: number | string; marginBottom?: number | string; marginLeft?: number | string;
+    absolute?: boolean; position?: "relative" | "absolute";
+    top?: number | string; right?: number | string; bottom?: number | string; left?: number | string;
+    zIndex?: number; clip?: boolean; overflow?: "visible" | "hidden" | "clip";
+    background?: string; bg?: string; backgroundColor?: string;
+    gradient?: { from: string; to: string; angle?: number; oklab?: boolean };
+    opacity?: number; radius?: number | number[]; borderRadius?: number | string | number[];
+    border?: string | { width: number; color: string }; borderWidth?: number | string; borderColor?: string;
     shadow?: { x?: number; y?: number; blur?: number; spread?: number; color: string }; blur?: number;
-    fontSize?: number; bold?: boolean; fontWeight?: number; font?: string; fontFamily?: string; italic?: boolean;
-    color?: string; textColor?: string; letterSpacing?: number; lineHeight?: number; textAlign?: Align;
+    fontSize?: number | string; bold?: boolean; fontWeight?: number | string; font?: string; fontFamily?: string;
+    italic?: boolean; fontStyle?: "normal" | "italic"; textDecoration?: string;
+    color?: string; textColor?: string; letterSpacing?: number | string; lineHeight?: number | string; textAlign?: Align;
     textStroke?: { width: number; color: string }; textShadow?: { x?: number; y?: number; blur?: number; color: string };
-    translate?: [number, number]; translateX?: number; translateY?: number; translateZ?: number;
+    objectFit?: ObjectFit;
+    transform?: string;
+    translate?: [number, number]; translateX?: number | string; translateY?: number | string; translateZ?: number;
     translatePercent?: [number, number]; scale?: number | [number, number];
     rotate?: number; rotateX?: number; rotateY?: number; skew?: [number, number];
     perspective?: number; transformOrigin?: [number, number]; backfaceHidden?: boolean;
@@ -110,7 +122,7 @@ declare module "anonmotion" {
   };
   export interface GlassSpec { style?: "regular" | "clear"; tint?: string; clarity?: number; }
   export interface BaseElementProps extends StyleProps {
-    key?: string | number; children?: any;
+    key?: string | number; children?: any; style?: StyleProps;
     transition?: TransitionOptions; contentTransition?: ContentTransitionOptions; pose?: PoseOptions;
     effect?: EffectSpec | false | null; effects?: (EffectSpec | false | null | undefined)[];
     glass?: boolean | GlassSpec; backdropBlur?: number;
@@ -209,22 +221,25 @@ declare module "anonmotion" {
     durationInFrames?: number; frames?: number; width?: number; height?: number; fps?: number;
     scale?: number; dark?: boolean; background?: string; transparent?: boolean; locale?: string; props?: Partial<P>;
   }
-  export interface CompositionDefinition<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>
+  export interface CompositionProps<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>
     extends Omit<MetadataResult<P>, "frames" | "props"> {
-    id?: string; motionBlur?: { samples: number; shutter?: number }; defaultProps?: P;
+    id: string;
+    component: (props: P, assets: A) => any;
+    motionBlur?: { samples: number; shutter?: number };
+    defaultProps?: P;
     calculateMetadata?: (opts: { props: P; defaultProps: P; assets: AssetsLoader }) => MetadataResult<P> | void;
     setup?: (assets: AssetsLoader, props: P) => A;
-    render: (props: P, assets: A) => any;
   }
 
-  export function defineComposition<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>(def: CompositionDefinition<P, A>): CompositionDefinition<P, A>;
-  export function defineProject(compositions: CompositionDefinition<any, any>[]): { $$amProject: true; compositions: CompositionDefinition<any, any>[] };
+  export function Composition<P extends Record<string, any> = Record<string, any>, A extends Record<string, any> = Record<string, any>>(props: CompositionProps<P, A>): any;
+  export function Folder(props: { name: string; children?: any }): any;
   export function stepFrame(frame: number, step: number): number;
   export function projectIso(x: number, y: number, z: number, tileW?: number, tileH?: number): [number, number];
   export function morphPolygon(polyA: [number, number][], polyB: [number, number][], t: number, samples?: number): [number, number][];
   export function useFrame(): FrameInfo;
   export function useCurrentFrame(): number;
   export function useVideoConfig(): VideoConfig;
+  export function useAssets<A extends Record<string, any> = Record<string, any>>(): A;
   export function interpolate(value: number, inputRange: number[], outputRange: number[], options?: { easing?: EasingName; ease?: EasingName; extrapolate?: Extrapolate; extrapolateLeft?: Extrapolate; extrapolateRight?: Extrapolate }): number;
   export function interpolateColor(value: number, inputRange: number[], outputColors: string[], options?: { easing?: EasingName; ease?: EasingName; oklab?: boolean }): string;
   export const interpolateColors: typeof interpolateColor;
@@ -241,8 +256,8 @@ declare module "anonmotion" {
     trimBefore?: number; trimAfter?: number; startFrom?: number; endAt?: number;
     startMs?: number; startSeconds?: number; endSeconds?: number; playbackRate?: number; loop?: boolean;
   }
-  export function audio(sound: SoundHandle | null | undefined, options?: AudioPlayOptions): void;
-  export function Audio(props: AudioPlayOptions & { src: SoundHandle | null | undefined }): any;
+  export function audio(sound: SoundHandle | string | null | undefined, options?: AudioPlayOptions): void;
+  export function Audio(props: AudioPlayOptions & { src: SoundHandle | string | null | undefined }): any;
   export function random(seed?: string | number): number;
   export function rasterizeGlyph(ch: string, size?: number, font?: string, threshold?: number): { w: number; h: number; adv: number; minY: number; maxY: number; m: Uint8Array };
   export function framesFromSeconds(seconds: number): number;
@@ -282,8 +297,9 @@ declare module "anonmotion" {
   export const Switch: FC<BaseElementProps & { checked?: boolean }>;
   export const Slider: FC<BaseElementProps & { value?: number; min?: number; max?: number }>;
   export const Progress: FC<BaseElementProps & { value?: number }>;
-  export const Image: FC<BaseElementProps & { src: ImageHandle; fit?: ObjectFit }>;
-  export const Video: FC<BaseElementProps & AudioPlayOptions & { src: VideoHandle; frame?: number; fit?: ObjectFit }>;
+  export const Image: FC<BaseElementProps & { src: ImageHandle | string; fit?: ObjectFit; alt?: string }>;
+  export const Img: typeof Image;
+  export const Video: FC<BaseElementProps & AudioPlayOptions & { src: VideoHandle | string; frame?: number; fit?: ObjectFit }>;
   export const Path: FC<BaseElementProps & { d: string; trim?: number | [number, number]; stroke?: string; strokeWidth?: number; fillColor?: string; pathScale?: number }>;
   export { shader, comptime } from "anonmotion/shader";
 }
@@ -291,9 +307,9 @@ declare module "anonmotion" {
 declare module "anonmotion/core" {
   export {
     Fragment, Sequence, Series, Loop, Layer, AbsoluteFill, Freeze, Camera,
-    defineComposition, defineProject, useFrame, useCurrentFrame, useVideoConfig, audio, Audio, random, staticFile,
+    Composition, Folder, useFrame, useCurrentFrame, useVideoConfig, useAssets, audio, Audio, random, staticFile,
     type AudioPlayOptions, type MetadataResult, type AssetsLoader, type TrackBuilder,
-    type SoundHandle, type ImageHandle, type VideoHandle, type ShaderHandle, type FrameInfo, type VideoConfig, type CompositionDefinition,
+    type SoundHandle, type ImageHandle, type VideoHandle, type ShaderHandle, type FrameInfo, type VideoConfig, type CompositionProps,
   } from "anonmotion";
 }
 declare module "anon:core" { export * from "anonmotion/core"; }
@@ -318,7 +334,7 @@ declare module "anonmotion/animation" {
 declare module "anon:animation" { export * from "anonmotion/animation"; }
 
 declare module "anonmotion/ui" {
-  export { Column, Row, Box, Text, Spacer, Image, Video, Audio, Path, Canvas, PixelCanvas, ShaderFill, Switch, Slider, Progress, Badge, Button, PrimaryButton } from "anonmotion";
+  export { Column, Row, Box, Text, Spacer, Image, Img, Video, Audio, Path, Canvas, PixelCanvas, ShaderFill, Switch, Slider, Progress, Badge, Button, PrimaryButton } from "anonmotion";
 }
 declare module "anon:ui" { export * from "anonmotion/ui"; }
 
@@ -663,7 +679,7 @@ declare module "@anonmotion/gif" {
   import type { GifHandle, BaseElementProps } from "anonmotion";
   export type { GifHandle };
   export interface GifProps extends BaseElementProps {
-    src: GifHandle; fit?: "contain" | "cover" | "fill" | "none" | "scaleDown";
+    src: GifHandle | string; fit?: "contain" | "cover" | "fill" | "none" | "scaleDown";
     loop?: boolean; playbackRate?: number; startFrom?: number; frame?: number; gifFrame?: number;
   }
   export function Gif(props: GifProps): any;

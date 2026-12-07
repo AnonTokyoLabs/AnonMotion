@@ -50,7 +50,8 @@ CGO_ENABLED=0 go test -count=1 ./...
 | Test file | Coverage |
 |---|---|
 | `engine_test.go` | Composition loading, lifecycle, `calculateMetadata`, `setup`, frame rendering. |
-| `loader_test.go` | ES module linking, JSON imports, `defineProject` pruning, error reporting. |
+| `loader_test.go` | ES module linking, JSON imports, multi-composition pruning, error reporting. |
+| `composition_api_test.go` | `<Composition />`, `<Folder>`, pure component exports, `useAssets()`, HTML tags & `style={{ ... }}`, string `src={staticFile(...)}`. |
 | `mount_test.go` | Stacking order, `zIndex`, `<Layer>` / `<Sequence>` overlay rules, `effects` on positioned elements. |
 | `props_test.go` | Styles, transforms, live `SetProps()` reactivity, `defaultProps` merging. |
 | `motion_test.go` | `motion={(el) => ...}` timelines, keyframes, stale-handle protection. |

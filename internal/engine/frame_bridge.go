@@ -7,11 +7,11 @@ import (
 	"math"
 	"time"
 
+	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 )
 
 // Pre-interned property keys shared across all moejs realms.
@@ -73,12 +73,14 @@ var (
 	keyStrokeWidth      = engine.InternKey("strokeWidth")
 	keyFillColor        = engine.InternKey("fillColor")
 	keyPathScale        = engine.InternKey("pathScale")
+	keyStyle            = engine.InternKey("style")
 )
 
 func (vm *workerVM) hostBridge() map[string]any {
 	return map[string]any{
 		"useFrame":               moejs.NativeFunc(vm.jsUseFrame),
 		"useVideoConfig":         moejs.NativeFunc(vm.jsUseVideoConfig),
+		"useAssets":              moejs.NativeFunc(vm.jsUseAssets),
 		"interpolate":            moejs.NativeFunc(vm.jsInterpolate),
 		"interpolateColor":       moejs.NativeFunc(vm.jsInterpolateColor),
 		"spring":                 moejs.NativeFunc(vm.jsSpring),
@@ -93,6 +95,13 @@ func (vm *workerVM) hostBridge() map[string]any {
 		"visualizeAudio":         moejs.NativeFunc(vm.jsVisualizeAudio),
 		"visualizeAudioWaveform": moejs.NativeFunc(vm.jsVisualizeAudioWaveform),
 	}
+}
+
+func (vm *workerVM) jsUseAssets(r *engine.Realm, _ engine.Value, _ []engine.Value) (engine.Value, error) {
+	if vm.assetsVal.IsNullish() {
+		return engine.ObjectValue(r.NewObject()), nil
+	}
+	return vm.assetsVal, nil
 }
 
 func (vm *workerVM) jsMeasureText(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
@@ -294,21 +303,46 @@ func (vm *workerVM) jsSpringIn(r *engine.Realm, _ engine.Value, args []engine.Va
 }
 
 func (vm *workerVM) jsAudio(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
-	f, ok := vm.currentFrame()
-	if !ok {
-		return moejs.Undefined(), errors.New("audio() can only be called inside render()")
-	}
 	soundArg := moejs.Arg(args, 0)
 	if soundArg.IsNullish() {
 		return moejs.Undefined(), nil
 	}
-	id, ok := extractAssetID(r, soundArg, "sound")
+	var id int64
+	if soundArg.IsString() {
+		pathStr := soundArg.AsString().GoString()
+		if pathStr == "" {
+			return moejs.Undefined(), nil
+		}
+		var err error
+		if id, err = vm.eng.assets.LoadSoundCached(pathStr); err != nil {
+			return moejs.Undefined(), err
+		}
+	} else {
+		var ok bool
+		id, ok = extractAssetID(r, soundArg, "sound")
+		if !ok {
+			return moejs.Undefined(), errors.New("audio() expects a sound handle or file path/URL")
+		}
+	}
+	var optsObj *engine.Object
+	var optsVal engine.Value
+	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
+		optsObj, optsVal = oVal.AsObject(), oVal
+	}
+	if err := vm.emitAudioCue(r, id, optsObj, optsVal); err != nil {
+		return moejs.Undefined(), err
+	}
+	return moejs.Undefined(), nil
+}
+
+func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oVal engine.Value) error {
+	f, ok := vm.currentFrame()
 	if !ok {
-		return moejs.Undefined(), errors.New("audio() expects a sound handle returned by setup(assets)")
+		return errors.New("audio() can only be called inside render()")
 	}
 	s, ok := vm.eng.assets.Sound(id)
 	if !ok {
-		return moejs.Undefined(), fmt.Errorf("audio(): unknown sound handle %d", id)
+		return fmt.Errorf("audio(): unknown sound handle %d", id)
 	}
 
 	fps := f.FPS
@@ -317,16 +351,15 @@ func (vm *workerVM) jsAudio(r *engine.Realm, _ engine.Value, args []engine.Value
 	}
 	vol, startSec, endSec, playbackRate, loop := 1.0, 0.0, 0.0, 1.0, false
 
-	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
-		o := oVal.AsObject()
+	if o != nil {
 		if propBoolOr(r, o, "muted", false) {
-			return moejs.Undefined(), nil
+			return nil
 		}
 		if vVal, ok := propVal(r, o, keyVolume); ok {
 			if engine.IsCallable(vVal) {
 				res, err := vm.rt.CallFunction(vVal, oVal, moejs.Int(int64(f.Index)))
 				if err != nil {
-					return moejs.Undefined(), fmt.Errorf("audio() volume callback: %w", err)
+					return fmt.Errorf("audio() volume callback: %w", err)
 				}
 				vVal = res
 			}
@@ -362,16 +395,16 @@ func (vm *workerVM) jsAudio(r *engine.Realm, _ engine.Value, args []engine.Value
 			soundID: id, origin: vm.rootFrameIdx - f.Index,
 			startSec: startSec, endSec: endSec, playbackRate: playbackRate, volume: vol, loop: loop,
 		})
-		return moejs.Undefined(), nil
+		return nil
 	}
 	f.Audio(s, render.AudioOptions{
 		Volume: vol, Start: time.Duration(startSec * float64(time.Second)), Loop: loop,
 	})
-	return moejs.Undefined(), nil
+	return nil
 }
 
 // jsRandom implements a deterministic seeded PRNG (FNV-1a -> SplitMix64) in [0, 1),
-// inspired by Remotion's random(seed), ensuring parallel workers stay identical.
+// ensuring parallel workers stay identical.
 func (vm *workerVM) jsRandom(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
 	seedArg := moejs.Arg(args, 0)
 	h := fnv.New64a()

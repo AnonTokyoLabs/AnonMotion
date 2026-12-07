@@ -13,7 +13,7 @@ lifted into GPU uniforms — the shader compiles **once** and only updates
 uniform values each frame:
 
 ```tsx
-import { defineComposition, useFrame } from "@anonmotion/core";
+import { useFrame } from "@anonmotion/core";
 import { ShaderFill } from "@anonmotion/ui";
 import { shader, vec3, vec4, sin, length, smoothstep } from "@anonmotion/shader";
 

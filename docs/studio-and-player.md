@@ -13,7 +13,7 @@ AnonMotion provides three ways to preview and embed interactive playback:
 
 ## AnonMotion Studio (`anonmotion preview`)
 
-Launch Studio on any composition or `defineProject([...])` file:
+Launch Studio on any single- or multi-composition entry file:
 
 ```sh
 anonmotion preview examples/promo.tsx
@@ -37,11 +37,11 @@ changes on disk:
 
 ### Multi-composition switching
 
-When opening a `defineProject([...])` entry file with more than one
-composition, Studio replaces the static title in the header with a dropdown
-selector listing every composition ID. Selecting another composition loads it
-immediately and updates the window title and metadata badges (`WxH`, `fps`,
-`frames`).
+When opening a multi-composition entry file (`<Composition />` / `<Folder>`)
+with more than one composition, Studio replaces the static title in the header
+with a dropdown selector listing every composition ID. Selecting another
+composition loads it immediately and updates the window title and metadata
+badges (`WxH`, `fps`, `frames`).
 
 ### Keyboard shortcuts and transport controls
 

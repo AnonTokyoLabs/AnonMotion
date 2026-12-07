@@ -26,8 +26,14 @@ type GifClip = ammedia.GifClip
 
 var registeredFonts sync.Map
 
-// AssetRegistry holds preloaded, immutable media assets (sounds, bitmaps, custom
-// Kage GPU shaders, and SVG paths) created during setup() and shared safely across
+type cachedAssetID struct {
+	once sync.Once
+	id   int64
+	err  error
+}
+
+// AssetRegistry holds preloaded or lazily cached, immutable media assets
+// (sounds, bitmaps, custom Kage GPU shaders, and SVG paths) shared safely across
 // all render workers.
 type AssetRegistry struct {
 	rootDir string
@@ -42,6 +48,11 @@ type AssetRegistry struct {
 	videos       map[int64]*VideoClip
 	shaders      map[int64]*shader.Shader
 	paths        map[string]*ui.Path
+
+	imageCache sync.Map // map[string]*cachedAssetID
+	soundCache sync.Map // map[string]*cachedAssetID
+	gifCache   sync.Map // map[string]*cachedAssetID
+	videoCache sync.Map // map[string]*cachedAssetID
 }
 
 // WarmImages pre-generates image mipmaps synchronously before multi-worker rendering.
@@ -121,6 +132,62 @@ func (a *AssetRegistry) resolveFile(pathOrURL, fallbackExt string) (string, erro
 		return ammedia.FetchRemoteToCache(pathOrURL, fallbackExt)
 	}
 	return a.resolvePath(pathOrURL), nil
+}
+
+func (a *AssetRegistry) loadCached(cache *sync.Map, key string, fn func() (int64, error)) (int64, error) {
+	actual, _ := cache.LoadOrStore(key, &cachedAssetID{})
+	entry := actual.(*cachedAssetID)
+	entry.once.Do(func() {
+		entry.id, entry.err = fn()
+	})
+	return entry.id, entry.err
+}
+
+// LoadSoundCached decodes and caches an audio file by path/URL safely across workers.
+func (a *AssetRegistry) LoadSoundCached(path string) (int64, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	return a.loadCached(&a.soundCache, key, func() (int64, error) {
+		return a.LoadSound(path)
+	})
+}
+
+// LoadImageCached decodes and caches an image file by path/URL safely across workers.
+func (a *AssetRegistry) LoadImageCached(path string) (int64, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	return a.loadCached(&a.imageCache, key, func() (int64, error) {
+		return a.LoadImage(path)
+	})
+}
+
+// LoadGifCached decodes and caches a GIF/WebP animation by path/URL safely across workers.
+func (a *AssetRegistry) LoadGifCached(path string) (int64, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	return a.loadCached(&a.gifCache, key, func() (int64, error) {
+		id, _, err := a.LoadGif(path)
+		return id, err
+	})
+}
+
+// LoadVideoCached opens and caches a video file by path/URL + options safely across workers.
+func (a *AssetRegistry) LoadVideoCached(path string, opts VideoOptions) (int64, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	cacheKey := fmt.Sprintf("%s|%.4f|%dx%d|%dx%d|%v|%v", key, opts.FPS, opts.Width, opts.Height, opts.MaxWidth, opts.MaxHeight, opts.NoAudio, opts.Crop)
+	return a.loadCached(&a.videoCache, cacheKey, func() (int64, error) {
+		id, _, err := a.LoadVideo(path, opts)
+		return id, err
+	})
 }
 
 // LoadSound decodes a WAV/MP3/etc. audio file (local path or HTTP/HTTPS URL)

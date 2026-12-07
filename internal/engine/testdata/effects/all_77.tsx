@@ -1,4 +1,4 @@
-import { defineComposition } from "@anonmotion/core";
+import { Composition } from "@anonmotion/core";
 import { Box } from "@anonmotion/ui";
 import * as fx from "@anonmotion/effects";
 import { blur as subBlur } from "@anonmotion/effects/blur";
@@ -102,49 +102,51 @@ if (ALL_EFFECTS.length !== 77) {
   throw new Error("expected 77 effects, got " + ALL_EFFECTS.length);
 }
 
-export default defineComposition({
-  id: "all-effects-compile-test",
-  width: 128,
-  height: 128,
-  fps: 30,
-  durationInFrames: 1,
-  setup(assets) {
-    for (let i = 0; i < ALL_EFFECTS.length; i++) {
-      const e = ALL_EFFECTS[i];
-      try {
+const Main = () => (
+  <Box
+    fill
+    background="#38bdf8"
+    effects={[
+      subBlur({ radius: 6 }),
+      subPixelate({ blockSize: 8 }),
+      fx.chromaticAberration({ intensity: 4 }),
+      subVignette({ amount: 0.55 }),
+    ]}
+  />
+);
+
+export default () => (
+  <Composition
+    id="all-effects-compile-test"
+    component={Main}
+    width={128}
+    height={128}
+    fps={30}
+    durationInFrames={1}
+    setup={(assets) => {
+      for (let i = 0; i < ALL_EFFECTS.length; i++) {
+        const e = ALL_EFFECTS[i];
+        try {
+          assets.shader(e.kage);
+        } catch (err) {
+          throw new Error("Effect #" + i + " (" + e.name + ") failed Kage compile: " + err);
+        }
+      }
+      const variants: [string, fx.EffectDescriptor | null, string][] = [
+        ["lensBlur(samples=36)", fx.lensBlur({ radius: 12, samples: 36 }), "i < 36"],
+        ["zoomBlur(samples=16)", fx.zoomBlur({ strength: 0.15, samples: 16 }), "i < 16"],
+        ["longShadows(steps=16)", fx.longShadows({ length: 30, steps: 16 }), "i <= 16"],
+        ["lightTrail(steps=20)", fx.lightTrail({ length: 24, steps: 20 }), "i <= 20"],
+        ["rainFall(layers=5)", fx.rainFall({ time: 0.8, layers: 5 }), "i < 5"],
+        ["snowFall(layers=99->6)", fx.snowFall({ time: 0.8, layers: 99 }), "i < 6"],
+      ];
+      for (const [label, e, wantBound] of variants) {
+        if (!e || e.kage.indexOf(wantBound) < 0) {
+          throw new Error(label + " missing specialized loop bound " + wantBound + ":\n" + e?.kage);
+        }
         assets.shader(e.kage);
-      } catch (err) {
-        throw new Error("Effect #" + i + " (" + e.name + ") failed Kage compile: " + err);
       }
-    }
-    const variants: [string, fx.EffectDescriptor | null, string][] = [
-      ["lensBlur(samples=36)", fx.lensBlur({ radius: 12, samples: 36 }), "i < 36"],
-      ["zoomBlur(samples=16)", fx.zoomBlur({ strength: 0.15, samples: 16 }), "i < 16"],
-      ["longShadows(steps=16)", fx.longShadows({ length: 30, steps: 16 }), "i <= 16"],
-      ["lightTrail(steps=20)", fx.lightTrail({ length: 24, steps: 20 }), "i <= 20"],
-      ["rainFall(layers=5)", fx.rainFall({ time: 0.8, layers: 5 }), "i < 5"],
-      ["snowFall(layers=99->6)", fx.snowFall({ time: 0.8, layers: 99 }), "i < 6"],
-    ];
-    for (const [label, e, wantBound] of variants) {
-      if (!e || e.kage.indexOf(wantBound) < 0) {
-        throw new Error(label + " missing specialized loop bound " + wantBound + ":\n" + e?.kage);
-      }
-      assets.shader(e.kage);
-    }
-    return { count: ALL_EFFECTS.length };
-  },
-  render() {
-    return (
-      <Box
-        fill
-        background="#38bdf8"
-        effects={[
-          subBlur({ radius: 6 }),
-          subPixelate({ blockSize: 8 }),
-          fx.chromaticAberration({ intensity: 4 }),
-          subVignette({ amount: 0.55 }),
-        ]}
-      />
-    );
-  },
-});
+      return { count: ALL_EFFECTS.length };
+    }}
+  />
+);

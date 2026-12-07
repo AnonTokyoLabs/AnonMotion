@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { PAL } from "./engine";
@@ -23,33 +23,35 @@ function CelBoilFilm({ imgs }: { imgs: CelImages }) {
   );
 }
 
-export const celBoilComp = defineComposition({
-  id: "cel-boil",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 240,
-  scale: 1,
-  dark: false,
-  background: PAL.cream,
-  setup(assets) {
-    const raw = loadImages(assets, "./cel-boil/assets", {
-      paper: "paper_base.jpg",
-      tooth: "paper_tooth.png",
-      dust0: "dust_ink_01.png",
-      dust1: "dust_ink_02.png",
-      dust2: "dust_ink_03.png",
-      dust3: "dust_ink_04.png",
-    });
-    return {
-      bgm: buildCelBoilAudio(assets),
-      imgs: { paper: raw.paper, tooth: raw.tooth, dust: [raw.dust0, raw.dust1, raw.dust2, raw.dust3] } as CelImages,
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <CelBoilFilm imgs={res.imgs} />;
-  },
-});
+export function CelBoil(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: CelImages }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <CelBoilFilm imgs={res.imgs} />;
+}
 
-export default celBoilComp;
+export default () => (
+  <Composition
+    id="cel-boil"
+    component={CelBoil}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={240}
+    scale={1}
+    dark={false}
+    background={PAL.cream}
+    setup={(assets) => {
+      const raw = loadImages(assets, "./cel-boil/assets", {
+        paper: "paper_base.jpg",
+        tooth: "paper_tooth.png",
+        dust0: "dust_ink_01.png",
+        dust1: "dust_ink_02.png",
+        dust2: "dust_ink_03.png",
+        dust3: "dust_ink_04.png",
+      });
+      return {
+        bgm: buildCelBoilAudio(assets),
+        imgs: { paper: raw.paper, tooth: raw.tooth, dust: [raw.dust0, raw.dust1, raw.dust2, raw.dust3] } as CelImages,
+      };
+    }}
+  />
+);

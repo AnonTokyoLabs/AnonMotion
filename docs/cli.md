@@ -24,8 +24,8 @@ Supported by `render`, `still`, and `preview`:
 
 | Flag | Default | Description |
 |---|---|---|
-| `-id` | `""` | Composition `id` to select from a `defineProject([...])` entry file. Ignored for single-composition files. When set on a project entry, unrelated imported compositions are pruned before bundling. |
-| `-props` | `""` | JSON object merged over the composition's `defaultProps` before `calculateMetadata`, `setup`, and `render` run, e.g. `-props '{"title":"Hello"}'`. |
+| `-id` | `""` | Composition `id` to select from a multi-composition entry file (`<Composition />` / `<Folder>`). Ignored for single-composition files. When set on a multi-composition entry, unrelated imported compositions are pruned before bundling. |
+| `-props` | `""` | JSON object merged over the composition's `defaultProps` before `calculateMetadata`, `setup`, and `component` run, e.g. `-props '{"title":"Hello"}'`. |
 
 ## anonmotion render
 
@@ -143,9 +143,9 @@ anonmotion list <entry.tsx>
 anonmotion ls   <entry.tsx>
 ```
 
-Inspects a single-composition file or `defineProject([...])` registry and
-prints each composition's `id`, dimensions, frame rate, frame count, and
-duration in seconds.
+Inspects a single- or multi-composition entry file (`<Composition />`,
+`<Folder>`, or exported component) and prints each composition's `id`,
+dimensions, frame rate, frame count, and duration in seconds.
 
 ```text
  1. flat-vector              1920x1080  30fps  300 frames (10.00s)

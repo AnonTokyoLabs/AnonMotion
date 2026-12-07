@@ -1,5 +1,4 @@
-// Package player provides a reusable, embeddable native MyGo Player component
-// modeled after @remotion/player.
+// Package player provides a reusable, embeddable native MyGo Player component.
 package player
 
 import (
@@ -32,7 +31,7 @@ func cloneIntPtr(p *int) *int {
 	return &v
 }
 
-// EventType names the player lifecycle and playback events, matching @remotion/player.
+// EventType names the player lifecycle and playback events.
 type EventType string
 
 const (
@@ -60,7 +59,7 @@ type Event struct {
 	Err          error
 }
 
-// Options configures a Player instance, mirroring @remotion/player props.
+// Options configures a Player instance.
 type Options struct {
 	InitialFrame             int
 	InFrame                  *int
@@ -315,18 +314,18 @@ func (p *Player) SeekTo(frame int) {
 	p.dispatch(evs...)
 }
 
-func (p *Player) GetCurrentFrame() int    { p.mu.Lock(); defer p.mu.Unlock(); return p.currentFrame }
-func (p *Player) GetExactFrame() float64  { p.mu.Lock(); defer p.mu.Unlock(); return p.exactFrame }
-func (p *Player) GetFPS() float64         { p.mu.Lock(); defer p.mu.Unlock(); return p.fpsLocked() }
-func (p *Player) IsPlaying() bool         { p.mu.Lock(); defer p.mu.Unlock(); return p.playing }
-func (p *Player) IsEnded() bool           { p.mu.Lock(); defer p.mu.Unlock(); return p.ended }
-func (p *Player) GetVolume() float64      { p.mu.Lock(); defer p.mu.Unlock(); return p.volume }
-func (p *Player) IsMuted() bool           { p.mu.Lock(); defer p.mu.Unlock(); return p.muted }
+func (p *Player) GetCurrentFrame() int     { p.mu.Lock(); defer p.mu.Unlock(); return p.currentFrame }
+func (p *Player) GetExactFrame() float64   { p.mu.Lock(); defer p.mu.Unlock(); return p.exactFrame }
+func (p *Player) GetFPS() float64          { p.mu.Lock(); defer p.mu.Unlock(); return p.fpsLocked() }
+func (p *Player) IsPlaying() bool          { p.mu.Lock(); defer p.mu.Unlock(); return p.playing }
+func (p *Player) IsEnded() bool            { p.mu.Lock(); defer p.mu.Unlock(); return p.ended }
+func (p *Player) GetVolume() float64       { p.mu.Lock(); defer p.mu.Unlock(); return p.volume }
+func (p *Player) IsMuted() bool            { p.mu.Lock(); defer p.mu.Unlock(); return p.muted }
 func (p *Player) GetPlaybackRate() float64 { p.mu.Lock(); defer p.mu.Unlock(); return p.playbackRate }
-func (p *Player) GetLoop() bool           { p.mu.Lock(); defer p.mu.Unlock(); return p.loop }
-func (p *Player) IsFullscreen() bool      { p.mu.Lock(); defer p.mu.Unlock(); return p.fullscreen }
-func (p *Player) GetInFrame() *int        { p.mu.Lock(); defer p.mu.Unlock(); return cloneIntPtr(p.inFrame) }
-func (p *Player) GetOutFrame() *int       { p.mu.Lock(); defer p.mu.Unlock(); return cloneIntPtr(p.outFrame) }
+func (p *Player) GetLoop() bool            { p.mu.Lock(); defer p.mu.Unlock(); return p.loop }
+func (p *Player) IsFullscreen() bool       { p.mu.Lock(); defer p.mu.Unlock(); return p.fullscreen }
+func (p *Player) GetInFrame() *int         { p.mu.Lock(); defer p.mu.Unlock(); return cloneIntPtr(p.inFrame) }
+func (p *Player) GetOutFrame() *int        { p.mu.Lock(); defer p.mu.Unlock(); return cloneIntPtr(p.outFrame) }
 
 func (p *Player) GetDurationInFrames() int {
 	p.mu.Lock()
@@ -462,11 +461,13 @@ func (p *Player) Close() {
 	}
 }
 
-func (p *Player) clickToPlay() bool             { return boolOr(p.opts.ClickToPlay, p.opts.Controls) }
-func (p *Player) spaceKeyEnabled() bool         { return boolOr(p.opts.SpaceKeyToPlayOrPause, p.opts.Controls) }
-func (p *Player) allowFullscreen() bool         { return boolOr(p.opts.AllowFullscreen, true) }
-func (p *Player) showVolumeControls() bool      { return boolOr(p.opts.ShowVolumeControls, true) }
-func (p *Player) moveToBeginningWhenEnded() bool { return boolOr(p.opts.MoveToBeginningWhenEnded, true) }
+func (p *Player) clickToPlay() bool        { return boolOr(p.opts.ClickToPlay, p.opts.Controls) }
+func (p *Player) spaceKeyEnabled() bool    { return boolOr(p.opts.SpaceKeyToPlayOrPause, p.opts.Controls) }
+func (p *Player) allowFullscreen() bool    { return boolOr(p.opts.AllowFullscreen, true) }
+func (p *Player) showVolumeControls() bool { return boolOr(p.opts.ShowVolumeControls, true) }
+func (p *Player) moveToBeginningWhenEnded() bool {
+	return boolOr(p.opts.MoveToBeginningWhenEnded, true)
+}
 
 func (p *Player) fpsLocked() float64 {
 	if p.eng != nil && p.eng.Spec().FPS > 0 {

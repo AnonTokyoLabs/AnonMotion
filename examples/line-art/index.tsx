@@ -1,4 +1,4 @@
-import { audio, defineComposition, Layer, useFrame } from "@anonmotion/core";
+import { audio, Composition, Layer, useFrame, type SoundHandle } from "@anonmotion/core";
 import { Canvas, ShaderFill } from "@anonmotion/ui";
 import { shader, vec2, vec3, vec4, length, mix, clamp, fract, dot, max } from "@anonmotion/shader";
 import { buildLineArtAudio } from "./audio";
@@ -44,24 +44,24 @@ function LineArtScene() {
   );
 }
 
-export const lineArtComp = defineComposition({
-  id: "line-art",
-  width: 1920,
-  height: 1080,
-  fps: FPS,
-  durationInFrames: DURATION_FRAMES,
-  scale: 1,
-  dark: true,
-  background: "#0B1320",
-  setup(assets) {
-    return {
-      bgm: buildLineArtAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <LineArtScene />;
-  },
-});
+export function LineArt(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <LineArtScene />;
+}
 
-export default lineArtComp;
+export default () => (
+  <Composition
+    id="line-art"
+    component={LineArt}
+    width={1920}
+    height={1080}
+    fps={FPS}
+    durationInFrames={DURATION_FRAMES}
+    scale={1}
+    dark={true}
+    background="#0B1320"
+    setup={(assets) => ({
+      bgm: buildLineArtAudio(assets),
+    })}
+  />
+);

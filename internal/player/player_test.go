@@ -1,6 +1,7 @@
 package player
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -8,44 +9,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const testCompTSX = `
-import { defineComposition, Column, Text, Box, Sequence, audio, useCurrentFrame, useFrame, interpolate } from "anonmotion";
-
-export default defineComposition({
-  id: "player-test",
-  width: 640,
-  height: 360,
-  fps: 30,
-  durationInFrames: 60,
-  background: "#0f172a",
-  defaultProps: { title: "Initial Title" },
-  setup(assets) {
-    return {
-      ding: assets.pluck({ freq: 520, duration: 0.2, gain: 0.3 }),
-    };
-  },
-  render(props, res) {
-    const frame = useCurrentFrame();
-    const f = useFrame();
-    const op = interpolate(f.exact, [0, 10], [0.2, 1]);
-    return (
-      <Column fill align="center" justify="center" gap={8} opacity={op}>
-        <Sequence from={0} duration={15}>
-          {audio(res.ding, { volume: 0.8 })}
-        </Sequence>
-        <Text fontSize={28} bold color="#f8fafc">{props.title}</Text>
-        <Text fontSize={18} color="#38bdf8">{"Frame:" + frame}</Text>
-      </Column>
-    );
-  },
-});
-`
-
 func loadTestEngine(t *testing.T) *engine.Engine {
 	t.Helper()
-	eng, err := engine.LoadSource("player_test.tsx", testCompTSX, engine.Options{})
+	entry := filepath.Join("testdata", "player_test.tsx")
+	eng, err := engine.LoadFile(entry, engine.Options{})
 	if err != nil {
-		t.Fatalf("LoadSource: %v", err)
+		t.Fatalf("LoadFile(%s): %v", entry, err)
 	}
 	return eng
 }
@@ -250,49 +219,10 @@ func TestEngineMixSoundtrackAndNestedJSPlayer(t *testing.T) {
 	}
 
 	// Also verify pure-JS <Player> component inside a TSX composition renders cleanly.
-	nestedTSX := `
-import { defineComposition, Player, Column, Text, useCurrentFrame } from "anonmotion";
-
-function MiniScene({ label }: { label: string }) {
-  const f = useCurrentFrame();
-  return (
-    <Column fill align="center" justify="center" bg="#1e293b">
-      <Text fontSize={24} bold color="#38bdf8">{label + " #" + f}</Text>
-    </Column>
-  );
-}
-
-export default defineComposition({
-  id: "nested-player",
-  width: 640,
-  height: 360,
-  fps: 30,
-  durationInFrames: 30,
-  render() {
-    return (
-      <Column fill align="center" justify="center" bg="#020617">
-        <Player
-          component={MiniScene}
-          durationInFrames={30}
-          fps={30}
-          compositionWidth={320}
-          compositionHeight={180}
-          width={400}
-          height={265}
-          inFrame={5}
-          outFrame={20}
-          loop
-          controls
-          inputProps={{ label: "PiP" }}
-        />
-      </Column>
-    );
-  },
-});
-`
-	nestedEng, err := engine.LoadSource("nested_player.tsx", nestedTSX, engine.Options{})
+	nestedEntry := filepath.Join("testdata", "nested_player.tsx")
+	nestedEng, err := engine.LoadFile(nestedEntry, engine.Options{})
 	if err != nil {
-		t.Fatalf("LoadSource nested player: %v", err)
+		t.Fatalf("LoadFile(%s): %v", nestedEntry, err)
 	}
 	p := New(nestedEng, Options{DisableAudio: true, InitialFrame: 10})
 	defer p.Close()

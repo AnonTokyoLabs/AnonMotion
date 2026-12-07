@@ -1,4 +1,4 @@
-import { audio, defineComposition, useFrame } from "@anonmotion/core";
+import { audio, Composition, useFrame, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { buildFlatVectorAudio } from "./audio";
 import { renderFilm } from "./film";
@@ -9,22 +9,22 @@ function FlatVectorScene() {
   return <Canvas fill mode="2d" draw={(ctx) => renderFilm(ctx, f.seconds, f.index)} />;
 }
 
-export const flatVectorComp = defineComposition({
-  id: "flat-vector",
-  width: 1920,
-  height: 1080,
-  fps: FPS,
-  durationInFrames: DURATION_FRAMES,
-  scale: 1,
-  dark: true,
-  background: C.U,
-  setup(assets) {
-    return { bgm: buildFlatVectorAudio(assets) };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <FlatVectorScene />;
-  },
-});
+export function FlatVector(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <FlatVectorScene />;
+}
 
-export default flatVectorComp;
+export default () => (
+  <Composition
+    id="flat-vector"
+    component={FlatVector}
+    width={1920}
+    height={1080}
+    fps={FPS}
+    durationInFrames={DURATION_FRAMES}
+    scale={1}
+    dark={true}
+    background={C.U}
+    setup={(assets) => ({ bgm: buildFlatVectorAudio(assets) })}
+  />
+);

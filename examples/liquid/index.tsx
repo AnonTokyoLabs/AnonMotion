@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, Layer, audio, type ImageHandle } from "@anonmotion/core";
+import { Composition, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import { glow } from "@anonmotion/effects";
 import { W, H, FPS, liquidFilmState, packLiquidUniforms } from "./scene";
@@ -46,26 +46,29 @@ function LiquidFilm({
   );
 }
 
-export const liquidComp = defineComposition({
-  id: "liquid",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: true,
-  background: "#120417",
-  setup(assets) {
-    return {
+export function Liquid(
+  _props: Record<string, any>,
+  res: { bgm: SoundHandle; sdfDRO: ImageHandle; sdfP: ImageHandle }
+) {
+  audio(res.bgm, { volume: 0.9 });
+  return <LiquidFilm sdfDRO={res.sdfDRO} sdfP={res.sdfP} />;
+}
+
+export default () => (
+  <Composition
+    id="liquid"
+    component={Liquid}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={true}
+    background="#120417"
+    setup={(assets) => ({
       bgm: buildLiquidAudio(assets),
       sdfDRO: assets.image("./liquid/assets/drop_sdf_dro.png"),
       sdfP: assets.image("./liquid/assets/drop_sdf_p.png"),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <LiquidFilm sdfDRO={res.sdfDRO} sdfP={res.sdfP} />;
-  },
-});
-
-export default liquidComp;
+    })}
+  />
+);

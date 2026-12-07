@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { vignette, noise } from "@anonmotion/effects";
 import { C, W, H, FPS } from "./math";
@@ -22,25 +22,25 @@ function MorphFilm() {
   );
 }
 
-export const morphComp = defineComposition({
-  id: "morph",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: true,
-  background: C.cream,
-  motionBlur: { samples: 4, shutter: 0.5 },
-  setup(assets) {
-    return {
-      bgm: buildMorphAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <MorphFilm />;
-  },
-});
+export function Morph(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <MorphFilm />;
+}
 
-export default morphComp;
+export default () => (
+  <Composition
+    id="morph"
+    component={Morph}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={true}
+    background={C.cream}
+    motionBlur={{ samples: 4, shutter: 0.5 }}
+    setup={(assets) => ({
+      bgm: buildMorphAudio(assets),
+    })}
+  />
+);

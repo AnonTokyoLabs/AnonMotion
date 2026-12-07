@@ -10,38 +10,46 @@ All sounds are created or decoded once during `setup(assets)` and returned as
 immutable `SoundHandle` values:
 
 ```tsx
-import { defineComposition, audio } from "@anonmotion/core";
+import {
+  Composition,
+  useAssets,
+  audio,
+  type SoundHandle,
+} from "@anonmotion/core";
 
-export default defineComposition({
-  id: "scored-film",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 180,
+function ScoredFilm() {
+  const res = useAssets<{ bgm: SoundHandle; chime: SoundHandle }>();
+  audio(res.bgm, { volume: 0.9 });
+  return <MainScene chime={res.chime} />;
+}
 
-  setup(assets) {
-    const foley = assets.sound("./assets/whoosh.wav");
-    const chime = assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.28 });
+export default () => (
+  <Composition
+    id="scored-film"
+    component={ScoredFilm}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={180}
+    setup={(assets) => {
+      const foley = assets.sound("./assets/whoosh.wav");
+      const chime = assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.28 });
 
-    const bgm = assets.track(6.0, (t) => {
-      t.chord(0.0, [261.63, 329.63, 392.0], { wave: "sine", duration: 2.4, gain: 0.16 });
-      t.kick(0.0, 0.45);
-      t.hat(0.25, 0.14);
-      t.snare(0.5, 0.35, true);
-      t.whoosh(1.8, 0.35, 0.22);
-      t.sample(2.0, foley, { gain: 0.7, rate: 1.0, pan: -0.2 });
-      t.sparkle(3.0, 0.22);
-      t.mute(5.5, 0.5);
-    });
+      const bgm = assets.track(6.0, (t) => {
+        t.chord(0.0, [261.63, 329.63, 392.0], { wave: "sine", duration: 2.4, gain: 0.16 });
+        t.kick(0.0, 0.45);
+        t.hat(0.25, 0.14);
+        t.snare(0.5, 0.35, true);
+        t.whoosh(1.8, 0.35, 0.22);
+        t.sample(2.0, foley, { gain: 0.7, rate: 1.0, pan: -0.2 });
+        t.sparkle(3.0, 0.22);
+        t.mute(5.5, 0.5);
+      });
 
-    return { bgm, chime };
-  },
-
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <MainScene chime={res.chime} />;
-  },
-});
+      return { bgm, chime };
+    }}
+  />
+);
 ```
 
 ### External audio files (`assets.sound`)
@@ -81,23 +89,25 @@ stereo `SoundHandle`.
 Do not save or call the `TrackBuilder` (`t`) after the `assets.track` callback
 returns; the builder expires immediately when the callback finishes.
 
-## Playing audio in `render()`
+## Playing audio in components
 
 Use either the `audio()` function or the `<Audio>` component (both from
-`@anonmotion/core`, `<Audio>` also re-exported from `@anonmotion/ui`):
+`@anonmotion/core`, `<Audio>` also re-exported from `@anonmotion/ui`). Both
+accept either a preloaded `SoundHandle` from `setup(assets)` or a string
+path / URL (such as `staticFile("sfx.wav")`):
 
 ```tsx
-import { Sequence, audio, Audio } from "@anonmotion/core";
+import { Sequence, audio, Audio, staticFile } from "@anonmotion/core";
 import { interpolate } from "@anonmotion/animation";
 
-// Imperative call inside render() or any component
+// Imperative call inside a component
 audio(res.bgm, {
   volume: (frame) => interpolate(frame, [0, 15, 160, 180], [0, 0.9, 0.9, 0]),
 });
 
-// Declarative component scoped to a <Sequence>
+// Declarative component scoped to a <Sequence> (handle or string path)
 <Sequence from={30} durationInFrames={45}>
-  <Audio src={res.sfx} volume={0.8} playbackRate={1.1} />
+  <Audio src={staticFile("assets/whoosh.wav")} volume={0.8} playbackRate={1.1} />
   <TitleCard />
 </Sequence>
 ```
@@ -166,7 +176,8 @@ import {
 const bgm = assets.sound("./music.mp3");
 const audioData = getAudioData(bgm);
 
-// In render(_props, res):
+// Inside your component:
+const res = useAssets<{ audioData: any }>();
 const f = useFrame();
 const bars = visualizeAudio({
   audioData: res.audioData,

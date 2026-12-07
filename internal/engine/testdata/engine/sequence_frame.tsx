@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, Sequence, Column, Text, interpolate, spring, random } from "anonmotion";
+import { Composition, useFrame, Sequence, Column, Text, interpolate, spring, random } from "anonmotion";
 
 function Inner() {
   const f = useFrame();
@@ -19,27 +19,29 @@ function Inner() {
   );
 }
 
-export default defineComposition({
-  id: "seq-test",
-  width: 320,
-  height: 180,
-  fps: 30,
-  durationInFrames: 25,
-  dark: true,
-  background: "#0b1120",
-  defaultProps: { label: "default" },
-  render(props) {
-    return (
-      <>
-        <Sequence from={0} duration={10}>
-          <Column fill align="center" justify="center">
-            <Text fontSize={28} color="#22d3ee">{props.label}</Text>
-          </Column>
-        </Sequence>
-        <Sequence from={10} duration={15}>
-          <Inner />
-        </Sequence>
-      </>
-    );
-  },
-});
+const Main = (props: any) => (
+  <>
+    <Sequence from={0} duration={10}>
+      <Column fill align="center" justify="center">
+        <Text fontSize={28} color="#22d3ee">{props.label}</Text>
+      </Column>
+    </Sequence>
+    <Sequence from={10} duration={15}>
+      <Inner />
+    </Sequence>
+  </>
+);
+
+export default () => (
+  <Composition
+    id="seq-test"
+    component={Main}
+    width={320}
+    height={180}
+    fps={30}
+    durationInFrames={25}
+    dark
+    background="#0b1120"
+    defaultProps={{ label: "default" }}
+  />
+);

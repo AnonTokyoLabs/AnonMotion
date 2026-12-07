@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import { Composition, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill, Canvas } from "@anonmotion/ui";
 import { glow, vignette, noise } from "@anonmotion/effects";
 import {
@@ -72,24 +72,24 @@ function AuroraGlassFilm() {
   );
 }
 
-export const auroraGlassComp = defineComposition({
-  id: "aurora-glass",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: true,
-  background: "#040312",
-  setup(assets) {
-    return {
-      bgm: buildAuroraAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <AuroraGlassFilm />;
-  },
-});
+export function AuroraGlass(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <AuroraGlassFilm />;
+}
 
-export default auroraGlassComp;
+export default () => (
+  <Composition
+    id="aurora-glass"
+    component={AuroraGlass}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={true}
+    background="#040312"
+    setup={(assets) => ({
+      bgm: buildAuroraAudio(assets),
+    })}
+  />
+);

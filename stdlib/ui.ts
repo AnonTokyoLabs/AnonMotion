@@ -6,7 +6,7 @@ import { jsx } from "./jsx-runtime";
 export { Audio, Gif };
 export const
   Column = "Column", Row = "Row", Box = "Box", Text = "Text", Spacer = "Spacer",
-  Image = "Image", Path = "Path", Canvas = "Canvas", PixelCanvas = "PixelCanvas",
+  Image = "Image", Img = "Image", Path = "Path", Canvas = "Canvas", PixelCanvas = "PixelCanvas",
   ShaderFill = "ShaderFill", Switch = "Switch", Slider = "Slider", Progress = "Progress",
   Badge = "Badge", Button = "Button", PrimaryButton = "PrimaryButton";
 

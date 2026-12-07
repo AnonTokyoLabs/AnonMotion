@@ -1,19 +1,12 @@
-import { defineComposition } from "@anonmotion/core";
+import { Composition } from "@anonmotion/core";
 import { Path2D } from "@anonmotion/canvas";
 import { Canvas } from "@anonmotion/ui";
 
-export default defineComposition({
-  id: "canvas2d-gpu-showcase",
-  width: 320,
-  height: 220,
-  fps: 30,
-  durationInFrames: 1,
-  render() {
-    return (
-      <Canvas
-        fill
-        mode="2d"
-        draw={(ctx) => {
+const Main = () => (
+  <Canvas
+    fill
+    mode="2d"
+    draw={(ctx) => {
           // Dark slate background
           ctx.fillStyle = "#0b1020";
           ctx.fillRect(0, 0, 320, 220);
@@ -138,8 +131,17 @@ export default defineComposition({
           ctx.fillStyle = "#ffffff";
           ctx.fillText("GPU 2D", 16, 190);
           ctx.restore();
-        }}
-      />
-    );
-  },
-});
+    }}
+  />
+);
+
+export default () => (
+  <Composition
+    id="canvas2d-gpu-showcase"
+    component={Main}
+    width={320}
+    height={220}
+    fps={30}
+    durationInFrames={1}
+  />
+);

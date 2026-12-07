@@ -1,38 +1,59 @@
 # Media and fonts
 
-AnonMotion preloads images, video clips, animated GIFs/WebPs, Lottie JSON
-files, and custom fonts during `setup(assets)` so render frames stay
-deterministic and fast.
+AnonMotion supports preloading images, video clips, animated GIFs/WebPs, and
+custom fonts during `setup(assets)` (read via `useAssets()`), as well as
+passing string paths directly (`src={staticFile("...")}`) to `<Image>`, `<Img>`,
+`<img>`, `<Video>`, `<Gif>`, and `<Audio>` for automatic on-demand loading and
+caching.
 
 ## Images
 
-Load PNG, JPEG, or WebP images with `assets.image(pathOrUrl)` and display
-them with `<Image>` (from `@anonmotion/ui`) or draw them inside `<Canvas>`:
+Pass a string path (`staticFile(...)`) directly to `<Image>`, `<Img>`, or
+`<img>`, or preload with `assets.image(pathOrUrl)` in `setup(assets)` when you
+need handle dimensions (`width`, `height`) or `<Canvas>` / shader sampling:
 
 ```tsx
-import { defineComposition } from "@anonmotion/core";
-import { Image } from "@anonmotion/ui";
+import {
+  Composition,
+  useAssets,
+  staticFile,
+  type ImageHandle,
+} from "@anonmotion/core";
+import { Image, Img } from "@anonmotion/ui";
 
-export default defineComposition({
-  id: "photo-card",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 90,
-  setup(assets) {
-    return {
+function PhotoCard() {
+  const res = useAssets<{ photo: ImageHandle }>();
+  return (
+    <>
+      <Image src={res.photo} fill fit="cover" radius={24} />
+      <Img
+        src={staticFile("assets/badge.png")}
+        style={{ position: "absolute", top: 24, right: 24, width: 96, height: 96, objectFit: "contain" }}
+      />
+    </>
+  );
+}
+
+export default () => (
+  <Composition
+    id="photo-card"
+    component={PhotoCard}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={90}
+    setup={(assets) => ({
       photo: assets.image("./assets/hero.png"),
       remote: assets.image("https://example.com/banner.webp"),
-    };
-  },
-  render(_props, res) {
-    return <Image src={res.photo} fill fit="cover" radius={24} />;
-  },
-});
+    })}
+  />
+);
 ```
 
 - `ImageHandle` exposes `{ width, height }`.
-- `fit` accepts `"cover"`, `"contain"`, `"fill"`, or `"none"`.
+- `fit` (or `style={{ objectFit: ... }}`) accepts `"cover"`, `"contain"`, `"fill"`, or `"none"`.
+- `<Image>`, `<Img>`, and lowercase `<img>` all accept either an `ImageHandle`
+  or a string path/URL (`src={staticFile("...")}`).
 - Inside `<Canvas mode="2d">`, `ctx.drawImage(img, ...)` supports the 3-, 5-,
   and 9-argument HTML5 forms for cropping and sprite sheets.
 
@@ -41,41 +62,51 @@ export default defineComposition({
 `assets.video(pathOrUrl, opts?)` opens an asynchronous streaming FFmpeg
 decoder (backed by `ffprobe` + `ffmpeg` on `PATH`) with a bounded LRU frame
 cache (up to 280 MiB per clip) and optional synchronized audio extraction.
+`<Video>` also accepts a string path (`src={staticFile("footage/demo.mp4")}`)
+directly when no custom `VideoLoadOptions` are needed.
 
 ```tsx
-import { defineComposition, Sequence } from "@anonmotion/core";
+import {
+  Composition,
+  Sequence,
+  useAssets,
+  type VideoHandle,
+} from "@anonmotion/core";
 import { Video } from "@anonmotion/ui";
 
-export default defineComposition({
-  id: "video-comp",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 150,
-  setup(assets) {
-    return {
+function VideoComp() {
+  const res = useAssets<{ clip: VideoHandle }>();
+  return (
+    <Sequence from={15} durationInFrames={120}>
+      <Video
+        src={res.clip}
+        fill
+        fit="cover"
+        trimBefore={30}
+        playbackRate={1.0}
+        volume={0.85}
+      />
+    </Sequence>
+  );
+}
+
+export default () => (
+  <Composition
+    id="video-comp"
+    component={VideoComp}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={150}
+    setup={(assets) => ({
       clip: assets.video("./footage/demo.mp4", {
         fps: 30,
         maxWidth: 1920,
         maxHeight: 1080,
       }),
-    };
-  },
-  render(_props, res) {
-    return (
-      <Sequence from={15} durationInFrames={120}>
-        <Video
-          src={res.clip}
-          fill
-          fit="cover"
-          trimBefore={30}
-          playbackRate={1.0}
-          volume={0.85}
-        />
-      </Sequence>
-    );
-  },
-});
+    })}
+  />
+);
 ```
 
 ### `VideoLoadOptions`
@@ -114,18 +145,19 @@ Decode animated GIF and animated WebP files purely in Go with `assets.gif()`
 and render frame-accurate animations with `<Gif>`:
 
 ```tsx
+import { staticFile } from "@anonmotion/core";
 import { Gif, getGifFrameIndex } from "@anonmotion/gif";
 
-// In setup(assets):
+// Preload in setup(assets) when you need GifHandle metadata:
 const sticker = assets.gif("./assets/dance.gif");
 
-// In render(_props, res):
-<Gif src={res.sticker} width={320} height={320} fit="contain" loop playbackRate={1.0} />
+// Inside your component (accepts a GifHandle or a string path):
+<Gif src={staticFile("assets/dance.gif")} width={320} height={320} fit="contain" loop playbackRate={1.0} />
 ```
 
 | Prop | Type | Default | Description |
 |---|---|---|---|
-| `src` | `GifHandle` | required | Handle from `assets.gif(...)` (`{ width, height, frameCount, durationInSeconds, loopCount }`). |
+| `src` | `GifHandle \| string` | required | Handle from `assets.gif(...)` (`{ width, height, frameCount, durationInSeconds, loopCount }`) or a string path/URL (`staticFile(...)`). |
 | `fit` | `"contain" \| "cover" \| "fill" \| "none" \| "scaleDown"` | `"contain"` | Scaling mode inside the box. |
 | `loop` | `boolean` | `true` | Loop when reaching the end of the GIF timeline. |
 | `playbackRate` | `number` | `1` | Speed multiplier. |
@@ -175,7 +207,8 @@ const mono = loadFont({ assets, family: "JetBrains Mono", url: "./fonts/JetBrain
 const serif = assets.googleFont("Playfair Display", { weight: 600, italic: true });
 const custom = assets.font("./fonts/Brand.otf", "BrandDisplay");
 
-// In render(_props, res):
+// Inside your component:
+const res = useAssets<{ display: string }>();
 <Text font={res.display} fontSize={72} bold>
   Sharp Typography
 </Text>
@@ -189,8 +222,9 @@ process.
 ## Paths (`staticFile`) and remote cache
 
 - `staticFile(relPath)` from `@anonmotion/core` normalizes a relative path
-  string (`"./" + relPath`) for compatibility with compositions organized
-  around a `public/` or `assets/` folder.
+  string (`"./" + relPath`) for use with `assets.*` loaders or direct string
+  `src={staticFile("...")}` props on `<Image>`, `<Img>`, `<img>`, `<Audio>`,
+  `<Video>`, and `<Gif>`.
 - Every `assets.*` loader (`sound`, `image`, `gif`, `video`, `font`) resolves
   relative paths against the entry file's directory and accepts `http://` and
   `https://` URLs directly.

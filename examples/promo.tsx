@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
 import { Column, Row, Box, Text, Spacer, Badge, Button, PrimaryButton, Switch, Slider, Progress, Path } from "@anonmotion/ui";
 import { interpolate, interpolateColor, spring } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
@@ -10,62 +10,72 @@ const CARD_BG = "#111827";
 const MUTED = "#94a3b8";
 const ACCENT = "#22d3ee";
 
-export default defineComposition({
-  id: "anonmotion-promo",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 180,
-  scale: 2,
-  dark: true,
-  background: INK,
+interface PromoProps {
+  brand: string;
+  tagline: string;
+}
 
-  defaultProps: {
-    brand: "AnonMotion",
-    tagline: "MyGo Native GPU Motion + MoeJS TSX",
-  },
+interface PromoAssets {
+  pluckHigh: SoundHandle;
+  pluckMid: SoundHandle;
+  pluckLow: SoundHandle;
+}
 
-  setup(assets) {
-    return {
+export function Promo(props: PromoProps, res: PromoAssets) {
+  return (
+    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+      <TransitionSeries>
+        {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
+        <TransitionSeries.Sequence durationInFrames={75}>
+          <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
+        </TransitionSeries.Sequence>
+
+        <TransitionSeries.Transition
+          presentation={slide({ direction: "from-right" })}
+          timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
+        />
+
+        {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
+        <TransitionSeries.Sequence durationInFrames={80}>
+          <WidgetCardScene sound={res.pluckMid} />
+        </TransitionSeries.Sequence>
+
+        <TransitionSeries.Transition
+          presentation={fade()}
+          timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
+        />
+
+        {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
+        <TransitionSeries.Sequence durationInFrames={50}>
+          <OutroScene sound={res.pluckLow} />
+        </TransitionSeries.Sequence>
+      </TransitionSeries>
+    </Layer>
+  );
+}
+
+export default () => (
+  <Composition
+    id="anonmotion-promo"
+    component={Promo}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={180}
+    scale={2}
+    dark={true}
+    background={INK}
+    defaultProps={{
+      brand: "AnonMotion",
+      tagline: "MyGo Native GPU Motion + MoeJS TSX",
+    }}
+    setup={(assets) => ({
       pluckHigh: assets.pluck({ freq: 523.25, duration: 0.45, gain: 0.25 }),
       pluckMid: assets.pluck({ freq: 440, duration: 0.5, gain: 0.22 }),
       pluckLow: assets.pluck({ freq: 329.63, duration: 0.55, gain: 0.24 }),
-    };
-  },
-
-  render(props, res) {
-    return (
-      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-        <TransitionSeries>
-          {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
-          <TransitionSeries.Sequence durationInFrames={75}>
-            <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
-          </TransitionSeries.Sequence>
-
-          <TransitionSeries.Transition
-            presentation={slide({ direction: "from-right" })}
-            timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
-          />
-
-          {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
-          <TransitionSeries.Sequence durationInFrames={80}>
-            <WidgetCardScene sound={res.pluckMid} />
-          </TransitionSeries.Sequence>
-
-          <TransitionSeries.Transition
-            presentation={fade()}
-            timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
-          />
-
-          {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
-          <TransitionSeries.Sequence durationInFrames={50}>
-            <OutroScene sound={res.pluckLow} />
-          </TransitionSeries.Sequence>
-        </TransitionSeries>
-      </Layer>
-    );
-  },
-});
+    })}
+  />
+);
 
 function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string; sound: SoundHandle }) {
   const f = useFrame();

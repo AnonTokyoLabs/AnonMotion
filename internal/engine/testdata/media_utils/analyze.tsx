@@ -1,4 +1,4 @@
-import { defineComposition, useFrame } from "@anonmotion/core";
+import { Composition, useFrame } from "@anonmotion/core";
 import { Box } from "@anonmotion/ui";
 import {
   getAudioData,
@@ -8,16 +8,23 @@ import {
   createSmoothSvgPath,
 } from "@anonmotion/media-utils";
 
-export default defineComposition({
-  id: "media-utils-test",
-  width: 64,
-  height: 64,
-  fps: 30,
-  durationInFrames: 30,
-  defaultProps: {
-    videoPath: "",
-  },
-  setup(assets, props) {
+const Main = () => {
+  useFrame();
+  return <Box fill background="#111827" />;
+};
+
+export default () => (
+  <Composition
+    id="media-utils-test"
+    component={Main}
+    width={64}
+    height={64}
+    fps={30}
+    durationInFrames={30}
+    defaultProps={{
+      videoPath: "",
+    }}
+    setup={(assets, props) => {
     const tone = assets.track(1.0, (tr) => {
       tr.note(0, { wave: "sine", freq: 440, duration: 1.0, gain: 0.85, env: "sustain" });
     });
@@ -95,10 +102,7 @@ export default defineComposition({
             durationPositive: vmeta.durationInSeconds >= 0.3,
           }
         : null,
-    };
-  },
-  render() {
-    useFrame();
-    return <Box fill background="#111827" />;
-  },
-});
+      };
+    }}
+  />
+);

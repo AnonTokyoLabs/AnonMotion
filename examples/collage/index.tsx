@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { W, H, FPS } from "./layout";
@@ -21,17 +21,23 @@ function CollageFilm({ imgs }: { imgs: CollageImages }) {
   );
 }
 
-export const collageComp = defineComposition({
-  id: "collage",
-  width: W,
-  height: H,
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: false,
-  background: "#16130F",
-  setup(assets) {
-    return {
+export function Collage(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: CollageImages }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <CollageFilm imgs={res.imgs} />;
+}
+
+export default () => (
+  <Composition
+    id="collage"
+    component={Collage}
+    width={W}
+    height={H}
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={false}
+    background="#16130F"
+    setup={(assets) => ({
       bgm: buildCollageAudio(assets),
       imgs: loadImages(assets, "./collage/assets/gen", {
         p_lid: "p_lid.png",
@@ -53,12 +59,6 @@ export const collageComp = defineComposition({
         kraft: "page_kraft.jpg",
         red: "page_red.jpg",
       }) as CollageImages,
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <CollageFilm imgs={res.imgs} />;
-  },
-});
-
-export default collageComp;
+    })}
+  />
+);

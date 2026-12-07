@@ -55,13 +55,17 @@ export function buildSoundtrack(assets: AssetsLoader) {
 **Rule that bites**: Never save `t` (`TrackBuilder`) or call it after the
 `assets.track` callback returns — the builder expires immediately and throws.
 
-## Triggering audio in `render()`
+## Triggering audio in components
 
-Use `audio(sound, opts?)` or `<Audio src={sound} ... />` from `@anonmotion/core`:
+Use `audio(sound, opts?)` or `<Audio src={sound} ... />` from `@anonmotion/core`
+(accepting either a `SoundHandle` from `useAssets()` or a string path such as
+`staticFile("sfx.wav")`):
 
 ```tsx
-import { Sequence, audio, Audio } from "@anonmotion/core";
+import { Sequence, audio, Audio, staticFile, useAssets, type SoundHandle } from "@anonmotion/core";
 import { interpolate } from "@anonmotion/animation";
+
+const res = useAssets<{ bgm: SoundHandle }>();
 
 // Full-composition soundtrack with click-free fade-in / fade-out envelope
 audio(res.bgm, {
@@ -70,7 +74,7 @@ audio(res.bgm, {
 
 // Sequence-scoped SFX: starts at frame 45 and stops at frame 90
 <Sequence from={45} durationInFrames={45}>
-  <Audio src={res.sfx} volume={0.8} trimBefore={0} playbackRate={1.0} />
+  <Audio src={staticFile("assets/hit.wav")} volume={0.8} trimBefore={0} playbackRate={1.0} />
   <HeroReveal />
 </Sequence>
 ```
@@ -111,7 +115,8 @@ import { getAudioData, visualizeAudio, visualizeAudioWaveform, createSmoothSvgPa
 const bgm = assets.sound("./music.mp3");
 return { bgm, audioData: getAudioData(bgm) };
 
-// In render(_props, res):
+// Inside your component:
+const res = useAssets<{ audioData: any }>();
 const f = useFrame();
 const spectrum = visualizeAudio({
   audioData: res.audioData,

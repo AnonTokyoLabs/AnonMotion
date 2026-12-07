@@ -13,56 +13,66 @@ A minimal TSX composition with spring motion, Oklab color interpolation, GPU
 effects, and synthesized audio:
 
 ```tsx
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import {
+  Composition,
+  useFrame,
+  useAssets,
+  Layer,
+  audio,
+  type SoundHandle,
+} from "@anonmotion/core";
 import { Column, Text } from "@anonmotion/ui";
 import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import { glow, vignette } from "@anonmotion/effects";
 
-export default defineComposition({
-  id: "hello",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 120,
-  scale: 2,
-  dark: true,
-  background: "#0b1120",
-  defaultProps: { title: "Hello AnonMotion" },
+function HelloScene({ title }: { title: string }) {
+  const f = useFrame();
+  const res = useAssets<{ chime: SoundHandle }>();
+  audio(res.chime, { volume: 0.85 });
 
-  setup(assets) {
-    return { chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }) };
-  },
+  const pop = spring({ preset: "bouncy" });
+  const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
+    easing: Easing.out(Easing.cubic),
+  });
 
-  render(props, res) {
-    const f = useFrame();
-    audio(res.chime, { volume: 0.85 });
+  return (
+    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+      <Column fill align="center" justify="center" gap={16}>
+        <Text
+          fontSize={84}
+          bold
+          scale={0.7 + 0.3 * pop}
+          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
+        >
+          {title}
+        </Text>
+        <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
+          Pure Go · Native GPU · Zero Browser
+        </Text>
+      </Column>
+    </Layer>
+  );
+}
 
-    const pop = spring({ preset: "bouncy" });
-    const subAlpha = interpolate(f.exact, [12, 26], [0, 1], {
-      easing: Easing.out(Easing.cubic),
-    });
-
-    return (
-      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-        <Column fill align="center" justify="center" gap={16}>
-          <Text
-            fontSize={84}
-            bold
-            scale={0.7 + 0.3 * pop}
-            color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
-            effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
-          >
-            {props.title}
-          </Text>
-          <Text fontSize={24} color="#94a3b8" opacity={subAlpha}>
-            Pure Go · Native GPU · Zero Browser
-          </Text>
-        </Column>
-      </Layer>
-    );
-  },
-});
+export default () => (
+  <Composition
+    id="hello"
+    component={HelloScene}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={120}
+    scale={2}
+    dark
+    background="#0b1120"
+    defaultProps={{ title: "Hello AnonMotion" }}
+    setup={(assets) => ({
+      chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }),
+    })}
+  />
+);
 ```
 
 Preview it live with hot reload, inspect a single frame, or export hardware-encoded video:
@@ -80,8 +90,9 @@ anonmotion render -o out.mp4 hello.tsx
 
 ## Authoring compositions
 
-- [Compositions](compositions.md): `defineComposition`, `defineProject`,
-  props, dynamic `calculateMetadata`, `setup(assets)`, and determinism rules.
+- [Compositions](compositions.md): `<Composition />`, `<Folder>`, pure component
+  exports, props, dynamic `calculateMetadata`, `setup(assets)`, `useAssets()`,
+  and determinism rules.
 - [Timeline and staging](timeline.md): `useFrame`, `useVideoConfig`,
   `<Sequence>`, `<Series>`, `<Loop>`, `<Layer>` / `<AbsoluteFill>`, `<Freeze>`,
   and `<Camera>`.
@@ -103,8 +114,9 @@ components built into `@anonmotion/ui`, `@anonmotion/canvas`,
 `@anonmotion/shapes`, `@anonmotion/paths`, and `@anonmotion/captions`:
 
 - [Layout, styling, and widgets](ui/layout-and-styling.md): flex containers,
-  positioning, stacking order, gradients, Liquid Glass, 2D/3D transforms, and
-  native controls.
+  HTML tags (`div`, `span`, `p`, `h1`–`h6`, `img`), `style={{ ... }}` and CSS
+  named colors, positioning, stacking order, gradients, Liquid Glass, 2D/3D
+  transforms, and native controls.
 - [Canvas, paths, and geometry](ui/canvas.md): vector `<Canvas>`, HTML5
   `<Canvas mode="2d">`, `Path2D`, virtual canvases, GPU `<Path>`, shapes,
   path utilities, Simplex noise, and text measurement.

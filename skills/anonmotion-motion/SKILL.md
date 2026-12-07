@@ -128,8 +128,8 @@ Rules for Layers 2 and 3:
 
 ## Motion blur
 
-- **Composition-wide**: set `motionBlur: { samples: 6, shutter: 180 }` in
-  `defineComposition`. Costs `samples×` rasterization time, so enable it only
+- **Composition-wide**: pass `motionBlur={{ samples: 6, shutter: 180 }}` on
+  `<Composition />`. Costs `samples×` rasterization time, so enable it only
   when whole-screen motion benefits from it.
 - **Per-element (`@anonmotion/motion-blur`)**: prefer `<Trail layers={6} lagInFrames={1} trailOpacity={0.65}>`
   or `<CameraMotionBlur samples={8} shutterAngle={180}>` around fast-moving

@@ -1,6 +1,6 @@
 ---
 name: anonmotion-usage
-description: How an AnonMotion TSX/TS programmatic video project is put together, authored, previewed, and verified — from defineComposition and defineProject through setup(assets), deterministic frame rendering, CLI still/render verification, and Go Player embedding. Use when starting a new AnonMotion composition or multi-composition project, structuring scenes and props, debugging render/setup/reload failures, or verifying visual output before handoff.
+description: How an AnonMotion TSX/TS programmatic video project is put together, authored, previewed, and verified — from <Composition /> and <Folder> entry files (or pure component exports) through setup(assets), useAssets(), deterministic frame rendering, CLI still/render verification, and Go Player embedding. Use when starting a new AnonMotion composition or multi-composition project, structuring scenes and props, debugging render/setup/reload failures, or verifying visual output before handoff.
 license: MIT
 metadata:
   anonmotion: "0.1"
@@ -8,17 +8,17 @@ metadata:
 
 # Using AnonMotion
 
-An AnonMotion video is a TypeScript or TSX module whose default export is
-`defineComposition({...})` (or a registry from `defineProject([...])`).
-AnonMotion bundles it in-process with `esbuild`, runs it on isolated pure-Go
-ES-module VMs (`moejs`), and renders every frame directly on the GPU (Metal,
-Direct3D 11, OpenGL, or CPU fallback) — no Node.js, no `node_modules`, and no
-headless browser.
+An AnonMotion video is a TypeScript or TSX module whose default export returns
+`<Composition />` (or a fragment / `<Folder>` of multiple `<Composition />`
+elements), or exports a pure component function directly. AnonMotion bundles it
+in-process with `esbuild`, runs it on isolated pure-Go ES-module VMs (`moejs`),
+and renders every frame directly on the GPU (Metal, Direct3D 11, OpenGL, or CPU
+fallback) — no Node.js, no `node_modules`, and no headless browser.
 
 Every rule below follows from two core execution facts:
 1. `setup(assets, props)` runs **once** on a boot VM and freezes immutable
-   handles across all workers.
-2. `render(props, assets)` runs **many times, out of order, on isolated
+   handles across all workers (read inside any component via `useAssets()`).
+2. Your composition `component` runs **many times, out of order, on isolated
    worker VMs** — once in Pass 1 for audio cues (with visual trees pruned) and
    again in Pass 2 for GPU rendering (with multi-core lookahead prefetch).
 
@@ -42,7 +42,7 @@ modular layout:
 ```text
 my-film/
 └── src/
-    ├── index.tsx         defineComposition (or defineProject), TransitionSeries, top-level audio
+    ├── index.tsx         <Composition /> (or <>/<Folder> multi-composition), TransitionSeries, top-level audio
     ├── cues.json         single source of truth for fps, durationInFrames, and scene cue points
     ├── theme.ts          color palette, typography scale, spacing constants
     ├── audio.ts          soundtrack builder reading cues.json so audio and visuals stay locked
@@ -63,71 +63,101 @@ my-film/
 ## Composition lifecycle
 
 ```tsx
-import { defineComposition, useFrame, Layer, audio } from "@anonmotion/core";
+import {
+  Composition,
+  useFrame,
+  useAssets,
+  Layer,
+  audio,
+  type SoundHandle,
+} from "@anonmotion/core";
 import { Column, Text } from "@anonmotion/ui";
 
 type Props = { title: string };
 
-export default defineComposition<Props>({
-  id: "launch-clip",
-  width: 1920,
-  height: 1080,
-  fps: 30,
-  durationInFrames: 150,
-  scale: 2,              // 960×540 DIPs rendered at full 1920×1080 pixels
-  dark: true,
-  background: "#0b1120",
-  defaultProps: { title: "Hello AnonMotion" },
+function LaunchClip({ title }: Props) {
+  const f = useFrame();
+  const res = useAssets<{ chime: SoundHandle }>();
+  audio(res.chime, { volume: 0.85 });
+  return (
+    <Layer>
+      <Column fill align="center" justify="center">
+        <Text fontSize={72} bold color="#f8fafc">{title}</Text>
+      </Column>
+    </Layer>
+  );
+}
 
-  calculateMetadata({ props, assets }) {
-    // Optional: override durationInFrames, width, height, fps, or normalized props
-  },
-
-  setup(assets, props) {
-    // Runs ONCE: preload images, videos, gifs, fonts, compiled shaders, synthesized audio
-    return { chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }) };
-  },
-
-  render(props, res) {
-    const f = useFrame();
-    audio(res.chime, { volume: 0.85 });
-    return (
-      <Layer>
-        <Column fill align="center" justify="center">
-          <Text fontSize={72} bold color="#f8fafc">{props.title}</Text>
-        </Column>
-      </Layer>
-    );
-  },
-});
+export default () => (
+  <Composition
+    id="launch-clip"
+    component={LaunchClip}
+    width={1920}
+    height={1080}
+    fps={30}
+    durationInFrames={150}
+    scale={2} // 960×540 DIPs rendered at full 1920×1080 pixels
+    dark
+    background="#0b1120"
+    defaultProps={{ title: "Hello AnonMotion" }}
+    calculateMetadata={({ props, assets }) => {
+      // Optional: override durationInFrames, width, height, fps, or normalized props
+    }}
+    setup={(assets, props) => ({
+      // Runs ONCE: preload images, videos, gifs, fonts, compiled shaders, synthesized audio
+      chime: assets.pluck({ freq: 523.25, duration: 0.5, gain: 0.25 }),
+    })}
+  />
+);
 ```
+
+- **Pure component exports**: For quick single-scene sketches, export a
+  component directly (`export default MyVideo` or `export const MyComposition = () => ...`,
+  optionally alongside `export const config = { width, height, fps, durationInFrames }`);
+  defaults are `1920×1080`, `30` fps, `90` frames, `scale: 1`.
+- **Multi-composition projects**: Return a fragment of `<Composition />`
+  elements (or imported composition components) and optional `<Folder name="...">`
+  groups:
+  ```tsx
+  export default () => (
+    <>
+      <CompA />
+      <Folder name="Variants">
+        <CompB />
+      </Folder>
+    </>
+  );
+  ```
+  Select one with `-id <compID>`. Unrelated imported compositions are pruned
+  before bundling when `-id` is specified.
 
 ### Rules that bite
 
-- **DIP scaling (`scale`)**: `1920×1080` with `scale: 2` lays out in
+- **DIP scaling (`scale`)**: `1920×1080` with `scale={2}` lays out in
   `960×540` DIPs so font sizes (`fontSize: 48..84`) and native widgets keep
   natural proportions while rasterizing at full 1080p. Match all layout and
   `<Canvas>` coordinates to `width / scale` × `height / scale`.
 - **JSON-serializable `setup()` output**: `setup()`'s return value is
-  marshaled to JSON once and copied into each isolated worker VM. Return plain
+  marshaled to JSON once and copied into each isolated worker VM (read via
+  `useAssets()` or the second `assets` argument of `component`). Return plain
   objects, arrays, primitives, and `assets.*` handles — never functions, class
   instances, or `Map`/`Set`.
-- **All I/O and compilation in `setup()`**: Never load images, decode videos,
-  register fonts, compile shaders, or synthesize tracks inside `render()`.
+- **Heavy I/O and synthesis in `setup()`**: Load fonts, compile raw Kage
+  shaders, pass `VideoLoadOptions`, and synthesize tracks (`assets.track`) in
+  `setup()` — never inside your frame component. For simple static media paths,
+  `<Image>`, `<Img>`, `<img>`, `<Audio>`, `audio()`, `<Video>`, and `<Gif>`
+  also accept string `src={staticFile("...")}` directly with automatic caching.
 - **Strict determinism**:
   - Derive every frame from `useFrame()` (`f.exact`, `f.index`, `f.seconds`,
     `f.progress`) and `props`. Never call `Date.now()` or `performance.now()`.
   - Use `random("seed-" + i)` (`@anonmotion/core`) or `noise2D/3D/4D`
     (`@anonmotion/noise`). Never call `Math.random()`.
-  - Never mutate module-level variables across frames inside `render()`;
+  - Never mutate module-level variables across frames inside components;
     worker VMs do not share JS heaps and may evaluate frames out of order.
 - **Lazy heavy drawing**: Put `<Canvas>` drawing inside `draw={(ctx) => ...}`
   and `<PixelCanvas>` pixel generation inside `pixels={() => rgba}` or
-  `draw={(px) => ...}`. Top-level work in `render()` runs during Pass 1 and
+  `draw={(px) => ...}`. Top-level work in a component runs during Pass 1 and
   cannot be parallelized by Pass 2's prefetch pool.
-- **Multi-composition projects**: Export `defineProject([compA, compB])` and
-  select one with `-id <compID>`. Unrelated imported compositions are pruned
-  before bundling when `-id` is specified.
 
 ## Previewing, rendering, and verifying
 
@@ -135,7 +165,7 @@ Always visually verify compositions before handoff — code that compiles can
 still have clipped text, wrong DIP scaling, or off-beat entrances.
 
 ```sh
-# 1. Inspect project compositions (when using defineProject)
+# 1. Inspect project compositions (for multi-composition entry files)
 anonmotion list path/to/project.tsx
 
 # 2. Render key hero frames (hook, climax, transition midpoint, outro) and inspect PNGs
@@ -175,8 +205,8 @@ To embed live GPU composition playback in a MyGo Go app (see
 ## Done when
 
 - `setup(assets)` returns only plain JSON-serializable data and `assets.*`
-  handles; no I/O, `Math.random()`, `Date.now()`, or cross-frame mutable state
-  exists in `render()`.
+  handles; no `Math.random()`, `Date.now()`, or cross-frame mutable state
+  exists in frame components.
 - At least three representative still frames (opening hook, hero climax,
   ending/transition) were rendered with `anonmotion still` and visually
   inspected for clipping, legibility, contrast, and layout alignment.

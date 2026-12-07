@@ -58,8 +58,9 @@ Runtime dependencies are all pure Go:
 
 1. **Multi-composition project pruning**: When `LoadModuleFileForComposition`
    receives a non-empty `compositionID`, `tryPruneProjectEntry` inspects
-   `defineProject([...])` entry files and rewrites the entry so only the
-   selected composition module is imported before traversing local files.
+   multi-composition entry files (entries composing imported `<Composition />`
+   modules) and rewrites the entry so only the selected composition module is
+   imported before traversing local files.
 2. **esbuild transform**: Transforms `.tsx`/`.ts`/`.js` to `ES2022` ES modules
    with automatic JSX (`jsxImportSource: "anonmotion"`). Local `.json` files
    are wrapped as `export default <json>;`.
@@ -102,9 +103,9 @@ Runtime dependencies are all pure Go:
 
 ## Mounting, stacking, and effect chains (`mount.go`, `props.go`, `motion.go`)
 
-`workerVM.render` calls `render(props, assets)` and recursively walks the
-returned virtual element tree in `mountValue`, emitting immediate-mode MyGo
-`ui` calls:
+`workerVM.render` invokes the composition's `component(props, assets)` (with
+`useAssets()` backed by `vm.assetsVal`) and recursively walks the returned
+virtual element tree in `mountValue`, emitting immediate-mode MyGo `ui` calls:
 
 - **Stage stacking (`siblingStack`)**: Inside compositing stages (`<Layer>`,
   `<Sequence>`, `<Camera>`, or the composition root when no explicit flex

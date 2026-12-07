@@ -1,5 +1,9 @@
-import { defineProject } from "@anonmotion/core";
-import a from "./comp_a";
-import b from "./comp_b";
+import CompA from "./comp_a";
+import CompB from "./comp_b";
 
-export default defineProject([a, b]);
+export default () => (
+  <>
+    <CompA />
+    <CompB />
+  </>
+);

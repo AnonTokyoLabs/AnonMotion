@@ -18,7 +18,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Spec describes the parsed composition metadata from export default defineComposition({...}).
+// Spec describes the parsed composition metadata from a <Composition /> entry.
 type Spec struct {
 	ID          string
 	Width       int
@@ -80,35 +80,8 @@ func LoadSource(name, source string, opts Options) (*Engine, error) {
 	return newEngine(bundle, opts)
 }
 
-func projectCompositions(rt *moejs.Runtime, rootVal moejs.Value) ([]moejs.Value, bool, error) {
-	if !rootVal.IsObject() {
-		return nil, false, errors.New("anonmotion: default export must be defineComposition or defineProject")
-	}
-	projFlag, _ := rt.Get(rootVal, "$$amProject")
-	if !projFlag.IsTrue() {
-		return nil, false, nil
-	}
-	compsVal, err := rt.Get(rootVal, "compositions")
-	if err != nil || !compsVal.IsObject() {
-		return nil, true, errors.New("anonmotion: invalid project compositions array")
-	}
-	r := rt.Realm()
-	arr := compsVal.AsObject()
-	n, err := r.LengthOfArrayLike(arr)
-	if err != nil {
-		return nil, true, err
-	}
-	out := make([]moejs.Value, n)
-	for i := range n {
-		if out[i], err = arr.Get(r, engine.IndexKey(uint32(i)), compsVal); err != nil {
-			return nil, true, err
-		}
-	}
-	return out, true, nil
-}
-
-// ListCompositions inspects an entry file (single defineComposition or
-// multi-composition defineProject) and returns all composition specs.
+// ListCompositions inspects an entry file (export default returning <Composition /> tree
+// or exported component) and returns all composition specs.
 func ListCompositions(path string) ([]Spec, error) {
 	bundle, err := LoadModuleFile(path)
 	if err != nil {
@@ -119,16 +92,9 @@ func ListCompositions(path string) ([]Spec, error) {
 	if err != nil {
 		return nil, err
 	}
-	rootVal, err := bootVM.defaultExport()
+	comps, err := bootVM.discoverCompositions()
 	if err != nil {
 		return nil, err
-	}
-	comps, isProj, err := projectCompositions(bootVM.rt, rootVal)
-	if err != nil {
-		return nil, err
-	}
-	if !isProj {
-		comps = []moejs.Value{rootVal}
 	}
 	specs := make([]Spec, 0, len(comps))
 	for _, cv := range comps {
@@ -163,7 +129,7 @@ func newEngine(bundle *LoadedBundle, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	if !defVal.IsObject() {
-		return nil, errors.New("anonmotion: default export must be a composition object from defineComposition({...})")
+		return nil, errors.New("anonmotion: selected composition must be a <Composition /> element")
 	}
 
 	spec, defaultProps, setupFn, calcMetaFn, err := parseCompositionSpec(bootVM.rt, defVal)
@@ -235,7 +201,10 @@ func newEngine(bundle *LoadedBundle, opts Options) (*Engine, error) {
 func (e *Engine) Spec() Spec      { return e.spec }
 func (e *Engine) Files() []string { return e.bundle.Files }
 func (e *Engine) HasAudio() bool {
-	return e.bundle != nil && e.bundle.HasAudio && e.assets.SoundCount() > 0
+	if e.assets.SoundCount() > 0 {
+		return true
+	}
+	return e.bundle != nil && e.bundle.HasAudio
 }
 func (e *Engine) NeedsPrefetchPool() bool {
 	return (e.bundle != nil && e.bundle.HasPrecompWork) || e.assets.VideoCount() > 0
@@ -452,6 +421,7 @@ type workerVM struct {
 	ctx               *ui.Context
 	frameStack        []render.Frame
 	stacks            []siblingStack
+	textStyles        []inheritedTextStyle
 	rootFrameIdx      int
 	audioOnly         bool
 	skipCanvas        bool
@@ -500,25 +470,173 @@ func (e *Engine) createVM(memLimit int64) (*workerVM, error) {
 	return vm, nil
 }
 
-func (vm *workerVM) defaultExport() (moejs.Value, error) {
-	val, ok := vm.rt.Export("default")
-	if !ok || val.IsUndefined() {
-		return moejs.Undefined(), errors.New("anonmotion: composition module must have a default export")
+func (vm *workerVM) collectJSXCompositions(v engine.Value) ([]moejs.Value, error) {
+	if v.IsNullish() || v.IsBool() || !v.IsObject() {
+		return nil, nil
 	}
-	return val, nil
+	r := vm.rt.Realm()
+	obj := v.AsObject()
+	if isArr, err := r.IsArray(v); err == nil && isArr {
+		n, err := r.LengthOfArrayLike(obj)
+		if err != nil {
+			return nil, err
+		}
+		var out []moejs.Value
+		for i := range n {
+			item, err := obj.Get(r, engine.IndexKey(uint32(i)), v)
+			if err != nil {
+				return nil, err
+			}
+			sub, err := vm.collectJSXCompositions(item)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, sub...)
+		}
+		return out, nil
+	}
+	marker, err := obj.Get(r, keyAM, v)
+	if err != nil || !marker.IsTrue() {
+		return nil, nil
+	}
+	nodeType, err := obj.Get(r, keyType, v)
+	if err != nil {
+		return nil, err
+	}
+	propsVal, err := obj.Get(r, keyProps, v)
+	if err != nil {
+		return nil, err
+	}
+	if engine.IsCallable(nodeType) {
+		arg := propsVal
+		if arg.IsNullish() {
+			arg = engine.ObjectValue(r.NewObject())
+		}
+		res, err := vm.rt.CallFunction(nodeType, moejs.Undefined(), arg)
+		if err != nil {
+			return nil, err
+		}
+		return vm.collectJSXCompositions(res)
+	}
+	if !nodeType.IsString() {
+		return nil, nil
+	}
+	switch nodeType.AsString().GoString() {
+	case "__Composition", "Composition":
+		if !propsVal.IsObject() {
+			return nil, errors.New("anonmotion: <Composition> requires props")
+		}
+		return []moejs.Value{propsVal}, nil
+	case "__Fragment", "Fragment", "__Folder", "Folder":
+		if !propsVal.IsObject() {
+			return nil, nil
+		}
+		childrenVal, err := propsVal.AsObject().Get(r, keyChildren, propsVal)
+		if err != nil {
+			return nil, err
+		}
+		return vm.collectJSXCompositions(childrenVal)
+	default:
+		return nil, nil
+	}
+}
+
+func (vm *workerVM) wrapComponentAsComposition(fn moejs.Value, exportName string) moejs.Value {
+	r := vm.rt.Realm()
+	obj := r.NewObject()
+	if cfgVal, ok := vm.rt.Export("config"); ok && cfgVal.IsObject() {
+		cfgObj := cfgVal.AsObject()
+		for _, k := range cfgObj.OwnEnumerableStringKeys() {
+			if v, err := cfgObj.Get(r, k, cfgVal); err == nil && !v.IsUndefined() {
+				_ = obj.SetProp(r, k, v)
+			}
+		}
+	}
+	if _, hasID := propString(r, obj, keyAssetID); !hasID {
+		id := exportName
+		if id == "" && fn.IsObject() {
+			if nameStr, ok := propString(r, fn.AsObject(), engine.InternKey("name")); ok && nameStr != "" && nameStr != "default" {
+				id = nameStr
+			}
+		}
+		if id != "" {
+			_ = obj.SetProp(r, keyAssetID, moejs.String(id))
+		}
+	}
+	_ = obj.SetProp(r, engine.InternKey("component"), fn)
+	return engine.ObjectValue(obj)
+}
+
+func (vm *workerVM) probeRootFunction(fn moejs.Value) ([]moejs.Value, bool) {
+	res, err := vm.rt.CallFunction(fn, moejs.Undefined())
+	if err != nil {
+		return nil, false
+	}
+	comps, err := vm.collectJSXCompositions(res)
+	if err != nil || len(comps) == 0 {
+		return nil, false
+	}
+	return comps, true
+}
+
+func (vm *workerVM) discoverCompositions() ([]moejs.Value, error) {
+	// 1. Default export: () => <Composition /> tree, <Composition /> JSX, or component function
+	if val, ok := vm.rt.Export("default"); ok && !val.IsUndefined() {
+		if engine.IsCallable(val) {
+			if comps, ok := vm.probeRootFunction(val); ok {
+				return comps, nil
+			}
+			return []moejs.Value{vm.wrapComponentAsComposition(val, "")}, nil
+		}
+		if !val.IsObject() {
+			return nil, errors.New("anonmotion: default export must be a function returning <Composition />, a <Composition /> element, or a component function")
+		}
+		if marker, err := val.AsObject().Get(vm.rt.Realm(), keyAM, val); err == nil && marker.IsTrue() {
+			comps, err := vm.collectJSXCompositions(val)
+			if err != nil {
+				return nil, err
+			}
+			if len(comps) == 0 {
+				return nil, errors.New("anonmotion: default JSX export must contain at least one <Composition />")
+			}
+			return comps, nil
+		}
+		return nil, errors.New("anonmotion: default export must return a <Composition /> tree or export a component function")
+	}
+
+	// 2. Named exports (e.g. `export const MyComposition = () => ...` or `export const Root = () => <Composition ... />`)
+	if vm.eng.bundle != nil {
+		if v, ok := vm.rt.Export("Root"); ok && engine.IsCallable(v) {
+			if comps, ok := vm.probeRootFunction(v); ok {
+				return comps, nil
+			}
+		}
+		var namedComps []moejs.Value
+		for _, name := range vm.eng.bundle.EntryExports {
+			if name == "config" {
+				continue
+			}
+			v, ok := vm.rt.Export(name)
+			if !ok || !engine.IsCallable(v) {
+				continue
+			}
+			if comps, ok := vm.probeRootFunction(v); ok {
+				return comps, nil
+			}
+			namedComps = append(namedComps, vm.wrapComponentAsComposition(v, name))
+		}
+		if len(namedComps) > 0 {
+			return namedComps, nil
+		}
+	}
+
+	return nil, errors.New("anonmotion: entry module must export default a <Composition /> tree or export a component function")
 }
 
 func (vm *workerVM) selectComposition(targetID string) (moejs.Value, error) {
-	val, err := vm.defaultExport()
+	comps, err := vm.discoverCompositions()
 	if err != nil {
 		return moejs.Undefined(), err
-	}
-	comps, isProj, err := projectCompositions(vm.rt, val)
-	if err != nil {
-		return moejs.Undefined(), err
-	}
-	if !isProj {
-		return val, nil
 	}
 	if len(comps) == 0 {
 		return moejs.Undefined(), errors.New("anonmotion: project has no compositions")
@@ -549,12 +667,12 @@ func (vm *workerVM) bindComposition(propsJSON, assetsJSON []byte) error {
 	if err != nil {
 		return err
 	}
-	renderFn, err := vm.rt.Get(defVal, "render")
+	renderFn, err := vm.rt.Get(defVal, "component")
 	if err != nil {
 		return err
 	}
 	if !engine.IsCallable(renderFn) {
-		return errors.New("anonmotion: composition.render must be a function")
+		return errors.New("anonmotion: <Composition> requires a component function")
 	}
 	propsVal, err := vm.rt.ParseJSON(propsJSON)
 	if err != nil {
@@ -583,10 +701,12 @@ func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
 	vm.frameShaderDescs = vm.frameShaderDescs[:0]
 	vm.frameStack = append(vm.frameStack[:0], f)
 	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
+	vm.textStyles = vm.textStyles[:0]
 	defer func() {
 		vm.ctx = nil
 		vm.frameStack = vm.frameStack[:0]
 		vm.stacks = vm.stacks[:0]
+		vm.textStyles = vm.textStyles[:0]
 	}()
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)

@@ -1,4 +1,4 @@
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { ShaderFill } from "@anonmotion/ui";
 import { buildSoft3DAudio } from "./audio";
 import { DURATION_FRAMES, FPS, evalSimFrame } from "./sim";
@@ -43,25 +43,24 @@ function Soft3DScene() {
   );
 }
 
-export const soft3DComp = defineComposition({
-  id: "3d-render",
-  width: 1920,
-  height: 1080,
-  fps: FPS,
-  durationInFrames: DURATION_FRAMES,
-  scale: 1,
-  dark: false,
-  background: "#efe2ea",
-  setup(assets) {
-    return {
-      bgm: buildSoft3DAudio(assets),
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <Soft3DScene />;
-  },
-});
+export function Soft3D(_props: Record<string, any>, res: { bgm: SoundHandle }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <Soft3DScene />;
+}
 
-export const render3DComp = soft3DComp;
-export default soft3DComp;
+export default () => (
+  <Composition
+    id="3d-render"
+    component={Soft3D}
+    width={1920}
+    height={1080}
+    fps={FPS}
+    durationInFrames={DURATION_FRAMES}
+    scale={1}
+    dark={false}
+    background="#efe2ea"
+    setup={(assets) => ({
+      bgm: buildSoft3DAudio(assets),
+    })}
+  />
+);

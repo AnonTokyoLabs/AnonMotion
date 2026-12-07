@@ -1,5 +1,5 @@
 import { loadImages } from "../shared/assets";
-import { defineComposition, useFrame, audio } from "@anonmotion/core";
+import { Composition, useFrame, audio, type SoundHandle } from "@anonmotion/core";
 import { Canvas } from "@anonmotion/ui";
 import { noise } from "@anonmotion/effects";
 import { W, H, FPS, type HanaziImages } from "./helpers";
@@ -20,17 +20,23 @@ function HanaziVlogFilm({ imgs }: { imgs: HanaziImages }) {
   );
 }
 
-export const hanaziComp = defineComposition({
-  id: "hanazi",
-  width: W,
-  height: H, // 9:16 VERTICAL (1080x1920)
-  fps: FPS,
-  durationInFrames: 300,
-  scale: 1,
-  dark: false,
-  background: "#1B1B22",
-  setup(assets) {
-    return {
+export function Hanazi(_props: Record<string, any>, res: { bgm: SoundHandle; imgs: HanaziImages }) {
+  audio(res.bgm, { volume: 0.9 });
+  return <HanaziVlogFilm imgs={res.imgs} />;
+}
+
+export default () => (
+  <Composition
+    id="hanazi"
+    component={Hanazi}
+    width={W}
+    height={H} // 9:16 VERTICAL (1080x1920)
+    fps={FPS}
+    durationInFrames={300}
+    scale={1}
+    dark={false}
+    background="#1B1B22"
+    setup={(assets) => ({
       bgm: buildHanaziAudio(assets),
       imgs: loadImages(assets, "./hanazi/assets", {
         i1: "white_dof.jpg",
@@ -46,12 +52,6 @@ export const hanaziComp = defineComposition({
         hB2: "hero_B2.png",
         hL135: "hero_L135.png",
       }) as HanaziImages,
-    };
-  },
-  render(_props, res) {
-    audio(res.bgm, { volume: 0.9 });
-    return <HanaziVlogFilm imgs={res.imgs} />;
-  },
-});
-
-export default hanaziComp;
+    })}
+  />
+);
