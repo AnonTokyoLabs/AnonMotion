@@ -16,8 +16,11 @@ AnonMotion provides three complementary layers of motion:
 
 ### `interpolate`
 
-Maps a numeric input (typically `useFrame().exact`) across piecewise-linear
-keyframe ranges with optional easing and extrapolation:
+Maps a numeric input (typically `useFrame().exact` or `useFrame().progress`)
+across keyframe ranges with optional easing and extrapolation. Supports explicit
+`inputRange` stops (including repeated hold points like `[0, 30, 30, 60]` and
+descending ranges like `[60, 0]`), as well as a two-endpoint span `[start, end]`
+that distributes a multi-keyframe `outputRange` evenly across `[start, end]`:
 
 ```tsx
 import { useFrame } from "@anonmotion/core";
@@ -31,6 +34,8 @@ const y = interpolate(f.exact, [0, 24], [40, 0], {
   extrapolateLeft: "clamp",
   extrapolateRight: "clamp",
 });
+// Two-endpoint span evenly distributes multiple keyframes across [0, 90]
+const pulse = interpolate(f.exact, [0, 90], [0.9, 1.15, 1.0]);
 ```
 
 | Option | Values | Default |
@@ -41,8 +46,9 @@ const y = interpolate(f.exact, [0, 24], [40, 0], {
 
 ### `interpolateColor` / `interpolateColors`
 
-Interpolates across hex or RGB colors. Pass `{ oklab: true }` for
-perceptually uniform transitions without muddy sRGB midpoints:
+Interpolates across hex or RGB colors using either explicit `inputRange` stops or
+a two-endpoint span `[start, end]` that distributes colors evenly. Pass
+`{ oklab: true }` for perceptually uniform transitions without muddy sRGB midpoints:
 
 ```tsx
 import { interpolateColor } from "@anonmotion/animation";
@@ -50,6 +56,8 @@ import { interpolateColor } from "@anonmotion/animation";
 const tint = interpolateColor(f.exact, [0, 45, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], {
   oklab: true,
 });
+// Two-endpoint span evenly distributes colors across [0, 90]
+const cycle = interpolateColor(f.exact, [0, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], { oklab: true });
 ```
 
 ### Easing curves (`@anonmotion/easing`)

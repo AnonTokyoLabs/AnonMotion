@@ -3,32 +3,65 @@
 declare const globalThis: any;
 import { resolveEasing } from "./easing";
 
+function resolveInputRange(inputRange: number[], outLen: number, fnName: string): number[] {
+  const inLen = inputRange.length;
+  if (outLen === 0 || inLen === 0) {
+    throw new Error(`${fnName} requires non-empty inputRange and outputRange`);
+  }
+  if (outLen === 1 || inLen === outLen) return inputRange;
+  if (inLen === 2) {
+    const start = inputRange[0], span = inputRange[1] - start;
+    const out = new Array<number>(outLen);
+    for (let i = 0; i < outLen; i++) out[i] = start + (span * i) / (outLen - 1);
+    return out;
+  }
+  throw new Error(`${fnName} requires inputRange of length 2 or equal to outputRange length (${outLen}), got ${inLen}`);
+}
+
 export function interpolate(input: number, inputRange: number[], outputRange: number[], options?: any): number {
-  const n = inputRange.length;
-  if (n < 2 || n !== outputRange.length) throw new Error("interpolate requires inputRange and outputRange of equal length >= 2");
+  const range = resolveInputRange(inputRange, outputRange.length, "interpolate");
+  const n = outputRange.length;
+  if (n === 1) return outputRange[0];
+
   const opt = options || {};
   const left = opt.extrapolateLeft || opt.extrapolate || "clamp";
   const right = opt.extrapolateRight || opt.extrapolate || "clamp";
   const easeFn = resolveEasing(opt.easing ?? opt.ease);
   const last = n - 1;
-  if (input < inputRange[0]) { if (left === "clamp") return outputRange[0]; if (left === "identity") return input; }
-  if (input > inputRange[last]) { if (right === "clamp") return outputRange[last]; if (right === "identity") return input; }
+  const desc = range[0] > range[last];
+
+  if (desc ? input > range[0] : input < range[0]) {
+    if (left === "clamp") return outputRange[0];
+    if (left === "identity") return input;
+  }
+  if (desc ? input < range[last] : input > range[last]) {
+    if (right === "clamp") return outputRange[last];
+    if (right === "identity") return input;
+  }
+
   let i = 0;
-  while (i < last - 1 && input > inputRange[i + 1]) i++;
-  const span = inputRange[i + 1] - inputRange[i];
-  let t = span === 0 ? 0 : (input - inputRange[i]) / span;
+  if (desc) {
+    while (i < last - 1 && input < range[i + 1]) i++;
+  } else {
+    while (i < last - 1 && input > range[i + 1]) i++;
+  }
+  const span = range[i + 1] - range[i];
+  let t = span === 0 ? 0 : (input - range[i]) / span;
   if (easeFn && t >= 0 && t <= 1) t = easeFn(t);
   return outputRange[i] + t * (outputRange[i + 1] - outputRange[i]);
 }
 
 export function interpolateColor(value: number, inputRange: number[], outputColors: string[], options?: any): string {
-  const opt = options || {}, rawEase = opt.easing ?? opt.ease;
-  const easeFn = resolveEasing(rawEase);
-  if (easeFn) {
-    const indices = inputRange.map((_, idx) => idx);
-    return globalThis.__am.interpolateColor(interpolate(value, inputRange, indices, { easing: easeFn }), indices, outputColors, { oklab: !!opt.oklab });
+  const range = resolveInputRange(inputRange, outputColors.length, "interpolateColor");
+  const n = outputColors.length;
+  if (n === 1) {
+    return globalThis.__am.interpolateColor(0, [0, 1], [outputColors[0], outputColors[0]], { oklab: false });
   }
-  return globalThis.__am.interpolateColor(value, inputRange, outputColors, opt);
+  const opt = options || {};
+  const indices = new Array<number>(n);
+  for (let i = 0; i < n; i++) indices[i] = i;
+  const p = interpolate(value, range, indices, { easing: opt.easing ?? opt.ease, extrapolate: "clamp" });
+  return globalThis.__am.interpolateColor(p, indices, outputColors, { oklab: !!opt.oklab });
 }
 
 export const interpolateColors = interpolateColor;
