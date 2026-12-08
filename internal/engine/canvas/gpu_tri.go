@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -159,7 +160,7 @@ var (
 	getGPUTriGradShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(gpuTriGradShaderSrc) })
 )
 
-func colorToVec4(c ui.Color) [4]float32 {
+func colorToVec4(c mygostyle.Color) [4]float32 {
 	s := c.SRGB()
 	return [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0}
 }
@@ -188,11 +189,11 @@ func (s GradSpec) isOpaque() bool {
 	return true
 }
 
-func gradDummyColor(grad GradSpec) ui.Color {
+func gradDummyColor(grad GradSpec) mygostyle.Color {
 	if grad.isOpaque() {
-		return ui.RGB(255, 255, 255)
+		return mygostyle.RGB(255, 255, 255)
 	}
-	return ui.RGBA(255, 255, 255, 0.5)
+	return mygostyle.RGBA(255, 255, 255, 0.5)
 }
 
 type TriGradBatch struct {
@@ -259,7 +260,7 @@ type triStyle struct {
 	opaque bool
 }
 
-func makeTriStyle(c ui.Color) triStyle {
+func makeTriStyle(c mygostyle.Color) triStyle {
 	s := c.SRGB()
 	return triStyle{
 		rgba:   [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0},
@@ -545,7 +546,7 @@ var triScratchPool = sync.Pool{
 	New: func() any { return &triScratch{} },
 }
 
-func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col ui.Color) bool {
+func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col mygostyle.Color) bool {
 	return triangulateRingWithFlagsInto(dst, ring, nil, makeTriStyle(col))
 }
 
@@ -690,7 +691,7 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 	return true
 }
 
-func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col ui.Color, evenOdd bool) bool {
+func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col mygostyle.Color, evenOdd bool) bool {
 	style := makeTriStyle(col)
 	if len(rawRings) <= 1 {
 		if len(rawRings) == 1 {
@@ -808,7 +809,7 @@ func estimateRingTris(rings [][][2]float32) int {
 	return est
 }
 
-func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col ui.Color, evenOdd bool) bool {
+func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col mygostyle.Color, evenOdd bool) bool {
 	if len(rings) == 0 {
 		return true
 	}

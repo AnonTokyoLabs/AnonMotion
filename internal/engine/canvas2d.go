@@ -7,6 +7,7 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -246,7 +247,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				}
 				appendShadow(shIdx, rect, rad, alpha)
 				if styleIdx < 0 {
-					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -269,7 +270,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if rect.W <= 0 || rect.H <= 0 || lw <= 0 || alpha <= 0 {
 					continue
 				}
-				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdStrokeRect, Rect: rect, Radius: rad, Width: lw, Color: ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdStrokeRect, Rect: rect, Radius: rad, Width: lw, Color: style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
 
 			case c2dFillPath:
 				if !need(10) {
@@ -292,7 +293,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					appendShadow(shIdx, amcanvas.RingsBounds(rings), 0, alpha)
 				}
 				if styleIdx < 0 {
-					amcanvas.TryEmitGPUFillRings(&cmds, rings, ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)), evenOdd)
+					amcanvas.TryEmitGPUFillRings(&cmds, rings, style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)), evenOdd)
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -337,7 +338,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if len(polys) == 0 {
 					continue
 				}
-				emitSolidStroke := func(col ui.Color) {
+				emitSolidStroke := func(col style.Color) {
 					if col.SRGB().A == 255 && lw <= 3.5 && capCode == 1 && joinCode == 1 {
 						amcanvas.EmitGPUStrokePolys(&cmds, polys, lw, col)
 					} else {
@@ -345,7 +346,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					}
 				}
 				if styleIdx < 0 {
-					emitSolidStroke(ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)))
+					emitSolidStroke(style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)))
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -417,11 +418,11 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					famV, _ := r.ToString(getObj(famIdx))
 					family = famV.GoString()
 				}
-				align := ui.Start
+				align := style.Start
 				if alignCode == 1 {
-					align = ui.Center
+					align = style.Center
 				} else if alignCode == 2 {
-					align = ui.End
+					align = style.End
 				}
 				textStr := strV.GoString()
 				fm := amcanvas.FontLineMetricsCached(textStr, family, fontSize, fontWeight, italic)
@@ -442,10 +443,10 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					Kind: amcanvas.CmdText, Text: textStr, X0: x, Y0: yAdj,
 					FontSize: fontSize, FontWeight: fontWeight, Italic: italic, FontFamily: family, Align: align,
 				}
-				var textCol ui.Color
+				var textCol style.Color
 				hasCol := false
 				if styleIdx < 0 {
-					textCol = ui.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))
+					textCol = style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))
 					hasCol = true
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
@@ -519,7 +520,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 							if fps <= 0 {
 								fps = 30
 							}
-							sec = float64(f.Index) / fps
+							sec = float64(f.Index()) / fps
 						}
 						bmp = gc.FrameAtSeconds(sec, true)
 					}
@@ -527,7 +528,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if bmp != nil {
 					cmds = append(cmds, amcanvas.DrawCmd{
 						Kind: amcanvas.CmdImageRegion, Bmp: bmp, Rect: ui.Rect{X: dx, Y: dy, W: dw, H: dh},
-						X0: sx, Y0: sy, X1: sw, Y1: sh, Color: ui.RGBA(255, 255, 255, alpha),
+						X0: sx, Y0: sy, X1: sw, Y1: sh, Color: style.RGBA(255, 255, 255, alpha),
 					})
 				}
 

@@ -18,6 +18,7 @@ import (
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -276,7 +277,7 @@ func (vm *workerVM) jsUseFrame(r *engine.Realm, _ engine.Value, _ []engine.Value
 		return moejs.Undefined(), errors.New("useFrame() can only be called inside render()")
 	}
 	obj := r.NewObject()
-	_ = obj.SetProp(r, keyIndex, moejs.Int(int64(f.Index)))
+	_ = obj.SetProp(r, keyIndex, moejs.Int(int64(f.Index())))
 	_ = obj.SetProp(r, keyExact, moejs.Number(f.Exact()))
 	_ = obj.SetProp(r, keyCount, moejs.Int(int64(f.Count)))
 	_ = obj.SetProp(r, keyFPS, moejs.Number(f.FPS))
@@ -361,7 +362,7 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 	if len(inRange) < 2 || len(inRange) != len(colorStrs) {
 		return moejs.Undefined(), errors.New("interpolateColor requires inputRange and outputColors of equal length >= 2")
 	}
-	colors := make([]ui.Color, len(colorStrs))
+	colors := make([]style.Color, len(colorStrs))
 	for i, s := range colorStrs {
 		c, err := parseColor(s)
 		if err != nil {
@@ -378,7 +379,7 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 		useOklab, _ = propBool(r, oObj, keyOklab)
 	}
 
-	var out ui.Color
+	var out style.Color
 	if !useOklab {
 		out = render.InterpolateColor(x, inRange, colors, render.Interpolation{Easing: ease})
 	} else {
@@ -508,7 +509,7 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 		}
 		if vVal, ok := propVal(r, o, keyVolume); ok {
 			if engine.IsCallable(vVal) {
-				res, err := vm.rt.CallFunction(vVal, oVal, moejs.Int(int64(f.Index)))
+				res, err := vm.rt.CallFunction(vVal, oVal, moejs.Int(int64(f.Index())))
 				if err != nil {
 					return fmt.Errorf("audio() volume callback: %w", err)
 				}
@@ -553,7 +554,7 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 	}
 	if vm.audioCollector != nil {
 		vm.audioCollector.record(audioCue{
-			soundID: id, origin: vm.rootFrameIdx - f.Index,
+			soundID: id, origin: vm.rootFrameIdx - f.Index(),
 			startSec: startSec, endSec: endSec, playbackRate: playbackRate, volume: vol, loop: loop,
 			bus: bus, duck: duck,
 		})

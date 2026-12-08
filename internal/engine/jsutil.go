@@ -8,6 +8,7 @@ import (
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -66,10 +67,10 @@ func argStr(r *engine.Realm, args []engine.Value, i int, def string) string {
 	return s.GoString()
 }
 
-func argColor(r *engine.Realm, args []engine.Value, i int) (ui.Color, error) {
+func argColor(r *engine.Realm, args []engine.Value, i int) (style.Color, error) {
 	cs, err := r.ToString(moejs.Arg(args, i))
 	if err != nil {
-		return ui.Color{}, err
+		return style.Color{}, err
 	}
 	return parseColor(cs.GoString())
 }
@@ -149,25 +150,25 @@ func jsSlice[T any](r *engine.Realm, v engine.Value, conv func(*engine.Realm, en
 	return out, nil
 }
 
-func scaleColorAlpha(c ui.Color, alpha float64) ui.Color {
+func scaleColorAlpha(c style.Color, alpha float64) style.Color {
 	if alpha >= 0.9999 {
 		return c
 	}
 	if alpha <= 0 {
-		return ui.RGBA(0, 0, 0, 0)
+		return style.RGBA(0, 0, 0, 0)
 	}
 	s := c.SRGB()
-	return ui.RGBA(s.R, s.G, s.B, (float32(s.A)/255.0)*float32(alpha))
+	return style.RGBA(s.R, s.G, s.B, (float32(s.A)/255.0)*float32(alpha))
 }
 
-func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col ui.Color, ok bool) {
+func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col style.Color, ok bool) {
 	cs, _ := asString(m["color"])
 	if cs == "" {
-		return 0, 0, 0, ui.Color{}, false
+		return 0, 0, 0, style.Color{}, false
 	}
 	sc, err := parseColor(cs)
 	if err != nil {
-		return 0, 0, 0, ui.Color{}, false
+		return 0, 0, 0, style.Color{}, false
 	}
 	x, hasOX := asFloat(m["ox"])
 	if !hasOX {

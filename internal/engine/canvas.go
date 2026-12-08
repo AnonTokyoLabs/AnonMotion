@@ -9,13 +9,14 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // buildCanvasElement creates a Box and invokes draw(ctx) during the build pass
 // to record pure-Go draw commands, which are replayed draw-only on GPU Painter.
-func (vm *workerVM) buildCanvasElement(r *engine.Realm, c *ui.Context, propsObj *engine.Object, wrapped bool) (ui.Element, error) {
-	el := ui.Box(c)
+func (vm *workerVM) buildCanvasElement(r *engine.Realm, propsObj *engine.Object, wrapped bool) (ui.Element, error) {
+	el := ui.Box()
 	if vm.audioOnly || vm.skipCanvas || propsObj == nil {
 		return el, nil
 	}
@@ -67,7 +68,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 	fn := func(h func(*engine.Realm, []engine.Value) error) any {
 		return guardedVoid(&alive, "Canvas draw context used after draw() callback returned", h)
 	}
-	pushXf := func(t ui.Transform, ox, oy float32) {
+	pushXf := func(t ui.Matrix, ox, oy float32) {
 		cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushTransform, Transform: t, OX: ox, OY: oy})
 		if len(xfStack) > 0 {
 			xfStack[len(xfStack)-1]++
@@ -262,7 +263,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 			cmd := amcanvas.DrawCmd{
 				Kind: amcanvas.CmdText, Text: argStr(r, args, 0, ""),
 				X0: argF32(r, args, 1, 0), Y0: argF32(r, args, 2, 0),
-				FontSize: 20, Color: ui.RGB(255, 255, 255), Align: ui.Start,
+				FontSize: 20, Color: s.RGB(255, 255, 255), Align: s.Start,
 			}
 			if a3 := moejs.Arg(args, 3); a3.IsObject() {
 				if raw, err := vm.rt.ToGo(a3); err == nil {
@@ -496,7 +497,7 @@ func decodeGradBase(vm *workerVM, v engine.Value, label string) (map[string]any,
 	return m, stops, oklab, nil
 }
 
-func parseFromToColors(m map[string]any) (from, to ui.Color, err error) {
+func parseFromToColors(m map[string]any) (from, to s.Color, err error) {
 	if cs, ok := asString(m["from"]); ok && cs != "" {
 		if from, err = parseColor(cs); err != nil {
 			return

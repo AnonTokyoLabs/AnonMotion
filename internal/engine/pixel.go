@@ -73,16 +73,16 @@ func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (
 // buildPixelCanvasElement renders an integer-resolution pixel buffer with
 // nearest-neighbor scaling or an optional user-supplied GPU shader pass
 // (binding the pixel buffer as image0 with SrcW/SrcH uniforms).
-func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, propsObj *engine.Object) (ui.Element, error) {
+func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Object) (ui.Element, error) {
 	if vm.audioOnly || vm.skipCanvas {
-		return ui.Box(c), nil
+		return ui.Box(), nil
 	}
 	pw, ph := pixelDims(r, propsObj)
 	bmp, ok := vm.precomp.nextBitmap()
 	if !ok {
 		var err error
 		if bmp, pw, ph, err = vm.buildPixelBitmap(r, propsObj); err != nil {
-			return ui.Box(c), err
+			return ui.Box(), err
 		}
 	}
 
@@ -95,12 +95,12 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, prop
 
 			if cd, isCD := vm.resolveShaderDesc(sv); isCD {
 				if !cd.enabled {
-					return ui.Box(c), nil
+					return ui.Box(), nil
 				}
 				if cd.kage != "" {
 					var cerr error
 					if sh, cerr = amshader.GetCachedDynamic(cd.kage); cerr != nil {
-						return ui.Box(c), fmt.Errorf("<PixelCanvas>: %w", cerr)
+						return ui.Box(), fmt.Errorf("<PixelCanvas>: %w", cerr)
 					}
 					for k, v := range cd.uniforms {
 						uniforms[k] = v
@@ -109,7 +109,7 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, prop
 			} else if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
 				var err error
 				if sh, err = lookupShaderAsset(vm, id, "<PixelCanvas>"); err != nil {
-					return ui.Box(c), err
+					return ui.Box(), err
 				}
 			}
 			if sh != nil {
@@ -119,13 +119,13 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, c *ui.Context, prop
 					}
 				}
 				opts := shader.Options{Uniforms: uniforms, Images: imgs}
-				el := ui.Box(c)
+				el := ui.Box()
 				el.Draw(func(p *ui.Painter, rect ui.Rect) { sh.Draw(p, rect, opts) })
 				return el, nil
 			}
 		}
 	}
-	return ui.Image(c, bmp), nil
+	return ui.Image(bmp).Element, nil
 }
 
 func runPixelDraw(vm *workerVM, img *image.RGBA, drawFn engine.Value) error {

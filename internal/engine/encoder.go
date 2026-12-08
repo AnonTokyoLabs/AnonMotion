@@ -447,7 +447,8 @@ func (e *Engine) renderVideoChunked(
 				var audioCtx atomic.Pointer[ui.Context]
 				subComp := comp
 				subComp.Frames = cWarmup + cLen
-				subComp.View = func(c *ui.Context, f render.Frame) {
+				subComp.View = func(f render.Frame) {
+					c := ui.Current()
 					if cur := audioCtx.Load(); cur == nil {
 						if audioCtx.CompareAndSwap(nil, c) {
 							return
@@ -455,17 +456,20 @@ func (e *Engine) renderVideoChunked(
 					} else if cur == c {
 						return
 					}
-					realIdx := (cFrom - cWarmup) + f.Index
-					isWarmup := f.Index < cWarmup
-					var pf *precompFrame
-					if !isWarmup && pool != nil {
-						pf = pool.take(realIdx)
-						if pf != nil && pf.err != nil {
-							e.recordErr(pf.err)
-							return
+					ui.Dynamic(func() {
+						fIdx := f.Index()
+						realIdx := (cFrom - cWarmup) + fIdx
+						isWarmup := fIdx < cWarmup
+						var pf *precompFrame
+						if !isWarmup && pool != nil {
+							pf = pool.take(realIdx)
+							if pf != nil && pf.err != nil {
+								e.recordErr(pf.err)
+								return
+							}
 						}
-					}
-					e.renderChunkFrameWithVM(vm, c, realIdx, isWarmup, pf)
+						e.renderChunkFrameWithVM(vm, realIdx, isWarmup, pf)
+					})
 				}
 				prevDone := 0
 				chunkOpts := opts.Options

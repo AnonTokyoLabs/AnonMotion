@@ -85,10 +85,10 @@ type Options struct {
 	ShowPosterWhenUnplayed bool
 	ShowPosterWhenPaused   bool
 	ShowPosterWhenEnded    bool
-	RenderPoster           func(c *ui.Context, frame int)
-	RenderLoading          func(c *ui.Context)
-	ErrorFallback          func(c *ui.Context, err error)
-	RenderCustomControls   func(c *ui.Context, p *Player)
+	RenderPoster           func(frame int)
+	RenderLoading          func()
+	ErrorFallback          func(err error)
+	RenderCustomControls   func(p *Player)
 	OnFullscreenRequest    func(enter bool)
 	InputProps             map[string]any
 }
@@ -155,6 +155,10 @@ type Player struct {
 
 	nextSubID int64
 	listeners map[EventType][]listenerEntry
+
+	rev         *ui.Signal[uint64]
+	uiCtx       *ui.Context
+	cancelTimer func()
 }
 
 func New(eng *engine.Engine, opts Options) *Player {
@@ -167,6 +171,7 @@ func New(eng *engine.Engine, opts Options) *Player {
 		volume:       1.0,
 		muted:        opts.InitiallyMuted,
 		listeners:    make(map[EventType][]listenerEntry),
+		rev:          ui.NewSignal[uint64](0).OwnedWrite(),
 	}
 	if opts.InitialVolume != nil {
 		p.volume = min(max(*opts.InitialVolume, 0), 1)
@@ -238,6 +243,7 @@ func (p *Player) SetEngine(eng *engine.Engine, preservePosition bool) {
 	if prevAudio != nil {
 		prevAudio.Close()
 	}
+	p.notifyChange()
 }
 
 func (p *Player) SetInputProps(props map[string]any) error {
@@ -245,7 +251,47 @@ func (p *Player) SetInputProps(props map[string]any) error {
 	if eng == nil {
 		return fmt.Errorf("player: no composition engine attached")
 	}
-	return eng.SetProps(props)
+	if err := eng.SetProps(props); err != nil {
+		return err
+	}
+	p.notifyChange()
+	return nil
+}
+
+func (p *Player) attachContext(c *ui.Context) {
+	p.mu.Lock()
+	if p.cancelTimer != nil {
+		p.cancelTimer()
+		p.cancelTimer = nil
+	}
+	p.uiCtx = c
+	p.mu.Unlock()
+}
+
+func (p *Player) detachContext(c *ui.Context) {
+	p.mu.Lock()
+	if p.uiCtx == c {
+		if p.cancelTimer != nil {
+			p.cancelTimer()
+			p.cancelTimer = nil
+		}
+		p.uiCtx = nil
+	}
+	p.mu.Unlock()
+}
+
+func (p *Player) notifyChange() {
+	p.mu.Lock()
+	c := p.uiCtx
+	playing := p.playing
+	hasTimer := p.cancelTimer != nil
+	p.mu.Unlock()
+	if p.rev != nil {
+		p.rev.Set(p.rev.Peek() + 1)
+	}
+	if playing && c != nil && !hasTimer {
+		p.stepClock(c)
+	}
 }
 
 func (p *Player) Play() {
@@ -270,6 +316,7 @@ func (p *Player) Play() {
 		evs = append(evs, p.makeEventLocked(EventPlay))
 	}
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(evs...)
 }
 
@@ -278,11 +325,16 @@ func (p *Player) Pause() {
 	p.mu.Lock()
 	wasPlaying := p.playing
 	p.playing, p.hasTick = false, false
+	if p.cancelTimer != nil {
+		p.cancelTimer()
+		p.cancelTimer = nil
+	}
 	p.syncAudioLocked(false)
 	if wasPlaying {
 		evs = append(evs, p.makeEventLocked(EventPause))
 	}
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(evs...)
 }
 
@@ -311,6 +363,7 @@ func (p *Player) SeekTo(frame int) {
 		evs = append(evs, p.makeEventLocked(EventFrameUpdate), p.makeEventLocked(EventTimeUpdate))
 	}
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(evs...)
 }
 
@@ -350,6 +403,7 @@ func (p *Player) SetVolume(v float64) {
 	p.syncAudioLocked(false)
 	ev := p.makeEventLocked(EventVolumeChange)
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(ev)
 }
 
@@ -363,6 +417,7 @@ func (p *Player) setMuted(muted bool) {
 	p.syncAudioLocked(!muted)
 	ev := p.makeEventLocked(EventVolumeChange)
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(ev)
 }
 
@@ -382,6 +437,7 @@ func (p *Player) SetPlaybackRate(rate float64) {
 	p.syncAudioLocked(true)
 	ev := p.makeEventLocked(EventRateChange)
 	p.mu.Unlock()
+	p.notifyChange()
 	p.dispatch(ev)
 }
 
@@ -390,6 +446,7 @@ func (p *Player) SetLoop(loop bool) {
 	p.loop = loop
 	p.syncAudioLocked(false)
 	p.mu.Unlock()
+	p.notifyChange()
 }
 
 func (p *Player) SetInOutFrames(inFrame, outFrame *int) {
@@ -402,6 +459,7 @@ func (p *Player) SetInOutFrames(inFrame, outFrame *int) {
 	}
 	p.syncAudioLocked(true)
 	p.mu.Unlock()
+	p.notifyChange()
 }
 
 func (p *Player) RequestFullscreen()         { p.setFullscreen(true, true) }
@@ -423,6 +481,7 @@ func (p *Player) setFullscreen(fs, notifyHost bool) {
 	if notifyHost && cb != nil {
 		cb(fs)
 	}
+	p.notifyChange()
 	p.dispatch(ev)
 }
 
@@ -622,8 +681,10 @@ func (p *Player) syncAudioLocked(seek bool) {
 func (p *Player) stepClock(c *ui.Context) {
 	var evs []Event
 	var nextDelay time.Duration
+	changed := false
 
 	p.mu.Lock()
+	p.cancelTimer = nil
 	if p.playing && p.eng != nil {
 		now := c.Now()
 		fps := p.fpsLocked()
@@ -659,6 +720,7 @@ func (p *Player) stepClock(c *ui.Context) {
 					}
 					p.currentFrame = p.clampFrameLocked(int(math.Floor(p.exactFrame + 1e-5)))
 					p.syncAudioLocked(true)
+					changed = true
 					evs = append(evs,
 						p.makeEventLocked(EventFrameUpdate), p.makeEventLocked(EventTimeUpdate),
 						p.makeEventLocked(EventEnded), p.makeEventLocked(EventPause),
@@ -668,6 +730,7 @@ func (p *Player) stepClock(c *ui.Context) {
 			if p.playing {
 				if nextIdx := max(lo, min(int(math.Floor(p.exactFrame+1e-5)), hi)); nextIdx != p.currentFrame {
 					p.currentFrame = nextIdx
+					changed = true
 					evs = append(evs, p.makeEventLocked(EventFrameUpdate), p.makeEventLocked(EventTimeUpdate))
 				}
 			}
@@ -687,10 +750,13 @@ func (p *Player) stepClock(c *ui.Context) {
 			nextDelay = min(max(time.Duration(remFrames*float64(time.Second)/effFPS), 4*time.Millisecond), 50*time.Millisecond)
 		}
 	}
+	if nextDelay > 0 && p.uiCtx == c {
+		p.cancelTimer = c.After(nextDelay, func() { p.stepClock(c) })
+	}
 	p.mu.Unlock()
 
-	if nextDelay > 0 {
-		c.After(nextDelay)
+	if changed && p.rev != nil {
+		p.rev.Set(p.rev.Peek() + 1)
 	}
 	p.dispatch(evs...)
 }

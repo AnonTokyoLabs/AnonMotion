@@ -36,8 +36,8 @@ func TestPlayerPlaybackAdvanceLoopAndEvents(t *testing.T) {
 	p.AddEventListener(EventEnded, func(ev Event) { events = append(events, ev.Type) })
 	p.AddEventListener(EventPause, func(ev Event) { events = append(events, ev.Type) })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p.View(c)
+	tt := ui.NewTester(func() {
+		p.View()
 	}, 800, 520)
 
 	if !tt.HasText("Initial Title") {
@@ -97,16 +97,16 @@ func TestPlayerInOutFramesAndReversePlaybackRate(t *testing.T) {
 	})
 	defer p.Close()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p.View(c)
+	tt := ui.NewTester(func() {
+		p.View()
 	}, 800, 520)
 
 	if got := p.GetCurrentFrame(); got != 10 {
 		t.Fatalf("start frame with InFrame=10: got %d, want 10", got)
 	}
 
-	// Advance 0.5s at 2x speed -> +30 frames in a 20-frame loop => 10 + (30 % 20) = 20.
-	tt.Advance(500 * time.Millisecond)
+	// Advance 0.5s at 2x speed (Advance adds one 1/60s trailing frame) -> +30 frames in a 20-frame loop => 10 + (30 % 20) = 20.
+	tt.Advance(500*time.Millisecond - time.Second/60)
 	if got := p.GetCurrentFrame(); got != 20 {
 		t.Fatalf("frame after 500ms at 2x in [10..29] loop = %d, want 20", got)
 	}
@@ -122,7 +122,7 @@ func TestPlayerInOutFramesAndReversePlaybackRate(t *testing.T) {
 	if !rateChanged {
 		t.Fatalf("expected ratechange event")
 	}
-	tt.Advance(500 * time.Millisecond)
+	tt.Advance(500*time.Millisecond - time.Second/60)
 	if got := p.GetCurrentFrame(); got != 25 {
 		t.Fatalf("frame after 500ms at -1x reverse wrap = %d, want 25", got)
 	}
@@ -143,8 +143,8 @@ func TestPlayerKeyboardShortcutsSeekAndLiveInputProps(t *testing.T) {
 	p.AddEventListener(EventPause, func(Event) { pauseCount++ })
 	p.AddEventListener(EventSeeked, func(Event) { seekCount++ })
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p.View(c)
+	tt := ui.NewTester(func() {
+		p.View()
 	}, 800, 520)
 
 	// Space key toggles play -> pause.
@@ -195,11 +195,11 @@ func TestPlayerKeyboardShortcutsSeekAndLiveInputProps(t *testing.T) {
 	}
 
 	// ClickToPlay: clicking on the stage toggles play/pause.
-	tt.ClickAt(400, 200)
+	tt.ClickAt(ui.Point{X: 400, Y: 200})
 	if !p.IsPlaying() {
 		t.Fatalf("expected ClickToPlay stage click to start playback")
 	}
-	tt.ClickAt(400, 200)
+	tt.ClickAt(ui.Point{X: 400, Y: 200})
 	if p.IsPlaying() {
 		t.Fatalf("expected second ClickToPlay stage click to pause playback")
 	}
@@ -227,8 +227,8 @@ func TestEngineMixSoundtrackAndNestedJSPlayer(t *testing.T) {
 	p := New(nestedEng, Options{DisableAudio: true, InitialFrame: 10})
 	defer p.Close()
 
-	tt := ui.NewTester(func(c *ui.Context) {
-		p.View(c)
+	tt := ui.NewTester(func() {
+		p.View()
 	}, 640, 360)
 
 	if !tt.HasText("PiP #15") {

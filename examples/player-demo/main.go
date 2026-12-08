@@ -16,6 +16,7 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -30,13 +31,18 @@ func main() {
 		logMu   sync.Mutex
 		evLines []string
 	)
+	linesSig := ui.NewSignalFunc([]string(nil), nil)
 	appendLog := func(line string) {
 		logMu.Lock()
 		evLines = append(evLines, line)
 		if len(evLines) > 10 {
 			evLines = evLines[len(evLines)-10:]
 		}
+		cp := append([]string(nil), evLines...)
 		logMu.Unlock()
+		if winRef != nil {
+			winRef.Update(func() { linesSig.Set(cp) })
+		}
 	}
 
 	p := player.New(eng, player.Options{
@@ -68,80 +74,94 @@ func main() {
 		})
 	}
 
-	title := "AnonMotion Player"
-	subtitle := "Live native GPU Player"
-	trimActive := false
-	splitPos := float32(820)
+	title := ui.NewSignal("AnonMotion Player")
+	subtitle := ui.NewSignal("Live native GPU Player")
+	trimActive := ui.NewSignal(false)
+	splitPos := ui.NewSignal(float32(820))
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:  "AnonMotion 鈥?Embeddable Player Demo",
+			Title:  "AnonMotion — Embeddable Player Demo",
 			Width:  1200,
 			Height: 720,
-			Content: ui.View(func(c *ui.Context) {
-				t := c.Theme()
-				ui.Split(c, &splitPos, func() {
-					ui.Column(c).Fill().Padding(t.Space(3)).Gap(t.Space(2)).Children(func() {
-						p.View(c).Grow(1).FillWidth()
+			Content: ui.View(func() {
+				c := ui.Current()
+				ui.Split(splitPos, func() {
+					ui.Column().Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Dynamic(func() s.Attr {
+							t := c.Theme()
+							return s.Of(s.Padding(t.Space(3)), s.Gap(t.Space(2)))
+						}),
+					).Children(func() {
+						p.View().Style(s.Grow(1), s.Width(s.Fill))
 					})
 				}, func() {
-					ui.Column(c).Fill().Padding(t.Space(3)).Gap(t.Space(3)).Background(t.Surface).Children(func() {
-						ui.Text(c, "PlayerRef & Live Props").FontSize(t.Rem(1.1)).Bold()
-						ui.Divider(c)
+					ui.Column().Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Dynamic(func() s.Attr {
+							t := c.Theme()
+							return s.Of(s.Padding(t.Space(3)), s.Gap(t.Space(3)))
+						}),
+						s.Background(s.Palette.Surface),
+					).Children(func() {
+						ui.Text("PlayerRef & Live Props").Style(
+							s.FontSize(func() float32 { return c.Theme().Rem(1.1) }),
+							s.FontWeight(s.Bold),
+						)
+						ui.Divider()
 
 						// Live SetInputProps controls
-						ui.Text(c, "Title (live inputProps)").TextColor(t.TextMuted)
-						if ui.TextInput(c, &title).FillWidth().Changed() {
-							_ = p.SetInputProps(map[string]any{"title": title, "subtitle": subtitle})
-						}
-						ui.Text(c, "Subtitle").TextColor(t.TextMuted)
-						if ui.TextInput(c, &subtitle).FillWidth().Changed() {
-							_ = p.SetInputProps(map[string]any{"title": title, "subtitle": subtitle})
-						}
+						ui.Text("Title (live inputProps)").Style(s.TextColor(s.Palette.TextMuted))
+						ui.TextInput(title).OnChange(func() {
+							_ = p.SetInputProps(map[string]any{"title": title.Peek(), "subtitle": subtitle.Peek()})
+						}).Style(s.Width(s.Fill))
+						ui.Text("Subtitle").Style(s.TextColor(s.Palette.TextMuted))
+						ui.TextInput(subtitle).OnChange(func() {
+							_ = p.SetInputProps(map[string]any{"title": title.Peek(), "subtitle": subtitle.Peek()})
+						}).Style(s.Width(s.Fill))
 
-						ui.Divider(c)
-						ui.Text(c, "Imperative PlayerRef").TextColor(t.TextMuted)
-						ui.Row(c).Gap(t.Space(2)).Children(func() {
-							if ui.PrimaryButton(c, "Play").Clicked() {
-								p.Play()
-							}
-							if ui.Button(c, "Pause").Clicked() {
-								p.Pause()
-							}
-							if ui.Button(c, "Seek 0").Clicked() {
-								p.SeekTo(0)
-							}
-							if ui.Button(c, "Seek 60").Clicked() {
-								p.SeekTo(60)
-							}
+						ui.Divider()
+						ui.Text("Imperative PlayerRef").Style(s.TextColor(s.Palette.TextMuted))
+						ui.Row().Style(s.Gap(func() float32 { return c.Theme().Space(2) })).Children(func() {
+							ui.PrimaryButton("Play").OnClick(func() { p.Play() })
+							ui.Button("Pause").OnClick(func() { p.Pause() })
+							ui.Button("Seek 0").OnClick(func() { p.SeekTo(0) })
+							ui.Button("Seek 60").OnClick(func() { p.SeekTo(60) })
 						})
 
-						ui.Row(c).AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-							ui.Text(c, "Trim [30..120]").TextColor(t.TextMuted)
-							if ui.Switch(c, &trimActive).Changed() {
-								if trimActive {
+						ui.Row().Style(
+							s.Align(s.Center),
+							s.Gap(func() float32 { return c.Theme().Space(2) }),
+						).Children(func() {
+							ui.Switch(trimActive, "Trim [30..120]").OnChange(func() {
+								if trimActive.Peek() {
 									p.SetInOutFrames(player.Int(30), player.Int(120))
 								} else {
 									p.SetInOutFrames(nil, nil)
 								}
-							}
+							})
 						})
 
-						ui.Divider(c)
-						ui.Text(c, "Event Log").TextColor(t.TextMuted)
-						logMu.Lock()
-						lines := append([]string(nil), evLines...)
-						logMu.Unlock()
-						ui.Column(c).Grow(1).FillWidth().Gap(t.Space(1)).Children(func() {
-							if len(lines) == 0 {
-								ui.Text(c, "Interact with the player to see events.").TextColor(t.TextMuted)
-							}
-							for _, ln := range lines {
-								ui.Text(c, ln).FontSize(t.Rem(0.82))
-							}
+						ui.Divider()
+						ui.Text("Event Log").Style(s.TextColor(s.Palette.TextMuted))
+						ui.Column().Style(
+							s.Grow(1), s.Width(s.Fill),
+							s.Gap(func() float32 { return c.Theme().Space(1) }),
+						).Children(func() {
+							ui.Dynamic(func() {
+								lines := linesSig.Get()
+								if len(lines) == 0 {
+									ui.Text("Interact with the player to see events.").Style(s.TextColor(s.Palette.TextMuted))
+									return
+								}
+								for _, ln := range lines {
+									ui.Text(ln).Style(s.FontSize(func() float32 { return c.Theme().Rem(0.82) }))
+								}
+							})
 						})
 					})
-				}).Fill()
+				}).Style(s.Width(s.Fill), s.Height(s.Fill))
 			}),
 		})
 		winRef = win

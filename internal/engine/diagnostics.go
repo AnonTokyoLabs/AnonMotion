@@ -16,6 +16,7 @@ import (
 
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 	"github.com/egoist/mygo/plugins/render"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -156,8 +157,8 @@ func probeRenderers(ctx context.Context) RendererStatus {
 		Height: 16,
 		FPS:    30,
 		Frames: 1,
-		View: func(c *ui.Context, _ render.Frame) {
-			ui.Box(c).Fill().Background(ui.RGB(15, 23, 42))
+		View: func(_ render.Frame) {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(15, 23, 42)))
 		},
 	}
 
@@ -441,11 +442,11 @@ func isAnonMotionTempName(name string) bool {
 
 // BenchmarkCase defines one renderer / encoder / worker configuration to benchmark.
 type BenchmarkCase struct {
-	Renderer  render.Renderer
-	Encoder   string // "frames", "system", "ffmpeg", or "ffmpeg:<hwenc>" (e.g. "ffmpeg:nvenc", "ffmpeg:none")
-	Codec     render.Codec
-	Workers   int
-	Preset    string
+	Renderer render.Renderer
+	Encoder  string // "frames", "system", "ffmpeg", or "ffmpeg:<hwenc>" (e.g. "ffmpeg:nvenc", "ffmpeg:none")
+	Codec    render.Codec
+	Workers  int
+	Preset   string
 }
 
 // BenchmarkOptions configures RunBenchmark.

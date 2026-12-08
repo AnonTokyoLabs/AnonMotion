@@ -11,6 +11,7 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,10 +26,11 @@ type studioState struct {
 	engOpts    engine.Options
 	eng        *engine.Engine
 	player     *player.Player
-	errMsg     string
-	reloads    int
-	compIDs    []string
-	selectedID string
+	errMsg     *ui.Signal[string]
+	reloads    *ui.Signal[int]
+	compIDs    *ui.Signal[[]string]
+	selectedID *ui.Signal[string]
+	specSig    *ui.Signal[engine.Spec]
 	switchCh   chan string
 }
 
@@ -75,18 +77,27 @@ func RunWithOptions(entryPath string, opts Options) error {
 		}
 	}
 	p := player.New(eng, playerOpts)
+	spec := eng.Spec()
 	state := &studioState{
-		entryPath: entryPath, engOpts: opts.Engine, eng: eng, player: p,
-		compIDs: listCompIDs(entryPath), selectedID: eng.Spec().ID, switchCh: make(chan string, 4),
+		entryPath:  entryPath,
+		engOpts:    opts.Engine,
+		eng:        eng,
+		player:     p,
+		errMsg:     ui.NewSignal(""),
+		reloads:    ui.NewSignal(0),
+		compIDs:    ui.NewSignalFunc(listCompIDs(entryPath), slices.Equal),
+		selectedID: ui.NewSignal(spec.ID),
+		specSig:    ui.NewSignalFunc(spec, nil),
+		switchCh:   make(chan string, 4),
 	}
 	stopWatch := make(chan struct{})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:   windowTitle(state.eng.Spec()),
+			Title:   windowTitle(spec),
 			Width:   1180,
 			Height:  760,
-			Content: ui.View(func(c *ui.Context) { studioView(c, state) }),
+			Content: ui.View(func() { studioView(state) }),
 		})
 		winRef = win
 		win.OnEnterFullScreen(func() { p.SetFullscreenState(true) })
@@ -100,50 +111,82 @@ func RunWithOptions(entryPath string, opts Options) error {
 	return runErr
 }
 
-func studioView(c *ui.Context, st *studioState) {
-	t := c.Theme()
-	spec := st.eng.Spec()
-	fps := spec.FPS
-	if fps <= 0 {
-		fps = 30
-	}
-	banner := st.errMsg
-	if banner == "" {
-		if runtimeErr := st.eng.Err(); runtimeErr != nil {
-			banner = runtimeErr.Error()
+func studioView(st *studioState) {
+	c := ui.Current()
+	bannerText := ui.NewMemo(func() string {
+		if msg := st.errMsg.Get(); msg != "" {
+			return msg
 		}
-	}
+		_ = st.specSig.Get()
+		if st.eng != nil {
+			if runtimeErr := st.eng.Err(); runtimeErr != nil {
+				return runtimeErr.Error()
+			}
+		}
+		return ""
+	})
 
-	ui.Column(c).Fill().Padding(t.Space(3)).Gap(t.Space(2.5)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-			if len(st.compIDs) > 1 {
-				if ui.Select(c, &st.selectedID, st.compIDs).Width(t.Rem(14)).Changed() {
+	ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.Dynamic(func() style.Attr {
+			t := c.Theme()
+			return style.Of(style.Padding(t.Space(3)), style.Gap(t.Space(2.5)))
+		}),
+	).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill), style.Align(style.Center),
+			style.Gap(func() float32 { return c.Theme().Space(2) }),
+		).Children(func() {
+			ui.Show(func() bool { return len(st.compIDs.Get()) > 1 }, func() {
+				ui.Select(st.selectedID, st.compIDs).OnChange(func() {
 					select {
-					case st.switchCh <- st.selectedID:
+					case st.switchCh <- st.selectedID.Peek():
 					default:
 					}
+				}).Style(style.Width(func() style.Length { return style.Px(c.Theme().Rem(14)) }))
+			}, func() {
+				ui.Text(func() string { return st.specSig.Get().ID }).Style(
+					style.FontSize(func() float32 { return c.Theme().Rem(1.15) }),
+					style.FontWeight(style.Bold),
+				)
+			})
+			ui.Badge(func() string {
+				spec := st.specSig.Get()
+				return fmt.Sprintf("%dx%d", spec.Width, spec.Height)
+			})
+			ui.Badge(func() string {
+				fps := st.specSig.Get().FPS
+				if fps <= 0 {
+					fps = 30
 				}
-			} else {
-				ui.Text(c, spec.ID).FontSize(t.Rem(1.15)).Bold()
-			}
-			ui.Badge(c, fmt.Sprintf("%dx%d", spec.Width, spec.Height))
-			ui.Badge(c, fmt.Sprintf("%.0f fps", fps))
-			ui.Badge(c, fmt.Sprintf("%d frames", spec.Frames))
-			if st.reloads > 0 {
-				ui.Badge(c, fmt.Sprintf("reloaded #%d", st.reloads))
-			}
-			ui.Spacer(c)
-			ui.Text(c, filepath.Base(st.entryPath)).TextColor(t.TextMuted)
+				return fmt.Sprintf("%.0f fps", fps)
+			})
+			ui.Badge(func() string {
+				return fmt.Sprintf("%d frames", st.specSig.Get().Frames)
+			})
+			ui.Show(func() bool { return st.reloads.Get() > 0 }, func() {
+				ui.Badge(func() string { return fmt.Sprintf("reloaded #%d", st.reloads.Get()) })
+			})
+			ui.Spacer()
+			ui.Text(filepath.Base(st.entryPath)).Style(style.TextColor(style.Palette.TextMuted))
 		})
 
-		if banner != "" {
-			ui.Box(c).FillWidth().Padding(t.Space(2.5), t.Space(3.5)).Radius(t.Radius).
-				Background(ui.RGBA(239, 68, 68, 0.16)).Border(1, ui.RGBA(239, 68, 68, 0.5)).
-				Children(func() { ui.Text(c, banner).TextColor(ui.Hex("#fca5a5")) })
-		}
+		ui.Show(func() bool { return bannerText.Get() != "" }, func() {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Dynamic(func() style.Attr {
+					t := c.Theme()
+					return style.Of(style.Padding(t.Space(2.5), t.Space(3.5)), style.Radius(t.Radius))
+				}),
+				style.Background(style.RGBA(239, 68, 68, 0.16)),
+				style.BorderWidth(1), style.BorderColor(style.RGBA(239, 68, 68, 0.5)),
+			).Children(func() {
+				ui.Text(bannerText).Style(style.TextColor(style.Hex("#fca5a5")))
+			})
+		})
 
 		if st.player != nil {
-			st.player.View(c).Grow(1).FillWidth()
+			st.player.View().Style(style.Grow(1), style.Width(style.Fill))
 		}
 	})
 }
@@ -162,7 +205,7 @@ func watchAndReload(win *mygo.Window, st *studioState, stop <-chan struct{}) {
 		if err != nil {
 			mtimes = snapshotMtimes(slices.Collect(maps.Keys(mtimes)))
 			errText := err.Error()
-			win.Update(func() { st.errMsg = errText })
+			win.Update(func() { st.errMsg.Set(errText) })
 			return
 		}
 		newCompIDs := listCompIDs(st.entryPath)
@@ -171,9 +214,12 @@ func watchAndReload(win *mygo.Window, st *studioState, stop <-chan struct{}) {
 		win.Update(func() {
 			st.engOpts, st.eng = loadOpts, newEng
 			st.player.SetEngine(newEng, preservePos)
-			st.selectedID, st.compIDs, st.errMsg = spec.ID, newCompIDs, ""
+			st.selectedID.Set(spec.ID)
+			st.compIDs.Set(newCompIDs)
+			st.specSig.Set(spec)
+			st.errMsg.Set("")
 			if preservePos {
-				st.reloads++
+				st.reloads.Set(st.reloads.Peek() + 1)
 			}
 			win.SetTitle(windowTitle(spec))
 		})

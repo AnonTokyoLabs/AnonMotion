@@ -17,6 +17,7 @@ import (
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/plugins/render"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,7 +30,7 @@ type Spec struct {
 	Frames      int
 	Scale       float32
 	Dark        bool
-	Background  ui.Color
+	Background  style.Color
 	Transparent bool
 	MotionBlur  render.MotionBlur
 	Locale      string
@@ -249,17 +250,17 @@ func (e *Engine) currentProps() ([]byte, uint64) {
 }
 
 // RenderFrame mounts a single composition frame directly into a live MyGo ui.Context.
-func (e *Engine) RenderFrame(c *ui.Context, frame int) error {
+func (e *Engine) RenderFrame(frame int) error {
 	frame = max(0, frame)
 	if e.spec.Frames > 0 && frame >= e.spec.Frames {
 		frame = e.spec.Frames - 1
 	}
-	vm, err := e.vmForContext(c)
+	vm, err := e.vmForContext()
 	if err != nil {
 		return err
 	}
 	vm.audioOnly, vm.precomp, vm.audioCollector = false, nil, nil
-	return vm.render(c, render.Frame{Index: frame, Count: e.spec.Frames, FPS: e.spec.FPS})
+	return vm.render(render.FrameAt(frame, e.spec.Frames, e.spec.FPS))
 }
 
 func (e *Engine) Err() error {
@@ -291,7 +292,23 @@ func (e *Engine) Composition() render.Composition {
 		Width: e.spec.Width, Height: e.spec.Height, FPS: e.spec.FPS, Frames: e.spec.Frames,
 		Scale: e.spec.Scale, Dark: e.spec.Dark, Background: e.spec.Background,
 		Transparent: e.spec.Transparent, Locale: e.spec.Locale, MotionBlur: e.spec.MotionBlur,
-		View: e.renderFrame,
+		View: func(f render.Frame) {
+			if ps := e.activePass.Load(); ps != nil && ps.isAudioPass() {
+				if !e.HasAudio() {
+					return
+				}
+				if ps.hasPremixed {
+					if ps.premixedAudio != nil {
+						f.Audio(ps.premixedAudio, render.AudioOptions{Volume: 1})
+					}
+					return
+				}
+			}
+			ui.Dynamic(func() {
+				_ = f.Exact()
+				e.renderFrame(f)
+			})
+		},
 	}
 }
 
@@ -359,59 +376,61 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 	return fn()
 }
 
-func (e *Engine) renderFrame(c *ui.Context, f render.Frame) {
+func (e *Engine) renderFrame(f render.Frame) {
 	if e.Err() != nil {
 		return
 	}
-	if ps := e.activePass.Load(); ps != nil && ps.isAudioPass(c) {
+	if ps := e.activePass.Load(); ps != nil && ps.isAudioPass() {
 		if !e.HasAudio() {
 			return
 		}
 		if ps.hasPremixed {
-			if ps.premixedAudio != nil && f.Index >= ps.from && f.Index < ps.to {
+			idx := f.Index()
+			if ps.premixedAudio != nil && idx >= ps.from && idx < ps.to {
 				f.Audio(ps.premixedAudio, render.AudioOptions{Volume: 1})
 			}
 			return
 		}
 	}
-	vm, err := e.vmForContext(c)
+	vm, err := e.vmForContext()
 	if err != nil {
 		e.recordErr(err)
 		return
 	}
 	if ps := e.activePass.Load(); ps != nil {
-		if ps.isAudioPass(c) {
+		if ps.isAudioPass() {
 			if !e.HasAudio() {
 				return
 			}
 			vm.audioOnly, vm.precomp = true, nil
 			defer func() { vm.audioOnly = false }()
-			e.recordErr(vm.render(c, f))
+			e.recordErr(vm.render(f))
 			return
 		}
-		if f.Index < ps.from {
+		fIdx := f.Index()
+		if fIdx < ps.from {
 			vm.audioOnly, vm.skipCanvas, vm.precomp = false, true, nil
 			defer func() { vm.skipCanvas = false }()
-			e.recordErr(vm.render(c, f))
+			e.recordErr(vm.render(f))
 			return
 		}
 		if e.spec.MotionBlur.Samples <= 1 {
-			pf := ps.takePrecomp(e, f.Index)
+			pf := ps.takePrecomp(e, fIdx)
 			if pf != nil && pf.err != nil {
 				e.recordErr(pf.err)
 				return
 			}
 			vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, pf
 			defer func() { vm.precomp = nil }()
-			e.recordErr(vm.render(c, f))
+			e.recordErr(vm.render(f))
 			return
 		}
 	}
 	vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, nil
-	e.recordErr(vm.render(c, f))
+	e.recordErr(vm.render(f))
 }
 
-func (e *Engine) renderChunkFrameWithVM(vm *workerVM, c *ui.Context, frameIdx int, skipCanvas bool, pf *precompFrame) {
+func (e *Engine) renderChunkFrameWithVM(vm *workerVM, frameIdx int, skipCanvas bool, pf *precompFrame) {
 	if e.Err() != nil {
 		return
 	}
@@ -420,7 +439,7 @@ func (e *Engine) renderChunkFrameWithVM(vm *workerVM, c *ui.Context, frameIdx in
 		vm.skipCanvas = false
 		vm.precomp = nil
 	}()
-	e.recordErr(vm.render(c, render.Frame{Index: frameIdx, Count: e.spec.Frames, FPS: e.spec.FPS}))
+	e.recordErr(vm.render(render.FrameAt(frameIdx, e.spec.Frames, e.spec.FPS)))
 }
 
 func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
@@ -436,7 +455,8 @@ func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
 	return vm, nil
 }
 
-func (e *Engine) vmForContext(c *ui.Context) (*workerVM, error) {
+func (e *Engine) vmForContext() (*workerVM, error) {
+	c := ui.Current()
 	if v, ok := e.vms.Load(c); ok {
 		return v.(*workerVM), nil
 	}
@@ -464,9 +484,12 @@ type workerVM struct {
 	propsGen  uint64
 	assetsVal moejs.Value
 
-	ctx               *ui.Context
 	frameStack        []render.Frame
 	stacks            []siblingStack
+	motionSlot        int
+	motionAnims       map[string]*motionValueState
+	motionColorAnims  map[string]*motionColorState
+	motionStartTimes  map[string]motionStartEntry
 	textStyles        []inheritedTextStyle
 	contextStack      []contextEntry
 	rootFrameIdx      int
@@ -771,7 +794,7 @@ func (vm *workerVM) bindComposition(propsJSON, assetsJSON []byte) error {
 	return nil
 }
 
-func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
+func (vm *workerVM) render(f render.Frame) error {
 	if latestGen := vm.eng.propsGen.Load(); latestGen != vm.propsGen {
 		raw, gen := vm.eng.currentProps()
 		pv, err := vm.rt.ParseJSON(raw)
@@ -781,15 +804,16 @@ func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
 		vm.propsVal, vm.propsGen = pv, gen
 	}
 
-	vm.ctx, vm.rootFrameIdx, vm.offscreenSlot = c, f.Index, 0
+	fIdx := f.Index()
+	vm.rootFrameIdx, vm.offscreenSlot = fIdx, 0
 	vm.frameShaderGen++
 	vm.frameShaderDescs = vm.frameShaderDescs[:0]
+	vm.motionSlot = 0
 	vm.frameStack = append(vm.frameStack[:0], f)
 	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
 	vm.textStyles = vm.textStyles[:0]
 	vm.contextStack = vm.contextStack[:0]
 	defer func() {
-		vm.ctx = nil
 		vm.frameStack = vm.frameStack[:0]
 		vm.stacks = vm.stacks[:0]
 		vm.textStyles = vm.textStyles[:0]
@@ -798,10 +822,10 @@ func (vm *workerVM) render(c *ui.Context, f render.Frame) error {
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)
 	if err != nil {
-		return fmt.Errorf("frame %d: %w", f.Index, err)
+		return fmt.Errorf("frame %d: %w", fIdx, err)
 	}
 	if err := vm.mountValue(rootVal); err != nil {
-		return fmt.Errorf("frame %d: %w", f.Index, err)
+		return fmt.Errorf("frame %d: %w", fIdx, err)
 	}
 	return nil
 }

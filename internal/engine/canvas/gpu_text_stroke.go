@@ -237,22 +237,22 @@ func dilateAlphaCircular(fill []uint8, cw, ch, radiusQ int) []uint8 {
 	return dil
 }
 
-func (tc *TextStrokeCache) getOrRender(span ui.Span, pad, radiusQ int) *textStrokeCacheEntry {
-	key := textStrokeCacheKey{span.Text, span.Font, int(math.Round(float64(span.Size) * 10)), span.Weight, span.Italic, pad, radiusQ}
+func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeCacheEntry {
+	key := textStrokeCacheKey{c.Text, c.FontFamily, int(math.Round(float64(c.FontSize) * 10)), c.FontWeight, c.Italic, pad, radiusQ}
 	return tc.cache.getOrCompute(key, func() (*textStrokeCacheEntry, bool) {
-		tw, th := MeasureTextCached(span.Text, span.Font, span.Size, span.Weight, span.Italic)
+		tw, th := MeasureTextCached(c.Text, c.FontFamily, c.FontSize, c.FontWeight, c.Italic)
 		if tw < 1 {
-			tw = span.Size
+			tw = c.FontSize
 		}
 		if th < 1 {
-			th = span.Size * 1.25
+			th = c.FontSize * 1.25
 		}
 		cw := max(8, int(math.Ceil(float64(tw)))+pad*2+4)
 		ch := max(8, int(math.Ceil(float64(th)))+pad*2+4)
 		if cw > 2048 || ch > 2048 {
 			return nil, false
 		}
-		capImg, measuredW := rasterizeWhiteSpan(span, cw, ch, pad, 10000)
+		capImg, measuredW := rasterizeWhiteSpan(c.baseSpan(), cw, ch, pad, 10000)
 		if capImg == nil {
 			return nil, false
 		}
@@ -306,7 +306,7 @@ func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	if cache == nil {
 		cache = globalTextStrokeCache
 	}
-	ent := cache.getOrRender(c.baseSpan(), pad, radiusQ)
+	ent := cache.getOrRender(c, pad, radiusQ)
 	if ent == nil || ent.bmp == nil {
 		return false
 	}

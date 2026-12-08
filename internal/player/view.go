@@ -3,8 +3,8 @@ package player
 import (
 	"fmt"
 	"math"
-	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,240 +23,346 @@ func (p *Player) toggleFullscreen(cur bool) {
 	}
 }
 
-// View renders the interactive Player component directly inside any MyGo ui.Context.
-func (p *Player) View(c *ui.Context) ui.Element {
-	p.stepClock(c)
+// View renders the interactive Player component inside the current MyGo view.
+func (p *Player) View() ui.Element {
+	c := ui.Current()
+	p.attachContext(c)
+	ui.OnCleanup(func() { p.detachContext(c) })
+	c.Post(func() { p.stepClock(c) })
 
-	t := c.Theme()
-	s := p.snapshot()
+	hovered := ui.NewSignal(false)
+	initSnap := p.snapshot()
 
-	root := ui.Column(c).Fill().Radius(t.Radius).Clip().
-		Background(ui.Hex("#020617")).Border(1, t.Border).Focusable()
+	root := ui.Column().Style(
+		style.Width(style.Fill), style.Height(style.Fill),
+		style.Radius(func() float32 { return c.Theme().Radius }),
+		style.Overflow(style.Clip),
+		style.Background(style.Hex("#020617")),
+		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+	).Focusable().OnHover(func(in bool) { hovered.Set(in) })
 
-	shortcut := func(mod ui.Modifiers, key ui.Key) bool {
-		return root.Shortcut(mod, key) || c.Shortcut(mod, key)
+	if p.spaceKeyEnabled() {
+		if initSnap.opts.Controls {
+			ui.Shortcut(0, ui.KeySpace, func() { p.Toggle() })
+		} else {
+			root.OnShortcut(0, ui.KeySpace, func() { p.Toggle() })
+		}
 	}
-	if p.spaceKeyEnabled() && (root.Shortcut(0, ui.KeySpace) || (s.opts.Controls && c.Shortcut(0, ui.KeySpace))) {
-		p.Toggle()
-	}
-	if s.opts.Controls {
-		switch {
-		case shortcut(ui.Shift, ui.KeyLeft):
+	if initSnap.opts.Controls {
+		ui.Shortcut(ui.Shift, ui.KeyLeft, func() {
+			s := p.snapshot()
 			p.Pause()
 			p.SeekTo(max(s.curFrame-10, s.lo))
-		case shortcut(ui.Shift, ui.KeyRight):
+		})
+		ui.Shortcut(ui.Shift, ui.KeyRight, func() {
+			s := p.snapshot()
 			p.Pause()
 			p.SeekTo(min(s.curFrame+10, s.hi))
-		case shortcut(0, ui.KeyLeft):
+		})
+		ui.Shortcut(0, ui.KeyLeft, func() {
+			s := p.snapshot()
 			p.Pause()
 			p.SeekTo(max(s.curFrame-1, s.lo))
-		case shortcut(0, ui.KeyRight):
+		})
+		ui.Shortcut(0, ui.KeyRight, func() {
+			s := p.snapshot()
 			p.Pause()
 			p.SeekTo(min(s.curFrame+1, s.hi))
-		case shortcut(0, ui.KeyHome):
+		})
+		ui.Shortcut(0, ui.KeyHome, func() {
+			s := p.snapshot()
 			p.SeekTo(s.lo)
-		case shortcut(0, ui.KeyEnd):
+		})
+		ui.Shortcut(0, ui.KeyEnd, func() {
+			s := p.snapshot()
 			p.SeekTo(s.hi)
-		case shortcut(0, ui.KeyM):
-			p.ToggleMute()
-		case shortcut(0, ui.KeyL):
-			p.SetLoop(!s.loop)
-		case p.allowFullscreen() && shortcut(0, ui.KeyF):
-			p.toggleFullscreen(s.fullscreen)
+		})
+		ui.Shortcut(0, ui.KeyM, func() { p.ToggleMute() })
+		ui.Shortcut(0, ui.KeyL, func() { p.SetLoop(!p.GetLoop()) })
+		if p.allowFullscreen() {
+			ui.Shortcut(0, ui.KeyF, func() { p.toggleFullscreen(p.IsFullscreen()) })
 		}
 	}
 
 	root.Children(func() {
-		stage := ui.Box(c).Grow(1).FillWidth().Clip().Background(ui.Hex("#020617"))
+		stageAttrs := []style.Attr{
+			style.Grow(1), style.Width(style.Fill), style.Overflow(style.Clip),
+			style.Background(style.Hex("#020617")),
+		}
 		if p.clickToPlay() {
-			stage.Cursor(ui.CursorPointer)
+			stageAttrs = append(stageAttrs, style.Cursor(style.CursorPointer))
 		}
-
-		stageW, stageH := s.stageW, s.stageH
-		if b := stage.Bounds(); b.W > 1 && b.H > 1 {
-			stageW, stageH = b.W, b.H
-			p.mu.Lock()
-			p.stageW, p.stageH, p.stageMeasured = stageW, stageH, true
-			p.mu.Unlock()
-		} else {
-			if stageW <= 1 || stageH <= 1 {
-				stageW, stageH = 640, 360
-			}
-			if !s.stageMeasured {
-				c.After(time.Millisecond)
-			}
+		stage := ui.Box().Style(stageAttrs...)
+		if p.clickToPlay() {
+			stage.OnClick(func() { p.Toggle() })
 		}
-
-		if p.clickToPlay() && stage.Clicked() {
-			p.Toggle()
-		}
-		if s.opts.DoubleClickToFullscreen && p.allowFullscreen() && stage.DoubleClicked() {
-			p.toggleFullscreen(s.fullscreen)
+		if initSnap.opts.DoubleClickToFullscreen && p.allowFullscreen() {
+			stage.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress && ev.Clicks == 2 {
+					p.toggleFullscreen(p.IsFullscreen())
+				}
+			})
 		}
 
 		stage.Children(func() {
-			if s.eng == nil {
-				if s.opts.RenderLoading != nil {
-					s.opts.RenderLoading(c)
-				} else {
-					ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Gap(t.Space(2)).Children(func() {
-						ui.Text(c, "Loading composition...").TextColor(t.TextMuted)
-					})
+			ui.Dynamic(func() {
+				_ = p.rev.Get()
+				sz := stage.Size().Get()
+				s := p.snapshot()
+				stageW, stageH := s.stageW, s.stageH
+				if sz.Width > 1 && sz.Height > 1 {
+					stageW, stageH = sz.Width, sz.Height
+					p.mu.Lock()
+					p.stageW, p.stageH, p.stageMeasured = stageW, stageH, true
+					p.mu.Unlock()
+				} else if stageW <= 1 || stageH <= 1 {
+					stageW, stageH = 640, 360
 				}
-				return
-			}
 
-			spec := s.eng.Spec()
-			compScale := spec.Scale
-			if compScale <= 0 {
-				compScale = 1
-			}
-			dipW, dipH := max(float32(spec.Width)/compScale, 1), max(float32(spec.Height)/compScale, 1)
-			fit := min(stageW/dipW, stageH/dipH)
-			if fit <= 0 {
-				fit = 1
-			}
-
-			canvasBox := ui.Box(c).
-				Absolute().Left((stageW-dipW)*0.5).Top((stageH-dipH)*0.5).Size(dipW, dipH).
-				Clip().TransformOrigin(0.5, 0.5).Scale(fit, fit)
-			if !spec.Transparent {
-				bg := spec.Background
-				if bg == (ui.Color{}) {
-					if spec.Dark {
-						bg = ui.Hex("#09090b")
+				if s.eng == nil {
+					if s.opts.RenderLoading != nil {
+						s.opts.RenderLoading()
 					} else {
-						bg = ui.RGB(255, 255, 255)
-					}
-				}
-				canvasBox.Background(bg)
-			}
-
-			var renderErr error
-			canvasBox.Children(func() { renderErr = s.eng.RenderFrame(c, s.curFrame) })
-			if renderErr != nil {
-				p.recordRenderErr(renderErr)
-				if s.opts.ErrorFallback != nil {
-					ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Children(func() { s.opts.ErrorFallback(c, renderErr) })
-				} else {
-					ui.Column(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).
-						AlignItems(ui.Center).Justify(ui.Center).Padding(t.Space(4)).
-						Background(ui.RGBA(15, 23, 42, 0.88)).
-						Children(func() {
-							ui.Box(c).Padding(t.Space(3), t.Space(4)).Radius(t.Radius).
-								Background(ui.RGBA(239, 68, 68, 0.16)).Border(1, ui.RGBA(239, 68, 68, 0.5)).
-								Children(func() { ui.Text(c, renderErr.Error()).TextColor(ui.Hex("#fca5a5")) })
+						t := ui.Untrack(func() *ui.Theme { return c.Theme() })
+						ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(t.Space(2))).Children(func() {
+							ui.Text("Loading composition...").Style(style.TextColor(style.Palette.TextMuted))
 						})
+					}
+					return
 				}
-			}
 
-			showPoster := (s.unplayed && s.opts.ShowPosterWhenUnplayed) ||
-				(!s.playing && !s.unplayed && !s.ended && s.opts.ShowPosterWhenPaused) ||
-				(s.ended && s.opts.ShowPosterWhenEnded)
-			if showPoster && renderErr == nil {
-				ui.Box(c).Absolute().Top(0).Right(0).Bottom(0).Left(0).Children(func() {
-					if s.opts.RenderPoster != nil {
-						s.opts.RenderPoster(c, s.curFrame)
+				spec := s.eng.Spec()
+				compScale := spec.Scale
+				if compScale <= 0 {
+					compScale = 1
+				}
+				dipW, dipH := max(float32(spec.Width)/compScale, 1), max(float32(spec.Height)/compScale, 1)
+				fit := min(stageW/dipW, stageH/dipH)
+				if fit <= 0 {
+					fit = 1
+				}
+
+				boxAttrs := []style.Attr{
+					style.Position(style.Absolute),
+					style.Left(style.Offset((stageW - dipW) * 0.5)),
+					style.Top(style.Offset((stageH - dipH) * 0.5)),
+					style.Width(dipW), style.Height(dipH),
+					style.Overflow(style.Clip),
+					style.Origin(0.5, 0.5),
+					style.Scale(fit),
+				}
+				if !spec.Transparent {
+					bg := spec.Background
+					if bg == (style.Color{}) {
+						if spec.Dark {
+							bg = style.Hex("#09090b")
+						} else {
+							bg = style.RGB(255, 255, 255)
+						}
+					}
+					boxAttrs = append(boxAttrs, style.Background(bg))
+				}
+				canvasBox := ui.Box().Style(boxAttrs...)
+
+				var renderErr error
+				canvasBox.Children(func() { renderErr = s.eng.RenderFrame(s.curFrame) })
+				if renderErr != nil {
+					p.recordRenderErr(renderErr)
+					if s.opts.ErrorFallback != nil {
+						ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0)).Children(func() { s.opts.ErrorFallback(renderErr) })
 					} else {
-						ui.Column(c).Fill().AlignItems(ui.Center).Justify(ui.Center).
-							Background(ui.RGBA(2, 6, 23, 0.32)).
+						t := ui.Untrack(func() *ui.Theme { return c.Theme() })
+						ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0), style.Align(style.Center), style.Justify(style.Center), style.Padding(t.Space(4)), style.Background(style.RGBA(15, 23, 42, 0.88))).
 							Children(func() {
-								if ui.PrimaryButton(c, "Play").Clicked() {
-									p.Play()
-								}
+								ui.Box().Style(style.Padding(t.Space(3), t.Space(4)), style.Radius(t.Radius), style.Background(style.RGBA(239, 68, 68, 0.16)), style.BorderWidth(1), style.BorderColor(style.RGBA(239, 68, 68, 0.5))).
+									Children(func() { ui.Text(renderErr.Error()).Style(style.TextColor(style.Hex("#fca5a5"))) })
 							})
 					}
-				})
-			}
+				}
+
+				showPoster := (s.unplayed && s.opts.ShowPosterWhenUnplayed) ||
+					(!s.playing && !s.unplayed && !s.ended && s.opts.ShowPosterWhenPaused) ||
+					(s.ended && s.opts.ShowPosterWhenEnded)
+				if showPoster && renderErr == nil {
+					ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Left(0)).Children(func() {
+						if s.opts.RenderPoster != nil {
+							s.opts.RenderPoster(s.curFrame)
+						} else {
+							ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Background(style.RGBA(2, 6, 23, 0.32))).
+								Children(func() {
+									ui.PrimaryButton("Play").OnClick(func() { p.Play() })
+								})
+						}
+					})
+				}
+			})
 		})
 
-		showControls := s.opts.Controls
-		if showControls && s.opts.AutoHideControls && s.playing {
-			showControls = root.Hovered() || root.FocusWithin()
-		}
-		if showControls && s.eng != nil {
-			p.renderControlBar(c, s)
-		}
+		ui.Show(func() bool {
+			_ = p.rev.Get()
+			s := p.snapshot()
+			if !s.opts.Controls || s.eng == nil {
+				return false
+			}
+			if s.opts.AutoHideControls && s.playing {
+				return hovered.Get() || root.FocusWithin()
+			}
+			return true
+		}, func() {
+			p.renderControlBar()
+		})
 	})
 
 	return root
 }
 
-func (p *Player) renderControlBar(c *ui.Context, s viewSnapshot) {
-	t := c.Theme()
-	totalFrames := s.eng.Spec().Frames
-	maxIdx := max(totalFrames-1, 1)
+func (p *Player) renderControlBar() {
+	c := ui.Current()
+	initSnap := p.snapshot()
 
-	ui.Column(c).FillWidth().Padding(t.Space(2), t.Space(3)).Gap(t.Space(1.5)).
-		Background(t.Surface).
-		Children(func() {
-			if s.hasInOut && totalFrames > 1 {
+	sliderVal := ui.NewSignal(float64(initSnap.curFrame)).OwnedWrite()
+	rateSel := ui.NewSignal(initSnap.rateLabel).OwnedWrite()
+	initVol := initSnap.volume
+	if initSnap.muted {
+		initVol = 0
+	}
+	volVal := ui.NewSignal(initVol).OwnedWrite()
+	loopVal := ui.NewSignal(initSnap.loop).OwnedWrite()
+
+	var barBox ui.Element
+	ui.Effect(func() {
+		_ = p.rev.Get()
+		s := p.snapshot()
+		sliderVal.Set(float64(s.curFrame))
+		rateSel.Set(s.rateLabel)
+		v := s.volume
+		if s.muted {
+			v = 0
+		}
+		volVal.Set(v)
+		loopVal.Set(s.loop)
+		if barBox.Valid() {
+			barBox.Repaint()
+		}
+	})
+
+	ui.Column().Style(
+		style.Width(style.Fill),
+		style.Dynamic(func() style.Attr {
+			t := c.Theme()
+			return style.Of(style.Padding(t.Space(2), t.Space(3)), style.Gap(t.Space(1.5)))
+		}),
+		style.Background(style.Palette.Surface),
+	).Children(func() {
+		ui.Show(func() bool {
+			_ = p.rev.Get()
+			s := p.snapshot()
+			return s.hasInOut && s.eng != nil && s.eng.Spec().Frames > 1
+		}, func() {
+			ui.Box().Ref(&barBox).Style(style.Width(style.Fill), style.Height(6), style.Radius(3), style.Background(style.Palette.Border)).Draw(func(pt *ui.Painter, rect ui.Rect) {
+				s := p.snapshot()
+				if s.eng == nil {
+					return
+				}
+				maxIdx := max(s.eng.Spec().Frames-1, 1)
 				inFrac, outFrac, playFrac := float32(s.lo)/float32(maxIdx), float32(s.hi)/float32(maxIdx), float32(s.curFrame)/float32(maxIdx)
-				ui.Box(c).FillWidth().Height(6).Radius(3).Background(t.Border).Draw(func(pt *ui.Painter, rect ui.Rect) {
-					x0 := rect.X + rect.W*inFrac
-					pt.Fill(ui.Rect{X: x0, Y: rect.Y, W: max(rect.X+rect.W*outFrac-x0, 2), H: rect.H}, ui.RGBA(56, 189, 248, 0.35), 3)
-					pt.Fill(ui.Rect{X: max(rect.X+rect.W*playFrac-2, rect.X), Y: rect.Y, W: 4, H: rect.H}, t.Accent, 2)
-				})
-			}
-
-			sliderVal := float64(s.curFrame)
-			if ui.Slider(c, &sliderVal, 0, float64(maxIdx)).FillWidth().Changed() {
-				p.SeekTo(int(math.Round(sliderVal)))
-			}
-
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Space(2)).Children(func() {
-				if ui.PrimaryButton(c, pickLabel(s.playing, "Pause", "Play")).Clicked() {
-					p.Toggle()
-				}
-				if ui.Button(c, "-1f").Clicked() {
-					p.Pause()
-					p.SeekTo(max(s.curFrame-1, s.lo))
-				}
-				if ui.Button(c, "+1f").Clicked() {
-					p.Pause()
-					p.SeekTo(min(s.curFrame+1, s.hi))
-				}
-
-				ui.Text(c, fmt.Sprintf("%d / %d", s.curFrame, totalFrames)).TextColor(t.Text)
-				ui.Text(c, fmt.Sprintf("(%s / %s)", formatTimecode(s.curFrame, s.fps), formatTimecode(totalFrames, s.fps))).TextColor(t.TextMuted)
-				if s.hasInOut {
-					ui.Badge(c, fmt.Sprintf("In %d · Out %d", s.lo, s.hi))
-				}
-				ui.Spacer(c)
-
-				if p.opts.RenderCustomControls != nil {
-					p.opts.RenderCustomControls(c, p)
-				}
-
-				rateSel := s.rateLabel
-				if ui.Select(c, &rateSel, playbackRateOptions).Width(t.Rem(4.8)).Changed() {
-					p.SetPlaybackRate(parseRateLabel(rateSel))
-				}
-
-				if p.showVolumeControls() {
-					if ui.Button(c, pickLabel(s.muted || s.volume == 0, "Unmute", "Mute")).Clicked() {
-						p.ToggleMute()
-					}
-					volVal := s.volume
-					if s.muted {
-						volVal = 0
-					}
-					if ui.Slider(c, &volVal, 0, 1).Width(t.Rem(5.5)).Changed() {
-						p.SetVolume(volVal)
-					}
-				}
-
-				ui.Text(c, "Loop").TextColor(t.TextMuted)
-				loopVal := s.loop
-				if ui.Switch(c, &loopVal).Changed() {
-					p.SetLoop(loopVal)
-				}
-
-				if p.allowFullscreen() && ui.Button(c, pickLabel(s.fullscreen, "Exit", "Full")).Clicked() {
-					p.toggleFullscreen(s.fullscreen)
-				}
+				x0 := rect.X + rect.W*inFrac
+				pt.Fill(ui.Rect{X: x0, Y: rect.Y, W: max(rect.X+rect.W*outFrac-x0, 2), H: rect.H}, style.RGBA(56, 189, 248, 0.35), 3)
+				pt.Fill(ui.Rect{X: max(rect.X+rect.W*playFrac-2, rect.X), Y: rect.Y, W: 4, H: rect.H}, style.Palette.Accent, 2)
 			})
 		})
+
+		maxFrame := ui.NewMemo(func() int {
+			_ = p.rev.Get()
+			if eng := p.Engine(); eng != nil {
+				return max(eng.Spec().Frames-1, 1)
+			}
+			return 1
+		})
+		ui.DynamicOn(maxFrame.Get, func(maxIdx int) {
+			ui.Slider(sliderVal, 0, float64(maxIdx)).OnChange(func() {
+				p.SeekTo(int(math.Round(sliderVal.Peek())))
+			}).Style(style.Width(style.Fill))
+		})
+
+		ui.Row().Style(
+			style.Width(style.Fill), style.Align(style.Center),
+			style.Gap(func() float32 { return c.Theme().Space(2) }),
+		).Children(func() {
+			ui.PrimaryButton(func() string {
+				_ = p.rev.Get()
+				return pickLabel(p.IsPlaying(), "Pause", "Play")
+			}).OnClick(func() { p.Toggle() })
+			ui.Button("-1f").OnClick(func() {
+				s := p.snapshot()
+				p.Pause()
+				p.SeekTo(max(s.curFrame-1, s.lo))
+			})
+			ui.Button("+1f").OnClick(func() {
+				s := p.snapshot()
+				p.Pause()
+				p.SeekTo(min(s.curFrame+1, s.hi))
+			})
+
+			ui.Text(func() string {
+				_ = p.rev.Get()
+				s := p.snapshot()
+				if s.eng == nil {
+					return "0 / 0"
+				}
+				return fmt.Sprintf("%d / %d", s.curFrame, s.eng.Spec().Frames)
+			}).Style(style.TextColor(style.Palette.Text))
+			ui.Text(func() string {
+				_ = p.rev.Get()
+				s := p.snapshot()
+				if s.eng == nil {
+					return ""
+				}
+				return fmt.Sprintf("(%s / %s)", formatTimecode(s.curFrame, s.fps), formatTimecode(s.eng.Spec().Frames, s.fps))
+			}).Style(style.TextColor(style.Palette.TextMuted))
+			ui.Show(func() bool {
+				_ = p.rev.Get()
+				return p.snapshot().hasInOut
+			}, func() {
+				ui.Badge(func() string {
+					_ = p.rev.Get()
+					s := p.snapshot()
+					return fmt.Sprintf("In %d · Out %d", s.lo, s.hi)
+				})
+			})
+			ui.Spacer()
+
+			if p.opts.RenderCustomControls != nil {
+				p.opts.RenderCustomControls(p)
+			}
+
+			ui.Select(rateSel, playbackRateOptions).OnChange(func() {
+				p.SetPlaybackRate(parseRateLabel(rateSel.Peek()))
+			}).Style(style.Width(func() style.Length { return style.Px(c.Theme().Rem(4.8)) }))
+
+			if p.showVolumeControls() {
+				ui.Button(func() string {
+					_ = p.rev.Get()
+					s := p.snapshot()
+					return pickLabel(s.muted || s.volume == 0, "Unmute", "Mute")
+				}).OnClick(func() { p.ToggleMute() })
+				ui.Slider(volVal, 0, 1).OnChange(func() {
+					p.SetVolume(volVal.Peek())
+				}).Style(style.Width(func() style.Length { return style.Px(c.Theme().Rem(5.5)) }))
+			}
+
+			ui.Switch(loopVal, "Loop").OnChange(func() {
+				p.SetLoop(loopVal.Peek())
+			})
+
+			if p.allowFullscreen() {
+				ui.Button(func() string {
+					_ = p.rev.Get()
+					return pickLabel(p.IsFullscreen(), "Exit", "Full")
+				}).OnClick(func() { p.toggleFullscreen(p.IsFullscreen()) })
+			}
+		})
+	})
 }
 
 func (p *Player) recordRenderErr(err error) {

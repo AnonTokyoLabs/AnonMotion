@@ -14,24 +14,24 @@ import (
 )
 
 var (
-	keyShader       = engine.InternKey("shader")
-	keyRadius       = engine.InternKey("radius")
-	keyBackdropBlur = engine.InternKey("backdropBlur")
-	keyUniforms     = engine.InternKey("uniforms")
-	keyImages       = engine.InternKey("images")
-	keyEffects      = engine.InternKey("effects")
-	keyGpuMeta      = engine.InternKey("__amGpuMeta")
-	keyExt          = engine.InternKey("ext")
-	keyShaderName   = engine.InternKey("name")
-	keyEnabled      = engine.InternKey("enabled")
-	keyMaxOffset    = engine.InternKey("maxOffset")
-	keyAmShader     = engine.InternKey("__amShader")
-	keyAmEffect     = engine.InternKey("__amEffect")
-	keyAmComptime   = engine.InternKey("__amComptime")
-	keyAmVec        = engine.InternKey("__amVec")
-	keyAmMat        = engine.InternKey("__amMat")
-	keyVecV         = engine.InternKey("v")
-	keyKage         = engine.InternKey("kage")
+	keyShader        = engine.InternKey("shader")
+	keyRadius        = engine.InternKey("radius")
+	keyBackdropBlur  = engine.InternKey("backdropBlur")
+	keyUniforms      = engine.InternKey("uniforms")
+	keyImages        = engine.InternKey("images")
+	keyEffects       = engine.InternKey("effects")
+	keyGpuMeta       = engine.InternKey("__amGpuMeta")
+	keyExt           = engine.InternKey("ext")
+	keyShaderName    = engine.InternKey("name")
+	keyEnabled       = engine.InternKey("enabled")
+	keyMaxOffset     = engine.InternKey("maxOffset")
+	keyAmShader      = engine.InternKey("__amShader")
+	keyAmEffect      = engine.InternKey("__amEffect")
+	keyAmComptime    = engine.InternKey("__amComptime")
+	keyAmVec         = engine.InternKey("__amVec")
+	keyAmMat         = engine.InternKey("__amMat")
+	keyVecV          = engine.InternKey("v")
+	keyKage          = engine.InternKey("kage")
 	keyImageIds      = engine.InternKey("imageIds")
 	keyShaderDescID  = engine.InternKey("__amDescId")
 	keyShaderDescGen = engine.InternKey("__amDescGen")
@@ -683,8 +683,8 @@ func lookupShaderAsset(vm *workerVM, id int64, ctx string) (*shader.Shader, erro
 }
 
 // buildShaderFillElement mounts a full-GPU procedural shader box.
-func (vm *workerVM) buildShaderFillElement(r *engine.Realm, c *ui.Context, propsObj *engine.Object) (ui.Element, error) {
-	el := ui.Box(c)
+func (vm *workerVM) buildShaderFillElement(r *engine.Realm, propsObj *engine.Object) (ui.Element, error) {
+	el := ui.Box()
 	if vm.audioOnly || propsObj == nil {
 		return el, nil
 	}
@@ -760,7 +760,7 @@ func bindDescriptorImages(vm *workerVM, raw any, dst *[4]*ui.Bitmap) {
 	}
 }
 
-func safeShaderEffect(sh *shader.Shader, opts shader.Options, label string) (out ui.Effect, effectErr error) {
+func safeShaderEffect(sh *shader.Shader, opts shader.Options, label string) (out ui.ElementEffect, effectErr error) {
 	defer func() {
 		if rec := recover(); rec != nil {
 			effectErr = fmt.Errorf("%s: %v", label, rec)
@@ -769,7 +769,7 @@ func safeShaderEffect(sh *shader.Shader, opts shader.Options, label string) (out
 	return sh.Effect(opts), nil
 }
 
-func buildUIEffectFromDesc(vm *workerVM, cd *compiledShaderDesc) (ui.Effect, bool, error) {
+func buildUIEffectFromDesc(vm *workerVM, cd *compiledShaderDesc) (ui.ElementEffect, bool, error) {
 	if !cd.enabled || cd.kage == "" {
 		return nil, false, nil
 	}
@@ -814,7 +814,7 @@ func applyEffectProp(vm *workerVM, el ui.Element, ev engine.Value) error {
 	}
 }
 
-func buildUIEffect(vm *workerVM, raw any) (ui.Effect, bool, error) {
+func buildUIEffect(vm *workerVM, raw any) (ui.ElementEffect, bool, error) {
 	m, ok := raw.(map[string]any)
 	if !ok {
 		return nil, false, nil
@@ -905,7 +905,7 @@ func parseRawEffectStage(vm *workerVM, raw any) (rawEffectStage, bool) {
 	}, true
 }
 
-func buildFusedUIEffect(stages []rawEffectStage) (ui.Effect, bool, error) {
+func buildFusedUIEffect(stages []rawEffectStage) (ui.ElementEffect, bool, error) {
 	sources := make([]string, len(stages))
 	for i, st := range stages {
 		sources[i] = st.kageSrc
@@ -954,7 +954,7 @@ func parseRawEffectStageVal(vm *workerVM, ev engine.Value) (rawEffectStage, bool
 	return rawEffectStage{}, false
 }
 
-func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.Effect, error) {
+func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.ElementEffect, error) {
 	if propsObj == nil {
 		return nil, nil
 	}
@@ -988,7 +988,7 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.Effect, err
 		itemVals = []engine.Value{ev}
 	}
 
-	buildOne := func(v engine.Value) (ui.Effect, bool, error) {
+	buildOne := func(v engine.Value) (ui.ElementEffect, bool, error) {
 		if v.IsNullish() || v.IsFalse() {
 			return nil, false, nil
 		}
@@ -1007,10 +1007,10 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.Effect, err
 		if err != nil || !has {
 			return nil, err
 		}
-		return []ui.Effect{fx}, nil
+		return []ui.ElementEffect{fx}, nil
 	}
 
-	out := make([]ui.Effect, 0, len(itemVals))
+	out := make([]ui.ElementEffect, 0, len(itemVals))
 	var pending []rawEffectStage
 	flushPending := func() error {
 		if len(pending) == 0 {

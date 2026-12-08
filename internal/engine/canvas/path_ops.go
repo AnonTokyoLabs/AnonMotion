@@ -3,6 +3,7 @@ package canvas
 import (
 	"math"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -52,7 +53,7 @@ func BuildArcPath(cx, cy, r, startDeg, endDeg float64, sector bool) *ui.Path {
 	return &p
 }
 
-func AffineMatrixToTransform(a, b, c, d, e, f float64) ui.Transform {
+func AffineMatrixToTransform(a, b, c, d, e, f float64) ui.Matrix {
 	sx := math.Hypot(a, b)
 	if sx < 1e-7 {
 		return ui.Translation(float32(e), float32(f))
@@ -397,7 +398,7 @@ func SimplifyCollinear(pts [][2]float32) [][2]float32 {
 	return append(out, pts[len(pts)-1])
 }
 
-func EmitGPUStrokePolys(cmds *[]DrawCmd, polys [][][2]float32, lw float32, col ui.Color) {
+func EmitGPUStrokePolys(cmds *[]DrawCmd, polys [][][2]float32, lw float32, col s.Color) {
 	for _, pts := range polys {
 		*cmds = append(*cmds, DrawCmd{Kind: CmdPolyline, Points: pts, Width: lw, Color: col})
 	}

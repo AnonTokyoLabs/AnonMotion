@@ -5,13 +5,14 @@ import (
 
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/egoist/mygo/plugins/render"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 	var quadBatch amcanvas.TriBatch
 	quad := [][2]float32{{0, 0}, {100, 0}, {100, 50}, {0, 50}}
-	if !amcanvas.TriangulateRingInto(&quadBatch, quad, ui.RGB(255, 0, 0)) || len(quadBatch.Quads) != 2 {
+	if !amcanvas.TriangulateRingInto(&quadBatch, quad, s.RGB(255, 0, 0)) || len(quadBatch.Quads) != 2 {
 		t.Fatalf("convex quad triangulation failed: got %d tris", len(quadBatch.Quads))
 	}
 
@@ -19,7 +20,7 @@ func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 	hole1 := [][2]float32{{20, 20}, {90, 20}, {90, 100}, {20, 100}}
 	hole2 := [][2]float32{{140, 20}, {210, 20}, {210, 100}, {140, 100}}
 	var multiHole amcanvas.TriBatch
-	if !amcanvas.TriangulateRingsInto(&multiHole, [][][2]float32{outer, hole1, hole2}, ui.RGBA(10, 10, 10, 0.7), true) {
+	if !amcanvas.TriangulateRingsInto(&multiHole, [][][2]float32{outer, hole1, hole2}, s.RGBA(10, 10, 10, 0.7), true) {
 		t.Fatalf("multi-hole triangulation failed")
 	}
 	if len(multiHole.Quads) < 10 {
@@ -91,14 +92,14 @@ func TestCanvas2DTextBaselineMiddleAlignment(t *testing.T) {
 		}
 		yTarget := float32(100)
 		yAdj := yTarget - (fm.Baseline - tc.size*0.37)
-		tt := ui.NewTester(func(c *ui.Context) {
-			ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Draw(func(p *ui.Painter, _ ui.Rect) {
+		tt := ui.NewTester(func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
 				p.RichText(20, yAdj, 1000, ui.Span{
-					Text:   tc.text,
-					Font:   tc.family,
-					Size:   tc.size,
-					Weight: 900,
-					Color:  ui.RGB(255, 255, 255),
+					Text: tc.text,
+					Style: s.Of(s.Font(tc.family),
+						s.FontSize(tc.size),
+						s.FontWeight(900),
+						s.TextColor(s.RGB(255, 255, 255))),
 				})
 			})
 		}, 240, 200)
@@ -140,7 +141,7 @@ func TestCanvas2DFlattenAndDashPolys(t *testing.T) {
 		t.Fatalf("got %d dashes for 100px line with [10,10], want 5", len(dashed))
 	}
 	var cmds []amcanvas.DrawCmd
-	if !amcanvas.TryEmitGPUStrokeRibbon(&cmds, dashed, 2.0, 0, 0, 10, ui.RGBA(255, 255, 255, 0.5)) || len(cmds) != 1 || cmds[0].Kind != amcanvas.CmdTriBatch {
+	if !amcanvas.TryEmitGPUStrokeRibbon(&cmds, dashed, 2.0, 0, 0, 10, s.RGBA(255, 255, 255, 0.5)) || len(cmds) != 1 || cmds[0].Kind != amcanvas.CmdTriBatch {
 		t.Fatalf("translucent dashes must emit pure GPU amcanvas.CmdTriBatch ribbon, got %+v", cmds)
 	}
 

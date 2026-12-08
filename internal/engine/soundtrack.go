@@ -114,7 +114,7 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 	for idx := range frameCount {
 		i := from + idx
 		collector.reset()
-		if err := vm.render(nil, render.Frame{Index: i, Count: e.spec.Frames, FPS: fps}); err != nil {
+		if err := vm.render(render.FrameAt(i, e.spec.Frames, fps)); err != nil {
 			return nil, fmt.Errorf("anonmotion: mix soundtrack frame %d: %w", i, err)
 		}
 		if len(collector.cues) > 0 {

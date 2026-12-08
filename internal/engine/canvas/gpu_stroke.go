@@ -4,7 +4,7 @@ import (
 	"math"
 	"sync"
 
-	"github.com/egoist/mygo/ui"
+	mygostyle "github.com/egoist/mygo/style"
 )
 
 type strokeSegInfo struct {
@@ -85,7 +85,7 @@ func estimateStrokeTris(polys [][][2]float32, capCode, joinCode int) int {
 
 // ExpandStrokePolysInto expands arbitrary flattened polylines into non-overlapping,
 // crack-free GPU triangle instances honoring Canvas 2D lineWidth/cap/join/miterLimit.
-func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capCode, joinCode int, miterLimit float32, col ui.Color) {
+func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capCode, joinCode int, miterLimit float32, col mygostyle.Color) {
 	hw := lw * 0.5
 	if hw <= 0 || len(polys) == 0 {
 		return
@@ -262,7 +262,7 @@ func emitStrokeJoin(dst *TriBatch, anchor, center, outA, outB, nA, nB [2]float32
 	}
 }
 
-func TryEmitGPUStrokeRibbon(cmds *[]DrawCmd, polys [][][2]float32, lw float32, capCode, joinCode int, miterLimit float32, col ui.Color) bool {
+func TryEmitGPUStrokeRibbon(cmds *[]DrawCmd, polys [][][2]float32, lw float32, capCode, joinCode int, miterLimit float32, col mygostyle.Color) bool {
 	if len(polys) == 0 || lw <= 0 {
 		return true
 	}

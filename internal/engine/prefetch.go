@@ -58,7 +58,8 @@ type videoPassState struct {
 	pool     *prefetchPool
 }
 
-func (ps *videoPassState) isAudioPass(c *ui.Context) bool {
+func (ps *videoPassState) isAudioPass() bool {
+	c := ui.Current()
 	if ps == nil || !ps.hasAudioPass {
 		return false
 	}
@@ -254,8 +255,7 @@ func (p *prefetchPool) close() {
 // mount order by reusing mountValue with vm.precompOut set.
 func (vm *workerVM) precomputeFrame(frameIdx int) *precompFrame {
 	pf := &precompFrame{}
-	f := render.Frame{Index: frameIdx, Count: vm.eng.spec.Frames, FPS: vm.eng.spec.FPS}
-	vm.ctx = nil
+	f := render.FrameAt(frameIdx, vm.eng.spec.Frames, vm.eng.spec.FPS)
 	vm.audioOnly = false
 	vm.precomp = nil
 	vm.precompOut = pf

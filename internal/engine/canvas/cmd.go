@@ -1,8 +1,11 @@
 package canvas
 
-import "github.com/egoist/mygo/ui"
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	// CmdKind identifies a recorded Canvas / Canvas 2D GPU draw command.
+)
 
-// CmdKind identifies a recorded Canvas / Canvas 2D GPU draw command.
 type CmdKind uint8
 
 const (
@@ -39,7 +42,7 @@ type DrawCmd struct {
 	Kind       CmdKind
 	Rect       ui.Rect
 	Radius     float32
-	Color      ui.Color
+	Color      s.Color
 	Width      float32
 	X0, Y0     float32
 	X1, Y1     float32
@@ -55,16 +58,16 @@ type DrawCmd struct {
 	FontWeight int
 	Italic     bool
 	FontFamily string
-	Align      ui.Align
+	Align      s.Alignment
 	StrokeW    float32
-	StrokeCol  ui.Color
+	StrokeCol  s.Color
 	ShadowX    float32
 	ShadowY    float32
 	ShadowBlur float32
-	ShadowCol  ui.Color
+	ShadowCol  s.Color
 	HasShadow  bool
 	HasStroke  bool
-	Transform  ui.Transform
+	Transform  ui.Matrix
 	OX, OY     float32
 	Bmp        *ui.Bitmap
 	Fit        ui.Fit
@@ -73,14 +76,14 @@ type DrawCmd struct {
 }
 
 func (c DrawCmd) baseSpan() ui.Span {
-	return ui.Span{Text: c.Text, Font: c.FontFamily, Size: c.FontSize, Weight: c.FontWeight, Italic: c.Italic, Color: c.Color}
+	return ui.Span{Text: c.Text, Style: s.Of(s.Font(c.FontFamily), s.FontSize(c.FontSize), s.FontWeight(s.Weight(c.FontWeight)), s.Italic(c.Italic), s.TextColor(c.Color))}
 }
 
-func alignOffsetX(x, tw float32, align ui.Align) float32 {
-	if align == ui.Center {
+func alignOffsetX(x, tw float32, align s.Alignment) float32 {
+	if align == s.Center {
 		return x - tw/2
 	}
-	if align == ui.End {
+	if align == s.End {
 		return x - tw
 	}
 	return x
@@ -88,7 +91,7 @@ func alignOffsetX(x, tw float32, align ui.Align) float32 {
 
 // Replay replays a recorded slice of DrawCmds onto p inside box.
 func Replay(p *ui.Painter, box ui.Rect, cmds []DrawCmd, strokeCache *TextStrokeCache) {
-	p.Transform(ui.Translation(box.X, box.Y), 0, 0, func() {
+	p.Transform(ui.Translation(box.X, box.Y).Around(0, 0), func() {
 		replaySlice(p, box, cmds, 0, strokeCache)
 	})
 }
@@ -101,7 +104,7 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 		case CmdPopTransform, CmdPopClip:
 			return idx
 		case CmdPushTransform:
-			p.Transform(c.Transform, c.OX, c.OY, func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
+			p.Transform(c.Transform.Around(c.OX, c.OY), func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
 		case CmdPushClip:
 			p.Clip(c.Rect, c.Radius, func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
 		case CmdPushClipPath:
@@ -113,7 +116,7 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 			}
 			p.Fill(r, c.Color, c.Radius)
 		case CmdStrokeRect:
-			p.Stroke(c.Rect, c.Color, c.Radius, c.Width)
+			p.Border(c.Rect, c.Color, c.Width, c.Radius)
 		case CmdFillGradRect:
 			p.FillGradient(c.Rect, c.LinGrad, c.Radius)
 		case CmdFillRadialRect:
@@ -161,16 +164,17 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 			if c.HasStroke && c.StrokeW > 0 && DrawGPUTextStroke(p, strokeCache, c) {
 				continue
 			}
-			span := c.baseSpan()
+			attrs := []s.Attr{s.Font(c.FontFamily), s.FontSize(c.FontSize), s.FontWeight(s.Weight(c.FontWeight)), s.Italic(c.Italic), s.TextColor(c.Color)}
 			if c.HasStroke {
-				span.Stroke = ui.NewTextStroke(c.StrokeW, c.StrokeCol)
+				attrs = append(attrs, ui.TextStroke(c.StrokeW, c.StrokeCol))
 			}
 			if c.HasShadow {
-				span.Shadow = ui.NewTextShadow(c.ShadowX, c.ShadowY, c.ShadowBlur, c.ShadowCol)
+				attrs = append(attrs, ui.TextShadow(c.ShadowX, c.ShadowY, c.ShadowBlur, c.ShadowCol))
 			}
+			span := ui.Span{Text: c.Text, Style: s.Of(attrs...)}
 			tx := c.X0
-			if c.Align == ui.Center || c.Align == ui.End {
-				tw, _ := p.MeasureText(10000, span)
+			if c.Align == s.Center || c.Align == s.End {
+				tw := ui.ShapeRichText([]ui.Span{span}, s.Attr{}, 10000).Width
 				tx = alignOffsetX(tx, tw, c.Align)
 			}
 			p.RichText(tx, c.Y0, 10000, span)
