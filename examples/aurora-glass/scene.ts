@@ -1,5 +1,6 @@
 // 12-aurora-glass — Faithful 1:1 choreography & math (camera, aurora blobs, 3D cards, Liquid Glass lens, wordmark).
 import { vec2, vec3, vec4, type Vec2, type Vec3, type Vec4 } from "@anonmotion/shader";
+import { Transform3D } from "@anonmotion/3d";
 import cues from "./cues.json";
 import envData from "./out/env.json";
 
@@ -80,38 +81,7 @@ function keysS(list: [number, number][], ease = eSine) {
 }
 
 function rotM(rx: number, ry: number, rz: number) {
-  const a = rx * D2R;
-  const b = ry * D2R;
-  const c = rz * D2R;
-  const ca = Math.cos(a);
-  const sa = Math.sin(a);
-  const cb = Math.cos(b);
-  const sb = Math.sin(b);
-  const cc = Math.cos(c);
-  const sc = Math.sin(c);
-  const Rx = [
-    [1, 0, 0],
-    [0, ca, -sa],
-    [0, sa, ca],
-  ];
-  const Ry = [
-    [cb, 0, sb],
-    [0, 1, 0],
-    [-sb, 0, cb],
-  ];
-  const Rz = [
-    [cc, -sc, 0],
-    [sc, cc, 0],
-    [0, 0, 1],
-  ];
-  const mul = (A: number[][], B: number[][]) =>
-    A.map((r) => [0, 1, 2].map((j) => r[0] * B[0][j] + r[1] * B[1][j] + r[2] * B[2][j]));
-  const M = mul(Rz, mul(Ry, Rx));
-  return {
-    U: [M[0][0], M[1][0], M[2][0]] as [number, number, number],
-    V: [M[0][1], M[1][1], M[2][1]] as [number, number, number],
-    N: [M[0][2], M[1][2], M[2][2]] as [number, number, number],
-  };
+  return Transform3D.from({ rotation: [rx, ry, rz] }).basis();
 }
 
 // Camera dolly (exact match to main.js)

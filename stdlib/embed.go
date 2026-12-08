@@ -70,6 +70,7 @@ var Modules = []ModuleInfo{
 	pubMod("lottie", "Pure-TS Lottie JSON vector animation player rendered on GPU Canvas 2D (<Lottie>, getLottieDurationInFrames)"),
 	pubMod("media-utils", "Audio/video metadata, pure-Go FFT visualizeAudio, visualizeAudioWaveform, and createSmoothSvgPath"),
 	pubMod("captions", "SRT/VTT subtitle parsing, serialization, and word-level TikTok/karaoke caption paging"),
+	pubMod("3d", "Three.js-style 3D transforms with quaternion SLERP (Transform3D, interpolateTransform) and virtual camera stage (Scene3D, Step, Object3D, useScene3D)"),
 	fxMod("common", false),
 	fxMod("color", true),
 	fxMod("blur", true),

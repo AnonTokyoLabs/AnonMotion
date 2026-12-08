@@ -187,3 +187,43 @@ func TestMotionComponents(t *testing.T) {
 		t.Fatalf("frame 15 gradient did not interpolate smoothly: c0=%v c15=%v c30=%v", c0, c15, c30)
 	}
 }
+
+func TestScene3D(t *testing.T) {
+	entry := testdataPath("stdlib", "scene_3d.tsx")
+	eng, err := LoadFile(entry, Options{})
+	if err != nil {
+		t.Fatalf("LoadFile(%s): %v", entry, err)
+	}
+	img0, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=0): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 0: %v", jsErr)
+	}
+	_, err = render.Still(eng.Composition(), 40, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=40): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 40: %v", jsErr)
+	}
+	img55, err := render.Still(eng.Composition(), 55, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=55): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 55: %v", jsErr)
+	}
+
+	// Frame 0: camera is at Step 0 ("intro", green #22c55e) -> centered at (160, 100)
+	c0 := img0.RGBAAt(160, 72)
+	if c0.R > 60 || c0.G < 180 || c0.B > 110 {
+		t.Fatalf("frame 0 expected green Step 0 box near center (160,72), got %v", c0)
+	}
+	// Frame 55: camera arrived at Step 1 ("second", rose #f43f5e) -> centered at (160, 100)
+	c55 := img55.RGBAAt(160, 72)
+	if c55.R < 220 || c55.G > 85 || c55.B < 75 {
+		t.Fatalf("frame 55 expected rose Step 1 box near center (160,72), got %v", c55)
+	}
+}

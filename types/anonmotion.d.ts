@@ -5,6 +5,7 @@
 /// <reference path="./core.d.ts" />
 /// <reference path="./ui.d.ts" />
 /// <reference path="./media.d.ts" />
+/// <reference path="./3d.d.ts" />
 
 declare module "anonmotion" {
   export * from "@anonmotion/core";

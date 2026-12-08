@@ -127,6 +127,24 @@ and `interpolate`:
 - **`<AnimatedCounter values={[0, 1280]} />`**: interpolates numeric keyframes with `toFixed`, thousands `separator`, custom `format`, `prefix`, and `postfix`.
 - **`<GradientTransition gradients={[...]} />`**: GPU-accelerated multi-stop linear, radial, and conic gradient morphing in Oklab space (rendered lazily via `<Canvas>` so Pass-1 audio pruning skips it).
 
+### 3D transforms and virtual camera stage (`@anonmotion/3d`)
+
+`@anonmotion/3d` provides a compact Three.js-style 3D transform API (quaternion
+SLERP, no gimbal lock) and a virtual camera stage:
+
+- **`Transform3D`**: immutable transform with `Transform3D.identity()`,
+  `Transform3D.from({ position, rotation, scale, lookAt })`, `.translate()`,
+  `.rotateX/Y/Z()`, `.scale()`, `.lookAt(target, up?)`, `.multiply()`,
+  `.invert()`, `.lerp(target, alpha)`, `.apply(point)`, `.applyDirection(v)`,
+  `.basis()`, `.toEuler()`, and `.toProps(opts?)`.
+- **`interpolateTransform(value, inputRange, transforms, opts?)`**: mirrors
+  `interpolate` / `interpolateColor` (supports explicit stops, two-endpoint
+  `[start, end]` spans, holds, and descending ranges) using quaternion SLERP.
+- **`<Scene3D>` / `<Step>` / `<Object3D>`** and **`useScene3D()`**: position
+  slides and 3D objects using Three.js-style `position={[x, y, z]}`,
+  `rotation={[rx, ry, rz]}`, `scale`, and `lookAt` props; `<Scene3D>` smoothly
+  glides its virtual camera between steps and exposes `{ camera, activeStep, steps, perspective, transitionProgress, frame }` via `useScene3D()`.
+
 ## Layer 2: Declarative transitions
 
 ### Scene transitions (`<TransitionSeries>`)

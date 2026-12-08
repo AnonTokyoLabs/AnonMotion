@@ -1,5 +1,8 @@
 import type { CanvasContext } from "@anonmotion/canvas";
+import { Transform3D } from "@anonmotion/3d";
 import { regularPolygon, type Pt } from "../shared/shapes";
+
+const RAD2DEG = 180 / Math.PI;
 
 // Projects a 3D rotating wireframe sphere/globe onto 2D screen coordinates for the central FUI hologram.
 export function drawWireframeGlobe(
@@ -11,12 +14,10 @@ export function drawWireframeGlobe(
   rotX: number,
   color: string
 ) {
+  // Match Y-then-X clockwise-Y / right-handed-X rotation via Transform3D
+  const xf = Transform3D.identity().rotateX(rotX * RAD2DEG).rotateY(-rotY * RAD2DEG);
   const proj = (x: number, y: number, z: number): Pt => {
-    // Rotate around Y then X
-    const x1 = x * Math.cos(rotY) - z * Math.sin(rotY);
-    const z1 = x * Math.sin(rotY) + z * Math.cos(rotY);
-    const y2 = y * Math.cos(rotX) - z1 * Math.sin(rotX);
-    const z2 = y * Math.sin(rotX) + z1 * Math.cos(rotX);
+    const [x1, y2, z2] = xf.applyDirection([x, y, z]);
     const persp = 2.6 / (2.6 - z2 * 0.65);
     return [cx + x1 * radius * persp, cy + y2 * radius * persp];
   };
