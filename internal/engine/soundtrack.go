@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/plugins/render"
@@ -219,39 +220,37 @@ func (e *Engine) mixWithSidechainDucking(
 	sampleAt func(int) int,
 ) []float32 {
 	// 1. Discover referenced sidechain buses and distinct ducking groups.
-	referencedBuses := make(map[string]bool)
+	referencedBuses := adt.NewSet[string]()
 	groupIndex := make(map[string]int)
 	var groups []duckGroup
-	nonDuckedBuses := make(map[string]bool)
+	nonDuckedBuses := adt.NewSet[string]()
 
 	for _, frameCues := range perFrame {
 		for _, cue := range frameCues {
 			if cue.duck != nil && len(cue.duck.By) > 0 {
-				for _, b := range cue.duck.By {
-					referencedBuses[b] = true
-				}
+				referencedBuses.AddAll(cue.duck.By...)
 				gid := cue.bus + "\x00" + cue.duck.canonicalKey()
 				if _, exists := groupIndex[gid]; !exists {
 					groupIndex[gid] = len(groups)
 					groups = append(groups, duckGroup{id: gid, bus: cue.bus, duck: cue.duck})
 				}
 			} else if cue.bus != "" {
-				nonDuckedBuses[cue.bus] = true
+				nonDuckedBuses.Add(cue.bus)
 			}
 		}
 	}
 
 	out := make([]float32, totalSamples*2)
-	busBufs := make(map[string][]float32, len(referencedBuses))
+	busBufs := make(map[string][]float32, referencedBuses.Len())
 
 	// 2. Render non-ducked cues:
 	//    - Cues feeding a referenced bus go into their bus buffer AND are added to out.
 	//    - All other non-ducked cues go straight into out.
 	e.renderCuesIntoBuffer(out, perFrame, from, fps, baseSample, sampleAt, func(c audioCue) bool {
-		return (c.duck == nil || len(c.duck.By) == 0) && !referencedBuses[c.bus]
+		return (c.duck == nil || len(c.duck.By) == 0) && !referencedBuses.Has(c.bus)
 	})
 	for busName := range nonDuckedBuses {
-		if !referencedBuses[busName] {
+		if !referencedBuses.Has(busName) {
 			continue
 		}
 		buf := make([]float32, totalSamples*2)
@@ -282,7 +281,7 @@ func (e *Engine) mixWithSidechainDucking(
 		}
 
 		addBufferInPlace(out, groupBuf)
-		if g.bus != "" && referencedBuses[g.bus] {
+		if g.bus != "" && referencedBuses.Has(g.bus) {
 			dstBus := busBufs[g.bus]
 			if dstBus == nil {
 				dstBus = make([]float32, totalSamples*2)
@@ -305,10 +304,10 @@ func orderDuckGroups(groups []duckGroup) []duckGroup {
 	ordered := make([]duckGroup, 0, len(groups))
 	for len(ordered) < len(groups) {
 		// Buses still produced by remaining unscheduled ducked groups.
-		pendingBus := make(map[string]bool)
+		pendingBus := adt.NewSet[string]()
 		for i, g := range groups {
 			if remaining[i] && g.bus != "" {
-				pendingBus[g.bus] = true
+				pendingBus.Add(g.bus)
 			}
 		}
 		progressed := false
@@ -318,7 +317,7 @@ func orderDuckGroups(groups []duckGroup) []duckGroup {
 			}
 			blocked := false
 			for _, dep := range g.duck.By {
-				if dep != g.bus && pendingBus[dep] {
+				if dep != g.bus && pendingBus.Has(dep) {
 					blocked = true
 					break
 				}

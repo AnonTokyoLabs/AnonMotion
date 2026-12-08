@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/capture"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/ir"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
@@ -53,12 +54,12 @@ type builder struct {
 	mod             *ir.Module
 	uniformBySource map[string]UniformBinding
 	uniformOrder    []UniformBinding
-	uniformNames    map[string]bool
+	uniformNames    adt.Set[string]
 	imageBySource   map[string]types.SamplerSlot
 	imageSources    []string
 	compiledHelpers map[helperKey]string
-	inProgress      map[helperKey]bool
-	helperNames     map[string]bool
+	inProgress      adt.Set[helperKey]
+	helperNames     adt.Set[string]
 	objByID         map[int]capture.ExtVal
 	objPathByID     map[int]string
 	tmpSeq          int
@@ -85,11 +86,11 @@ func Build(entryFn *capture.Func, entryKind string, externals map[string]capture
 	b := &builder{
 		mod:             &ir.Module{EntryKind: entryKind},
 		uniformBySource: make(map[string]UniformBinding),
-		uniformNames:    make(map[string]bool),
+		uniformNames:    adt.NewSet[string](),
 		imageBySource:   make(map[string]types.SamplerSlot),
 		compiledHelpers: make(map[helperKey]string),
-		inProgress:      make(map[helperKey]bool),
-		helperNames:     map[string]bool{entryKind: true},
+		inProgress:      adt.NewSet[helperKey](),
+		helperNames:     adt.NewSet(entryKind),
 		objByID:         objByID,
 		objPathByID:     objPathByID,
 	}
@@ -268,10 +269,10 @@ func (b *builder) liftUniform(sourcePath string, typ types.Type, isBoolFlag bool
 	clean := sanitizeIdent(sourcePath)
 	base := "U_" + clean
 	name := base
-	for idx := 1; b.uniformNames[name]; idx++ {
+	for idx := 1; b.uniformNames.Has(name); idx++ {
 		name = fmt.Sprintf("%s_%d", base, idx)
 	}
-	b.uniformNames[name] = true
+	b.uniformNames.Add(name)
 	ub := UniformBinding{KageName: name, SourcePath: sourcePath, Type: typ, IsBoolFlag: isBoolFlag}
 	b.uniformBySource[sourcePath] = ub
 	b.uniformOrder = append(b.uniformOrder, ub)
@@ -315,14 +316,14 @@ func (b *builder) compileHelper(
 	}
 	base = types.KageSafeIdent(base)
 	emittedName := base
-	if b.helperNames[emittedName] {
+	if b.helperNames.Has(emittedName) {
 		suffix := sanitizeIdent(specSig)
 		emittedName = base + "__" + suffix
-		for idx := 2; b.helperNames[emittedName]; idx++ {
+		for idx := 2; b.helperNames.Has(emittedName); idx++ {
 			emittedName = fmt.Sprintf("%s__%s_%d", base, suffix, idx)
 		}
 	}
-	b.helperNames[emittedName] = true
+	b.helperNames.Add(emittedName)
 	b.compiledHelpers[hk] = emittedName
 
 	hsc := b.newScope(hFn, exts)

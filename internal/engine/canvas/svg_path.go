@@ -3,10 +3,11 @@ package canvas
 import (
 	"math"
 	"strconv"
-	"sync"
+
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 )
 
-var svgStreamCache sync.Map // map[string][]float32
+var svgStreamCache adt.SyncMap[string, []float32]
 
 // ParseSVGPathToStream parses an SVG path `d` string into the flat inline
 // Canvas 2D path float32 stream (PathM/L/Q/C/Z), cached per unique string.
@@ -14,12 +15,9 @@ func ParseSVGPathToStream(d string) []float32 {
 	if d == "" {
 		return nil
 	}
-	if v, ok := svgStreamCache.Load(d); ok {
-		return v.([]float32)
-	}
-	out := decodeSVGPathStream(d)
-	svgStreamCache.Store(d, out)
-	return out
+	return svgStreamCache.LoadOrCompute(d, func() []float32 {
+		return decodeSVGPathStream(d)
+	})
 }
 
 type svgLexer struct {

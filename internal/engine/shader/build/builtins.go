@@ -3,6 +3,7 @@ package build
 import (
 	"math"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/ir"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
 )
@@ -22,22 +23,22 @@ var mathConsts = map[string]float64{
 	"LOG10E":  math.Log10E,
 }
 
-var mathBuiltins = map[string]bool{
-	"sin": true, "cos": true, "tan": true, "asin": true, "acos": true, "atan": true, "atan2": true,
-	"pow": true, "exp": true, "exp2": true, "log": true, "log2": true, "sqrt": true,
-	"abs": true, "sign": true, "floor": true, "ceil": true, "trunc": true, "min": true, "max": true,
-}
+var mathBuiltins = adt.NewSet(
+	"sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+	"pow", "exp", "exp2", "log", "log2", "sqrt",
+	"abs", "sign", "floor", "ceil", "trunc", "min", "max",
+)
 
-var unaryFloatBuiltins = map[string]bool{
-	"sin": true, "cos": true, "tan": true, "asin": true, "acos": true, "atan": true,
-	"exp": true, "exp2": true, "log": true, "log2": true, "sqrt": true, "inversesqrt": true,
-	"abs": true, "sign": true, "floor": true, "ceil": true, "trunc": true, "fract": true,
-	"normalize": true, "dfdx": true, "dfdy": true, "fwidth": true,
-}
+var unaryFloatBuiltins = adt.NewSet(
+	"sin", "cos", "tan", "asin", "acos", "atan",
+	"exp", "exp2", "log", "log2", "sqrt", "inversesqrt",
+	"abs", "sign", "floor", "ceil", "trunc", "fract",
+	"normalize", "dfdx", "dfdy", "fwidth",
+)
 
-var binaryBroadcastBuiltins = map[string]bool{
-	"atan2": true, "pow": true, "min": true, "max": true, "mod": true, "reflect": true, "step": true,
-}
+var binaryBroadcastBuiltins = adt.NewSet(
+	"atan2", "pow", "min", "max", "mod", "reflect", "step",
+)
 
 func (sc *funcScope) buildBinary(op string, l, r ir.Expr, span types.Span) (ir.Expr, error) {
 	lt, rt := l.Type(), r.Type()
@@ -134,7 +135,7 @@ func makeFloatMod(l, r ir.Expr, span types.Span) (ir.Expr, error) {
 }
 
 func (sc *funcScope) compileBuiltinCall(fn string, args []ir.Expr, span types.Span) (ir.Expr, error) {
-	if unaryFloatBuiltins[fn] {
+	if unaryFloatBuiltins.Has(fn) {
 		if len(args) != 1 {
 			return nil, span.Errorf("%s() expects 1 argument", fn)
 		}
@@ -142,7 +143,7 @@ func (sc *funcScope) compileBuiltinCall(fn string, args []ir.Expr, span types.Sp
 		return &ir.Call{Callee: fn, Args: []ir.Expr{a0}, Typ: a0.Type()}, nil
 	}
 
-	if binaryBroadcastBuiltins[fn] {
+	if binaryBroadcastBuiltins.Has(fn) {
 		if len(args) != 2 {
 			return nil, span.Errorf("%s() expects 2 arguments", fn)
 		}

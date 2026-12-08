@@ -311,7 +311,7 @@ func (sc *funcScope) compileIdent(name string, span types.Span) (ir.Expr, error)
 		return &ir.Ident{Name: sym.name, Typ: sym.typ}, nil
 	}
 	if ext, ok := sc.externals[name]; ok {
-		return sc.compileExternalVal(name, ext, sc.fn.TopConsts[name], span)
+		return sc.compileExternalVal(name, ext, sc.fn.TopConsts.Has(name), span)
 	}
 	return nil, span.Errorf("undefined shader identifier %q", name)
 }
@@ -475,7 +475,7 @@ func (sc *funcScope) compileMember(e *syntax.MemberExpr, span types.Span) (ir.Ex
 								fullPath = canonObj + "." + strings.Join(parts[1:], ".")
 							}
 						}
-						return sc.compileExternalValAt(fullPath, path, fv, sc.fn.TopConsts[parts[0]], span)
+						return sc.compileExternalValAt(fullPath, path, fv, sc.fn.TopConsts.Has(parts[0]), span)
 					}
 					parentPath := strings.Join(parts[:len(parts)-1], ".")
 					if pv, pFound := capture.ResolvePath(sc.externals, parentPath, sc.b.objByID); pFound {
@@ -535,7 +535,7 @@ func extractMemberPath(e syntax.Expr) (string, bool) {
 func (sc *funcScope) compileIndex(e *syntax.MemberExpr, span types.Span) (ir.Expr, error) {
 	if objID, ok := e.Object.(*syntax.Ident); ok {
 		if numLit, ok := e.Prop.(*syntax.NumberLit); ok && numLit.Value == math.Trunc(numLit.Value) {
-			if ext, ok := sc.externals[objID.Name]; ok && (sc.fn.TopConsts[objID.Name] || ext.Kind == capture.ExtComptime) {
+			if ext, ok := sc.externals[objID.Name]; ok && (sc.fn.TopConsts.Has(objID.Name) || ext.Kind == capture.ExtComptime) {
 				inner := ext
 				if inner.Kind == capture.ExtComptime && inner.Inner != nil {
 					inner = *inner.Inner
@@ -581,7 +581,7 @@ func (sc *funcScope) compileCall(e *syntax.CallExpr, span types.Span) (ir.Expr, 
 			return nil, span.Errorf("unsupported method call")
 		}
 		method := propID.Name
-		if objID, ok := mem.Object.(*syntax.Ident); ok && objID.Name == "Math" && mathBuiltins[method] {
+		if objID, ok := mem.Object.(*syntax.Ident); ok && objID.Name == "Math" && mathBuiltins.Has(method) {
 			args, err := sc.compileArgList(e.Args)
 			if err != nil {
 				return nil, err
@@ -756,13 +756,13 @@ func (sc *funcScope) compileHelperCall(callName string, ext capture.ExtVal, rawA
 
 	emittedName, alreadyCompiled := sc.b.compiledHelpers[hk]
 	if !alreadyCompiled {
-		if sc.b.inProgress[hk] {
+		if sc.b.inProgress.Has(hk) {
 			return nil, span.Errorf("recursive GPU function call to %q is not supported in Kage", callName)
 		}
-		sc.b.inProgress[hk] = true
+		sc.b.inProgress.Add(hk)
 		var err error
 		emittedName, err = sc.b.compileHelper(hFn, callName, ext.Externals, sc.extPrefix+callName+".", paramSpecs, specSig, hk)
-		delete(sc.b.inProgress, hk)
+		sc.b.inProgress.Delete(hk)
 		if err != nil {
 			return nil, err
 		}
@@ -810,7 +810,7 @@ func isTrivialPureExpr(e ir.Expr) bool {
 // on the caller's extPrefix + callName.
 func hasPathDependentCapture(fn *capture.Func, exts map[string]capture.ExtVal) bool {
 	for k, v := range exts {
-		if fn != nil && fn.TopConsts[k] {
+		if fn != nil && fn.TopConsts.Has(k) {
 			continue
 		}
 		switch v.Kind {

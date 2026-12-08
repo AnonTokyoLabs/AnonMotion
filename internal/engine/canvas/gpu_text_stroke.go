@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
@@ -104,11 +105,16 @@ type textStrokeCacheEntry struct {
 
 // TextStrokeCache caches pre-dilated glyph bitmaps (R=fill, G=stroke, A=255).
 type TextStrokeCache struct {
-	cache *boundedCache[textStrokeCacheKey, *textStrokeCacheEntry]
+	cache *adt.BoundedCache[textStrokeCacheKey, *textStrokeCacheEntry]
 }
 
 var globalTextStrokeCache = &TextStrokeCache{
-	cache: newBoundedCache[textStrokeCacheKey, *textStrokeCacheEntry](256, 4096, true, true),
+	cache: adt.NewBoundedCache[textStrokeCacheKey, *textStrokeCacheEntry](adt.BoundedCacheOptions{
+		InitCap:     256,
+		MaxEntries:  4096,
+		FIFO:        true,
+		SingleEntry: true,
+	}),
 }
 
 func NewTextStrokeCache() *TextStrokeCache { return globalTextStrokeCache }
@@ -117,27 +123,25 @@ type ringOffset struct {
 	dx, dy float64
 }
 
-var ringOffsetsCache sync.Map
+var ringOffsetsCache adt.SyncMap[int, []ringOffset]
 
 func getRingOffsets(radiusQ int) []ringOffset {
-	if v, ok := ringOffsetsCache.Load(radiusQ); ok {
-		return v.([]ringOffset)
-	}
-	r := float64(radiusQ) * 0.25
-	offs := make([]ringOffset, 0, 72)
-	addRing := func(n int, rad float64) {
-		step := 2 * math.Pi / float64(n)
-		for i := range n {
-			a := float64(i) * step
-			offs = append(offs, ringOffset{dx: math.Cos(a) * rad, dy: math.Sin(a) * rad})
+	return ringOffsetsCache.LoadOrCompute(radiusQ, func() []ringOffset {
+		r := float64(radiusQ) * 0.25
+		offs := make([]ringOffset, 0, 72)
+		addRing := func(n int, rad float64) {
+			step := 2 * math.Pi / float64(n)
+			for i := range n {
+				a := float64(i) * step
+				offs = append(offs, ringOffset{dx: math.Cos(a) * rad, dy: math.Sin(a) * rad})
+			}
 		}
-	}
-	addRing(24, r)
-	addRing(16, r*0.75)
-	addRing(16, r*0.50)
-	addRing(16, r*0.25)
-	actual, _ := ringOffsetsCache.LoadOrStore(radiusQ, offs)
-	return actual.([]ringOffset)
+		addRing(24, r)
+		addRing(16, r*0.75)
+		addRing(16, r*0.50)
+		addRing(16, r*0.25)
+		return offs
+	})
 }
 
 func sampleBilinearAlpha(fill []uint8, cw, ch int, fx, fy float64) uint8 {
@@ -239,7 +243,7 @@ func dilateAlphaCircular(fill []uint8, cw, ch, radiusQ int) []uint8 {
 
 func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeCacheEntry {
 	key := textStrokeCacheKey{c.Text, c.FontFamily, int(math.Round(float64(c.FontSize) * 10)), c.FontWeight, c.Italic, pad, radiusQ}
-	return tc.cache.getOrCompute(key, func() (*textStrokeCacheEntry, bool) {
+	return tc.cache.GetOrCompute(key, func() (*textStrokeCacheEntry, bool) {
 		tw, th := MeasureTextCached(c.Text, c.FontFamily, c.FontSize, c.FontWeight, c.Italic)
 		if tw < 1 {
 			tw = c.FontSize

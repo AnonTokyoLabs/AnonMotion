@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
 )
 
@@ -56,9 +57,7 @@ func Fuse(mods []*Module) (*Module, []map[string]string, error) {
 	uniformMaps := make([]map[string]string, len(mods))
 	entryNames := make([]string, len(mods))
 	sharedHelpers := make(map[string]string) // SourceID -> emitted helper name
-	usedHelperNames := map[string]bool{
-		fused.EntryKind: true,
-	}
+	usedHelperNames := adt.NewSet(fused.EntryKind)
 
 	for idx, m := range mods {
 		if m.UsesDiscard {
@@ -69,19 +68,19 @@ func Fuse(mods []*Module) (*Module, []map[string]string, error) {
 
 		uMap := make(map[string]string, len(m.Uniforms))
 		identRename := make(map[string]string, len(m.Uniforms)+len(m.Consts)+len(m.Helpers))
-		stageImpure := make(map[string]bool, len(m.Uniforms)+len(m.Consts)+len(m.Helpers))
+		stageImpure := adt.NewSetWithCap[string](len(m.Uniforms) + len(m.Consts) + len(m.Helpers))
 
 		for _, u := range m.Uniforms {
 			renamed := varPrefix + u.Name
 			uMap[u.Name] = renamed
 			identRename[u.Name] = renamed
-			stageImpure[u.Name] = true
+			stageImpure.Add(u.Name)
 			fused.Uniforms = append(fused.Uniforms, Uniform{Name: renamed, Type: u.Type, Source: u.Source})
 		}
 		for _, c := range m.Consts {
 			renamed := stagePrefix + c.Name
 			identRename[c.Name] = renamed
-			stageImpure[c.Name] = true
+			stageImpure.Add(c.Name)
 			fused.Consts = append(fused.Consts, Const{Name: renamed, Type: c.Type, Literal: c.Literal})
 		}
 
@@ -94,19 +93,19 @@ func Fuse(mods []*Module) (*Module, []map[string]string, error) {
 					continue
 				}
 				emittedName := h.Name
-				if usedHelperNames[emittedName] {
+				if usedHelperNames.Has(emittedName) {
 					emittedName = stagePrefix + h.Name
 				}
-				usedHelperNames[emittedName] = true
+				usedHelperNames.Add(emittedName)
 				sharedHelpers[h.SourceID] = emittedName
 				identRename[h.Name] = emittedName
 				fused.Helpers = append(fused.Helpers, CloneFuncWithRename(h, emittedName, identRename))
 				continue
 			}
 			emittedName := stagePrefix + h.Name
-			usedHelperNames[emittedName] = true
+			usedHelperNames.Add(emittedName)
 			identRename[h.Name] = emittedName
-			stageImpure[h.Name] = true
+			stageImpure.Add(h.Name)
 			fused.Helpers = append(fused.Helpers, CloneFuncWithRename(h, emittedName, identRename))
 		}
 

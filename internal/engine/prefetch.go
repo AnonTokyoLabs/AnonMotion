@@ -259,10 +259,11 @@ func (vm *workerVM) precomputeFrame(frameIdx int) *precompFrame {
 	vm.audioOnly = false
 	vm.precomp = nil
 	vm.precompOut = pf
-	vm.frameStack = append(vm.frameStack[:0], f)
+	vm.frameStack.Reset()
+	vm.frameStack.Push(f)
 	defer func() {
 		vm.precompOut = nil
-		vm.frameStack = vm.frameStack[:0]
+		vm.frameStack.Reset()
 	}()
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -283,7 +284,7 @@ func isShaderExtFieldObj(r *engine.Realm, v engine.Value) bool {
 func extractExtVal(
 	r *engine.Realm,
 	v engine.Value,
-	seenFns map[*engine.Object]bool,
+	seenFns adt.Set[*engine.Object],
 	seenObjs map[*engine.Object]int,
 	depth int,
 ) (amshader.ExtVal, bool, error) {
@@ -307,11 +308,11 @@ func extractExtVal(
 		}
 		metaObj := metaVal.AsObject()
 		astID, _ := propString(r, metaObj, keyAssetID)
-		if seenFns[o] {
+		if seenFns.Has(o) {
 			return amshader.ExtVal{Kind: amshader.ExtFunc, AstID: astID}, true, nil
 		}
-		seenFns[o] = true
-		defer delete(seenFns, o)
+		seenFns.Add(o)
+		defer seenFns.Delete(o)
 		var subExt map[string]amshader.ExtVal
 		if extFn, hasExt := metaObj.GetOwnDataValue(keyExt); hasExt && extFn.IsObject() && extFn.AsObject().IsCallable() {
 			rawExt, err := r.Call(extFn, moejs.Undefined(), nil)
@@ -416,7 +417,7 @@ func extractExtVal(
 func extractExtMap(
 	r *engine.Realm,
 	o *engine.Object,
-	seenFns map[*engine.Object]bool,
+	seenFns adt.Set[*engine.Object],
 	seenObjs map[*engine.Object]int,
 	depth int,
 ) (map[string]amshader.ExtVal, error) {
@@ -580,7 +581,7 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 			return moejs.Undefined(), err
 		}
 		if rawExt.IsObject() {
-			seenFns := map[*engine.Object]bool{}
+			seenFns := adt.NewSet[*engine.Object]()
 			seenObjs := map[*engine.Object]int{}
 			externals, err = extractExtMap(r, rawExt.AsObject(), seenFns, seenObjs, 0)
 			if err != nil {

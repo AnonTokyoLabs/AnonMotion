@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/egoist/mygo/plugins/render"
 	"github.com/egoist/mygo/ui"
 )
@@ -34,19 +35,20 @@ type VideoEncodeOptions struct {
 }
 
 var (
-	ffmpegEncodersCache  sync.Map // map[ffmpegPath]string
-	hwProbeCache         sync.Map // map["path|encName"]bool
-	vaapiProbeCache      sync.Map
+	ffmpegEncodersCache  adt.SyncMap[string, string]
+	hwProbeCache         adt.SyncMap[string, bool]
+	vaapiProbeCache      adt.SyncMap[string, string]
 	ffmpegProxySupported atomic.Bool
 	ffmpegProxyEnvMu     sync.Mutex
 )
 
 const (
-	envFFmpegProxy     = "ANONMOTION_FFMPEG_PROXY"
-	envFFmpegBin       = "ANONMOTION_FFMPEG_BIN"
-	envFFmpegPreArgs   = "ANONMOTION_FFMPEG_PRE_ARGS"
-	envFFmpegVideoArgs = "ANONMOTION_FFMPEG_VIDEO_ARGS"
-	envEncWorkers      = "ANONMOTION_ENC_WORKERS"
+	envFFmpegProxy          = "ANONMOTION_FFMPEG_PROXY"
+	envFFmpegBin            = "ANONMOTION_FFMPEG_BIN"
+	envFFmpegPreArgs        = "ANONMOTION_FFMPEG_PRE_ARGS"
+	envFFmpegVideoArgs      = "ANONMOTION_FFMPEG_VIDEO_ARGS"
+	envFFmpegStripFaststart = "ANONMOTION_FFMPEG_NO_FASTSTART"
+	envEncWorkers           = "ANONMOTION_ENC_WORKERS"
 )
 
 // InitFFmpegProxy enables zero-copy BGRA hardware-encoder argument rewriting
@@ -67,27 +69,34 @@ func InitFFmpegProxy() bool {
 	if raw := os.Getenv(envFFmpegVideoArgs); raw != "" {
 		_ = json.Unmarshal([]byte(raw), &newVideoArgs)
 	}
-	cmd := exec.Command(realBin, rewriteFFmpegAllArgs(os.Args[1:], preArgs, newVideoArgs)...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	args := rewriteFFmpegAllArgs(os.Args[1:], preArgs, newVideoArgs)
+	if os.Getenv(envFFmpegStripFaststart) == "1" {
+		args = stripFFmpegFaststart(args)
+	}
 	env := os.Environ()
 	cleanEnv := make([]string, 0, len(env))
 	for _, kv := range env {
 		if strings.HasPrefix(kv, envFFmpegProxy+"=") || strings.HasPrefix(kv, envFFmpegBin+"=") ||
-			strings.HasPrefix(kv, envFFmpegPreArgs+"=") || strings.HasPrefix(kv, envFFmpegVideoArgs+"=") {
+			strings.HasPrefix(kv, envFFmpegPreArgs+"=") || strings.HasPrefix(kv, envFFmpegVideoArgs+"=") ||
+			strings.HasPrefix(kv, envFFmpegStripFaststart+"=") {
 			continue
 		}
 		cleanEnv = append(cleanEnv, kv)
 	}
-	cmd.Env = cleanEnv
-	if err := cmd.Run(); err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			os.Exit(ee.ExitCode())
-		}
-		fmt.Fprintf(os.Stderr, "anonmotion ffmpeg proxy: %v\n", err)
-		os.Exit(1)
-	}
-	os.Exit(0)
+	execFFmpegProxy(realBin, args, cleanEnv)
 	return true
+}
+
+func stripFFmpegFaststart(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-movflags" && i+1 < len(args) && args[i+1] == "+faststart" {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
 
 func rewriteFFmpegAllArgs(inArgs, preArgs, newVideoArgs []string) []string {
@@ -352,6 +361,7 @@ func (e *Engine) renderVideoChunked(
 		restore := withTempEnv(map[string]string{
 			envFFmpegProxy: "1", envFFmpegBin: ffmpegPath,
 			envFFmpegPreArgs: string(preJSON), envFFmpegVideoArgs: string(argsJSON),
+			envFFmpegStripFaststart: "1",
 		})
 		defer restore()
 	}
@@ -456,7 +466,7 @@ func (e *Engine) renderVideoChunked(
 					} else if cur == c {
 						return
 					}
-					ui.Dynamic(func() {
+					mountRetainedRootShells(func(shells *rootEffectShells) {
 						fIdx := f.Index()
 						realIdx := (cFrom - cWarmup) + fIdx
 						isWarmup := fIdx < cWarmup
@@ -468,7 +478,7 @@ func (e *Engine) renderVideoChunked(
 								return
 							}
 						}
-						e.renderChunkFrameWithVM(vm, realIdx, isWarmup, pf)
+						e.renderChunkFrameWithVM(vm, realIdx, isWarmup, pf, shells)
 					})
 				}
 				prevDone := 0
@@ -735,57 +745,49 @@ func vaapiEncoderArgs(enc string, isHEVC bool, bitrate int, vf string) []string 
 }
 
 func ffmpegEncoderListed(ffmpegPath, encName string) bool {
-	var encList string
-	if cachedList, ok := ffmpegEncodersCache.Load(ffmpegPath); ok {
-		encList = cachedList.(string)
-	} else {
+	encList := ffmpegEncodersCache.LoadOrCompute(ffmpegPath, func() string {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		out, _ := exec.CommandContext(ctx, ffmpegPath, "-hide_banner", "-encoders").Output()
 		cancel()
-		encList = string(out)
-		ffmpegEncodersCache.Store(ffmpegPath, encList)
-	}
+		return string(out)
+	})
 	return strings.Contains(encList, " "+encName+" ")
 }
 
 func probeVAAPIEncoder(ffmpegPath, encName, dev, rawInputPixFmt string) (string, bool) {
 	key := ffmpegPath + "|" + encName + "|" + dev + "|" + rawInputPixFmt
-	if v, ok := vaapiProbeCache.Load(key); ok {
-		vf := v.(string)
-		return vf, vf != ""
-	}
-	if !ffmpegEncoderListed(ffmpegPath, encName) {
-		vaapiProbeCache.Store(key, "")
-		return "", false
-	}
-	pixFmt := rawInputPixFmt
-	if pixFmt != "bgra" && pixFmt != "rgba" {
-		pixFmt = "nv12"
-	}
-	candidates := []string{
-		"hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv",
-		"format=nv12,hwupload",
-	}
-	if pixFmt == "nv12" {
-		candidates = []string{"format=nv12,hwupload"}
-	}
-	for _, vf := range candidates {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		ok := exec.CommandContext(ctx, ffmpegPath,
-			"-hide_banner", "-loglevel", "error", "-nostdin",
-			"-init_hw_device", "vaapi=va:"+dev, "-filter_hw_device", "va",
-			"-f", "rawvideo", "-pix_fmt", pixFmt, "-s", "256x256", "-r", "30",
-			"-i", "/dev/zero", "-frames:v", "1",
-			"-vf", vf, "-c:v", encName, "-qp", "18", "-f", "null", "-",
-		).Run() == nil
-		cancel()
-		if ok {
-			vaapiProbeCache.Store(key, vf)
-			return vf, true
+	vf := vaapiProbeCache.LoadOrCompute(key, func() string {
+		if !ffmpegEncoderListed(ffmpegPath, encName) {
+			return ""
 		}
-	}
-	vaapiProbeCache.Store(key, "")
-	return "", false
+		pixFmt := rawInputPixFmt
+		if pixFmt != "bgra" && pixFmt != "rgba" {
+			pixFmt = "nv12"
+		}
+		candidates := []string{
+			"hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv",
+			"format=nv12,hwupload",
+		}
+		if pixFmt == "nv12" {
+			candidates = []string{"format=nv12,hwupload"}
+		}
+		for _, vf := range candidates {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ok := exec.CommandContext(ctx, ffmpegPath,
+				"-hide_banner", "-loglevel", "error", "-nostdin",
+				"-init_hw_device", "vaapi=va:"+dev, "-filter_hw_device", "va",
+				"-f", "rawvideo", "-pix_fmt", pixFmt, "-s", "256x256", "-r", "30",
+				"-i", "/dev/zero", "-frames:v", "1",
+				"-vf", vf, "-c:v", encName, "-qp", "18", "-f", "null", "-",
+			).Run() == nil
+			cancel()
+			if ok {
+				return vf
+			}
+		}
+		return ""
+	})
+	return vf, vf != ""
 }
 
 func hwEncoderArgs(enc string, isHEVC bool, bitrate int, rawInputPixFmt string) []string {
@@ -835,24 +837,19 @@ func hwEncoderArgs(enc string, isHEVC bool, bitrate int, rawInputPixFmt string) 
 }
 
 func probeEncoderAvailable(ffmpegPath, encName string) bool {
-	key := ffmpegPath + "|" + encName
-	if cached, ok := hwProbeCache.Load(key); ok {
-		return cached.(bool)
-	}
-	if !ffmpegEncoderListed(ffmpegPath, encName) {
-		hwProbeCache.Store(key, false)
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ok := exec.CommandContext(ctx, ffmpegPath,
-		"-hide_banner", "-loglevel", "error", "-nostdin",
-		"-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.04",
-		"-frames:v", "1", "-pix_fmt", "yuv420p",
-		"-c:v", encName, "-f", "null", "-",
-	).Run() == nil
-	hwProbeCache.Store(key, ok)
-	return ok
+	return hwProbeCache.LoadOrCompute(ffmpegPath+"|"+encName, func() bool {
+		if !ffmpegEncoderListed(ffmpegPath, encName) {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, ffmpegPath,
+			"-hide_banner", "-loglevel", "error", "-nostdin",
+			"-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.04",
+			"-frames:v", "1", "-pix_fmt", "yuv420p",
+			"-c:v", encName, "-f", "null", "-",
+		).Run() == nil
+	})
 }
 
 // renderFramesToFFmpeg runs the shared decoupled GPU-render -> buffered stdin-pipe

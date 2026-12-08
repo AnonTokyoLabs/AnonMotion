@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/MoeForge/moejs/engine"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -135,43 +136,41 @@ func scaleUserZIndex(userZ, band int) int {
 // transforms, opacity, blur, and declarative transitions apply once to the
 // final effected output rather than being duplicated or clipped inside an
 // intermediate effect layer.
-var wrappedOuterProps = map[string]struct{}{
-	"fill": {}, "fillWidth": {}, "fillHeight": {},
-	"width": {}, "w": {}, "height": {}, "h": {}, "size": {},
-	"widthPercent": {}, "heightPercent": {},
-	"minWidth": {}, "maxWidth": {}, "minHeight": {}, "maxHeight": {},
-	"grow": {}, "flex": {}, "flexGrow": {}, "flexShrink": {}, "flexBasis": {},
-	"alignSelf": {}, "margin": {}, "m": {},
-	"marginTop": {}, "marginRight": {}, "marginBottom": {}, "marginLeft": {},
-	"absolute": {}, "position": {}, "top": {}, "right": {}, "bottom": {}, "left": {},
-	"opacity": {}, "blur": {},
-	"transform": {},
-	"translate": {}, "translateX": {}, "translateY": {}, "translatePercent": {}, "translateZ": {},
-	"scale": {}, "rotate": {}, "rotateX": {}, "rotateY": {}, "skew": {},
-	"transformOrigin": {}, "perspective": {}, "backfaceHidden": {},
-	"transition": {}, "pose": {},
-}
+var wrappedOuterProps = adt.NewSet(
+	"fill", "fillWidth", "fillHeight",
+	"width", "w", "height", "h", "size",
+	"widthPercent", "heightPercent",
+	"minWidth", "maxWidth", "minHeight", "maxHeight",
+	"grow", "flex", "flexGrow", "flexShrink", "flexBasis",
+	"alignSelf", "margin", "m",
+	"marginTop", "marginRight", "marginBottom", "marginLeft",
+	"absolute", "position", "top", "right", "bottom", "left",
+	"opacity", "blur",
+	"transform",
+	"translate", "translateX", "translateY", "translatePercent", "translateZ",
+	"scale", "rotate", "rotateX", "rotateY", "skew",
+	"transformOrigin", "perspective", "backfaceHidden",
+	"transition", "pose",
+)
 
 // wrappedOuterLayerProps are owned by the outermost Layer of a multi-effect
 // `<Layer effects={[e1, e2, ...]}>` chain.
-var wrappedOuterLayerProps = map[string]struct{}{
-	"top": {}, "right": {}, "bottom": {}, "left": {},
-	"width": {}, "w": {}, "height": {}, "h": {}, "size": {},
-	"widthPercent": {}, "heightPercent": {},
-	"minWidth": {}, "maxWidth": {}, "minHeight": {}, "maxHeight": {},
-	"margin": {}, "m": {},
-	"marginTop": {}, "marginRight": {}, "marginBottom": {}, "marginLeft": {},
-	"opacity": {}, "blur": {},
-	"transform": {},
-	"translate": {}, "translateX": {}, "translateY": {}, "translatePercent": {}, "translateZ": {},
-	"scale": {}, "rotate": {}, "rotateX": {}, "rotateY": {}, "skew": {},
-	"transformOrigin": {}, "perspective": {}, "backfaceHidden": {},
-	"transition": {}, "pose": {},
-}
+var wrappedOuterLayerProps = adt.NewSet(
+	"top", "right", "bottom", "left",
+	"width", "w", "height", "h", "size",
+	"widthPercent", "heightPercent",
+	"minWidth", "maxWidth", "minHeight", "maxHeight",
+	"margin", "m",
+	"marginTop", "marginRight", "marginBottom", "marginLeft",
+	"opacity", "blur",
+	"transform",
+	"translate", "translateX", "translateY", "translatePercent", "translateZ",
+	"scale", "rotate", "rotateX", "rotateY", "skew",
+	"transformOrigin", "perspective", "backfaceHidden",
+	"transition", "pose",
+)
 
-var skipFillProp = map[string]struct{}{
-	"fill": {},
-}
+var skipFillProp = adt.NewSet("fill")
 
 func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
 	if propsObj == nil {
@@ -183,19 +182,13 @@ func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
 	return nil
 }
 
-func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allowed, extraSkip map[string]struct{}) error {
+func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allowed, extraSkip adt.Set[string]) error {
 	if obj == nil {
 		return nil
 	}
 	for _, k := range obj.OwnEnumerableStringKeys() {
 		name := k.GoString()
-		if _, ok := allowed[name]; !ok {
-			continue
-		}
-		if _, skip := extraSkip[name]; skip {
-			continue
-		}
-		if name == "transition" || name == "pose" {
+		if !allowed.Has(name) || extraSkip.Has(name) || name == "transition" || name == "pose" {
 			continue
 		}
 		v, err := obj.Get(r, k, engine.ObjectValue(obj))
@@ -217,7 +210,7 @@ func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allo
 
 // applyOuterProps applies the subset of props in allowed (minus extraSkip) onto
 // the outermost wrapper element of a multi-effect chain.
-func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, allowed, extraSkip map[string]struct{}) error {
+func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, allowed, extraSkip adt.Set[string]) error {
 	if propsObj == nil {
 		return nil
 	}
@@ -229,12 +222,12 @@ func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, al
 			return err
 		}
 	}
-	if _, ok := allowed["transition"]; ok {
+	if allowed.Has("transition") {
 		if tv, ok := propVal(r, propsObj, keyTransition); ok && tv.IsObject() {
 			applyTransitionProp(r, el, tv.AsObject())
 		}
 	}
-	if _, ok := allowed["pose"]; ok {
+	if allowed.Has("pose") {
 		if pv, ok := propVal(r, propsObj, keyPose); ok && pv.IsObject() {
 			applyPoseProp(r, el, pv.AsObject())
 		}
@@ -406,15 +399,15 @@ func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.Animation {
 	return a
 }
 
-var ignoredProps = map[string]struct{}{
-	"children": {}, "key": {}, "style": {}, "motion": {}, "transition": {}, "contentTransition": {}, "pose": {},
-	"effect": {}, "effects": {}, "glass": {}, "backdropBlur": {}, "zIndex": {},
-	"from": {}, "duration": {}, "durationInFrames": {}, "offset": {}, "layout": {}, "name": {}, "premountFor": {}, "postmountFor": {}, "times": {},
-	"checked": {}, "value": {}, "min": {}, "max": {}, "src": {},
-	"d": {}, "trim": {}, "stroke": {}, "strokeWidth": {}, "fillColor": {}, "pathScale": {},
-	"draw": {}, "pixelWidth": {}, "pixelHeight": {}, "pixels": {}, "shader": {}, "uniforms": {}, "fit": {}, "alt": {}, "className": {},
-	"x": {}, "y": {}, "zoom": {}, "rotation": {}, "originX": {}, "originY": {},
-}
+var ignoredProps = adt.NewSet(
+	"children", "key", "style", "motion", "transition", "contentTransition", "pose",
+	"effect", "effects", "glass", "backdropBlur", "zIndex",
+	"from", "duration", "durationInFrames", "offset", "layout", "name", "premountFor", "postmountFor", "times",
+	"checked", "value", "min", "max", "src",
+	"d", "trim", "stroke", "strokeWidth", "fillColor", "pathScale",
+	"draw", "pixelWidth", "pixelHeight", "pixels", "shader", "uniforms", "fit", "alt", "className",
+	"x", "y", "zoom", "rotation", "originX", "originY",
+)
 
 // applyProps applies layout, visual, typography, transform, and declarative
 // motion properties from a JS props object onto a live mygo/ui Element.
@@ -423,7 +416,7 @@ func applyProps(vm *workerVM, el ui.Element, propsObj *engine.Object) error {
 }
 
 // applyPropsSkipping is applyProps but also skips the property names in skip.
-func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, skip map[string]struct{}) error {
+func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, skip adt.Set[string]) error {
 	if propsObj == nil {
 		return nil
 	}
@@ -450,7 +443,7 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 			return err
 		}
 	}
-	if _, skipped := skip["transition"]; !skipped {
+	if !skip.Has("transition") {
 		if tv, ok := propVal(r, propsObj, keyTransition); ok && tv.IsObject() {
 			applyTransitionProp(r, el, tv.AsObject())
 		}
@@ -458,7 +451,7 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 	if ctv, ok := propVal(r, propsObj, keyContentTrans); ok && ctv.IsObject() {
 		applyContentTransitionProp(r, el, ctv.AsObject())
 	}
-	if _, skipped := skip["pose"]; !skipped {
+	if !skip.Has("pose") {
 		if pv, ok := propVal(r, propsObj, keyPose); ok && pv.IsObject() {
 			applyPoseProp(r, el, pv.AsObject())
 		}
@@ -471,7 +464,7 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 	return nil
 }
 
-func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipReserved bool, extraSkip map[string]struct{}) error {
+func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipReserved bool, extraSkip adt.Set[string]) error {
 	var borderW float32
 	var borderCol style.Color
 	hasBorderW, hasBorderCol := false, false
@@ -479,13 +472,13 @@ func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipRese
 	for _, k := range obj.OwnEnumerableStringKeys() {
 		name := k.GoString()
 		if skipReserved {
-			if _, skip := ignoredProps[name]; skip {
+			if ignoredProps.Has(name) {
 				continue
 			}
 		} else if name == "zIndex" {
 			continue
 		}
-		if _, skip := extraSkip[name]; skip {
+		if extraSkip.Has(name) {
 			continue
 		}
 		v, err := obj.Get(r, k, engine.ObjectValue(obj))

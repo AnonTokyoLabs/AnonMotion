@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 )
 
 // Span records a source location for compiler diagnostics.
@@ -385,17 +387,17 @@ func (s SamplerSlot) SizeFn() string {
 	return s.Key() + "Size"
 }
 
-var goReservedKeywords = map[string]bool{
-	"break": true, "default": true, "func": true, "interface": true, "select": true,
-	"case": true, "defer": true, "go": true, "map": true, "struct": true,
-	"chan": true, "else": true, "goto": true, "package": true, "switch": true,
-	"const": true, "fallthrough": true, "if": true, "range": true, "type": true,
-	"continue": true, "for": true, "import": true, "return": true, "var": true,
-}
+var goReservedKeywords = adt.NewSet(
+	"break", "default", "func", "interface", "select",
+	"case", "defer", "go", "map", "struct",
+	"chan", "else", "goto", "package", "switch",
+	"const", "fallthrough", "if", "range", "type",
+	"continue", "for", "import", "return", "var",
+)
 
 // KageSafeIdent escapes Go/Kage reserved keywords used as JS variable names.
 func KageSafeIdent(name string) string {
-	if goReservedKeywords[name] {
+	if goReservedKeywords.Has(name) {
 		return "_k_" + name
 	}
 	return name

@@ -6,6 +6,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -61,7 +62,7 @@ func (vm *workerVM) buildCanvasElement(r *engine.Realm, propsObj *engine.Object,
 
 func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCmd, error) {
 	var cmds []amcanvas.DrawCmd
-	var xfStack, clipStack []int
+	var xfStack, clipStack adt.Stack[int]
 	alive := true
 	defer func() { alive = false }()
 
@@ -70,8 +71,8 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 	}
 	pushXf := func(t ui.Matrix, ox, oy float32) {
 		cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushTransform, Transform: t, OX: ox, OY: oy})
-		if len(xfStack) > 0 {
-			xfStack[len(xfStack)-1]++
+		if top := xfStack.Top(); top != nil {
+			*top++
 		}
 	}
 	circleRect := func(r *engine.Realm, args []engine.Value) (ui.Rect, float32) {
@@ -325,14 +326,13 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 			return nil
 		}),
 		"save": fn(func(_ *engine.Realm, _ []engine.Value) error {
-			xfStack, clipStack = append(xfStack, 0), append(clipStack, 0)
+			xfStack.Push(0)
+			clipStack.Push(0)
 			return nil
 		}),
 		"restore": fn(func(_ *engine.Realm, _ []engine.Value) error {
-			pop := func(st *[]int, kind amcanvas.CmdKind) {
-				if n := len(*st); n > 0 {
-					cnt := (*st)[n-1]
-					*st = (*st)[:n-1]
+			pop := func(st *adt.Stack[int], kind amcanvas.CmdKind) {
+				if cnt, ok := st.Pop(); ok {
 					for range cnt {
 						cmds = append(cmds, amcanvas.DrawCmd{Kind: kind})
 					}
@@ -361,8 +361,8 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 		}),
 		"clipRect": fn(func(r *engine.Realm, args []engine.Value) error {
 			cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClip, Rect: argRect(r, args, 0), Radius: argF32(r, args, 4, 0)})
-			if len(clipStack) > 0 {
-				clipStack[len(clipStack)-1]++
+			if top := clipStack.Top(); top != nil {
+				*top++
 			}
 			return nil
 		}),

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/MoeForge/moejs/syntax"
 )
 
@@ -52,7 +53,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 
 	var edits []textEdit
 	var walkErr error
-	consumed := make(map[*syntax.Function]bool)
+	consumed := adt.NewSet[*syntax.Function]()
 
 	var walk func(n syntax.Node, enclosingName string)
 	walk = func(n syntax.Node, enclosingName string) {
@@ -71,7 +72,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 		case *syntax.ExportDefault:
 			if fd, ok := node.Decl.(*syntax.FuncDecl); ok {
 				if fd.Func != nil && extractFuncDirective(fd.Func) != "" {
-					consumed[fd.Func] = true
+					consumed.Add(fd.Func)
 					tf, err := ConvertSyntaxFunc(mod.File, fd.Func, "default")
 					if err != nil {
 						walkErr = err
@@ -107,7 +108,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 				fnName = fn.Name.Name
 			}
 			if extractFuncDirective(fn) != "" {
-				consumed[fn] = true
+				consumed.Add(fn)
 				tf, err := ConvertSyntaxFunc(mod.File, fn, fnName)
 				if err != nil {
 					walkErr = err
@@ -139,7 +140,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 		case *syntax.CallExpr:
 			if sub, ok := matchShaderCall(node); ok && len(node.Args) >= 1 {
 				if fnArg, isFn := node.Args[0].(*syntax.Function); isFn {
-					consumed[fnArg] = true
+					consumed.Add(fnArg)
 					tf, err := ConvertSyntaxFunc(mod.File, fnArg, enclosingName)
 					if err != nil {
 						walkErr = err
@@ -165,7 +166,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 			}
 
 		case *syntax.Function:
-			if consumed[node] {
+			if consumed.Has(node) {
 				return
 			}
 			fnName := enclosingName
@@ -173,7 +174,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 				fnName = node.Name.Name
 			}
 			if extractFuncDirective(node) != "" {
-				consumed[node] = true
+				consumed.Add(node)
 				tf, err := ConvertSyntaxFunc(mod.File, node, fnName)
 				if err != nil {
 					walkErr = err

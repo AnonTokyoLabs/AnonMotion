@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
@@ -24,13 +25,7 @@ type VideoOptions = ammedia.VideoOptions
 type VideoClip = ammedia.VideoClip
 type GifClip = ammedia.GifClip
 
-var registeredFonts sync.Map
-
-type cachedAssetID struct {
-	once sync.Once
-	id   int64
-	err  error
-}
+var registeredFonts adt.SyncMap[string, struct{}]
 
 // AssetRegistry holds preloaded or lazily cached, immutable media assets
 // (sounds, bitmaps, custom Kage GPU shaders, and SVG paths) shared safely across
@@ -47,12 +42,12 @@ type AssetRegistry struct {
 	gifs         map[int64]*GifClip
 	videos       map[int64]*VideoClip
 	shaders      map[int64]*shader.Shader
-	paths        map[string]*ui.Path
 
-	imageCache sync.Map // map[string]*cachedAssetID
-	soundCache sync.Map // map[string]*cachedAssetID
-	gifCache   sync.Map // map[string]*cachedAssetID
-	videoCache sync.Map // map[string]*cachedAssetID
+	paths      adt.OnceCache[string, *ui.Path]
+	imageCache adt.OnceCache[string, int64]
+	soundCache adt.OnceCache[string, int64]
+	gifCache   adt.OnceCache[string, int64]
+	videoCache adt.OnceCache[string, int64]
 }
 
 // WarmImages pre-generates image mipmaps synchronously before multi-worker rendering.
@@ -85,7 +80,6 @@ func newAssetRegistry(rootDir string) *AssetRegistry {
 		gifs:     make(map[int64]*GifClip),
 		videos:   make(map[int64]*VideoClip),
 		shaders:  make(map[int64]*shader.Shader),
-		paths:    make(map[string]*ui.Path),
 	}
 }
 
@@ -149,22 +143,13 @@ func (a *AssetRegistry) resolveFile(pathOrURL, fallbackExt string) (string, erro
 	return a.resolvePath(pathOrURL), nil
 }
 
-func (a *AssetRegistry) loadCached(cache *sync.Map, key string, fn func() (int64, error)) (int64, error) {
-	actual, _ := cache.LoadOrStore(key, &cachedAssetID{})
-	entry := actual.(*cachedAssetID)
-	entry.once.Do(func() {
-		entry.id, entry.err = fn()
-	})
-	return entry.id, entry.err
-}
-
 // LoadSoundCached decodes and caches an audio file by path/URL safely across workers.
 func (a *AssetRegistry) LoadSoundCached(path string) (int64, error) {
 	key := path
 	if !ammedia.IsRemoteURL(path) {
 		key = a.resolvePath(path)
 	}
-	return a.loadCached(&a.soundCache, key, func() (int64, error) {
+	return a.soundCache.GetOrLoad(key, func() (int64, error) {
 		return a.LoadSound(path)
 	})
 }
@@ -175,7 +160,7 @@ func (a *AssetRegistry) LoadImageCached(path string) (int64, error) {
 	if !ammedia.IsRemoteURL(path) {
 		key = a.resolvePath(path)
 	}
-	return a.loadCached(&a.imageCache, key, func() (int64, error) {
+	return a.imageCache.GetOrLoad(key, func() (int64, error) {
 		return a.LoadImage(path)
 	})
 }
@@ -186,7 +171,7 @@ func (a *AssetRegistry) LoadGifCached(path string) (int64, error) {
 	if !ammedia.IsRemoteURL(path) {
 		key = a.resolvePath(path)
 	}
-	return a.loadCached(&a.gifCache, key, func() (int64, error) {
+	return a.gifCache.GetOrLoad(key, func() (int64, error) {
 		id, _, err := a.LoadGif(path)
 		return id, err
 	})
@@ -199,7 +184,7 @@ func (a *AssetRegistry) LoadVideoCached(path string, opts VideoOptions) (int64, 
 		key = a.resolvePath(path)
 	}
 	cacheKey := fmt.Sprintf("%s|%.4f|%dx%d|%dx%d|%v|%v", key, opts.FPS, opts.Width, opts.Height, opts.MaxWidth, opts.MaxHeight, opts.NoAudio, opts.Crop)
-	return a.loadCached(&a.videoCache, cacheKey, func() (int64, error) {
+	return a.videoCache.GetOrLoad(cacheKey, func() (int64, error) {
 		id, _, err := a.LoadVideo(path, opts)
 		return id, err
 	})
@@ -424,20 +409,9 @@ func (a *AssetRegistry) LoadFont(path, family string) (string, error) {
 
 // CachedPath parses and caches an SVG path data string across frames/workers.
 func (a *AssetRegistry) CachedPath(d string) (*ui.Path, error) {
-	a.mu.RLock()
-	p, ok := a.paths[d]
-	a.mu.RUnlock()
-	if ok {
-		return p, nil
-	}
-	parsed, err := ui.ParsePath(d)
-	if err != nil {
-		return nil, err
-	}
-	a.mu.Lock()
-	a.paths[d] = parsed
-	a.mu.Unlock()
-	return parsed, nil
+	return a.paths.GetOrLoad(d, func() (*ui.Path, error) {
+		return ui.ParsePath(d)
+	})
 }
 
 // LoadGoogleFont fetches and caches a Google Font family TTF and registers it with MyGo.

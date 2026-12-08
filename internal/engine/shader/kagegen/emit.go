@@ -7,26 +7,26 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/ir"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
 	mygoshader "github.com/egoist/mygo/ui/shader"
 )
 
-var compiledCache sync.Map // map[string]*mygoshader.Shader
+var compiledCache adt.SyncMap[string, *mygoshader.Shader]
 
 // Compile compiles a Kage shader source string once and caches the resulting *mygoshader.Shader.
 func Compile(kageSrc string) (*mygoshader.Shader, error) {
-	if v, ok := compiledCache.Load(kageSrc); ok {
-		return v.(*mygoshader.Shader), nil
+	if sh, ok := compiledCache.Load(kageSrc); ok {
+		return sh, nil
 	}
 	sh, err := mygoshader.Compile(kageSrc)
 	if err != nil {
 		return nil, fmt.Errorf("effects: compile shader: %w", err)
 	}
 	actual, _ := compiledCache.LoadOrStore(kageSrc, sh)
-	return actual.(*mygoshader.Shader), nil
+	return actual, nil
 }
 
 // Emit prints a validated *ir.Module into Kage shader source code.

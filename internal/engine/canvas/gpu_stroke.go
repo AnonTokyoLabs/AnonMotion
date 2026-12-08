@@ -2,8 +2,8 @@ package canvas
 
 import (
 	"math"
-	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	mygostyle "github.com/egoist/mygo/style"
 )
 
@@ -26,9 +26,9 @@ type strokeScratch struct {
 	joins []strokeJoinData
 }
 
-var strokeScratchPool = sync.Pool{
-	New: func() any { return &strokeScratch{} },
-}
+var strokeScratchPool = adt.NewPool(func() *strokeScratch {
+	return &strokeScratch{}
+})
 
 func wrapPi(d float64) float64 {
 	for d > math.Pi {
@@ -97,7 +97,7 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 	style := makeTriStyle(col)
 	dst.reserve(estimateStrokeTris(polys, capCode, joinCode))
 
-	sc := strokeScratchPool.Get().(*strokeScratch)
+	sc := strokeScratchPool.Get()
 	defer func() {
 		if cap(sc.pts) <= 4096 && cap(sc.segs) <= 4096 && cap(sc.joins) <= 4096 {
 			strokeScratchPool.Put(sc)

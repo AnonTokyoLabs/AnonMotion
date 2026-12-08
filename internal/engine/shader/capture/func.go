@@ -5,8 +5,8 @@ package capture
 import (
 	"fmt"
 	"hash/fnv"
-	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/MoeForge/moejs/syntax"
 )
 
@@ -35,10 +35,10 @@ type Func struct {
 	Body       []syntax.Stmt
 	ExprBody   syntax.Expr
 	FreeVars   []string        // unique free identifiers captured from outer scopes
-	TopConsts  map[string]bool // subset of FreeVars that are module-level const bindings
+	TopConsts  adt.Set[string] // subset of FreeVars that are module-level const bindings
 }
 
-var funcRegistry sync.Map // map[string]*Func
+var funcRegistry adt.SyncMap[string, *Func]
 
 // Register stores an immutable parsed Func in the process-wide registry.
 func Register(fn *Func) string {
@@ -57,11 +57,7 @@ func Register(fn *Func) string {
 
 // Lookup retrieves a previously registered Func by ID.
 func Lookup(id string) (*Func, bool) {
-	v, ok := funcRegistry.Load(id)
-	if !ok {
-		return nil, false
-	}
-	return v.(*Func), true
+	return funcRegistry.Load(id)
 }
 
 func contentID(file, name, rawSrc string, line int) string {
@@ -118,8 +114,8 @@ func ConvertSyntaxFunc(file *syntax.File, fn *syntax.Function, fallbackName stri
 		tf.ExprBody = fn.ExprBody
 	}
 
-	seenFree := make(map[string]bool)
-	topConsts := make(map[string]bool)
+	seenFree := adt.NewSet[string]()
+	topConsts := adt.NewSet[string]()
 	recordIdent := func(id *syntax.Ident) {
 		if id == nil || id.Name == "" {
 			return
@@ -128,15 +124,14 @@ func ConvertSyntaxFunc(file *syntax.File, fn *syntax.Function, fallbackName stri
 		if b != nil && fn.Scope != nil && isScopeInside(b.Scope, fn.Scope) {
 			return
 		}
-		if shaderReservedBuiltins[id.Name] && (b == nil || b.Kind == syntax.BindImport) {
+		if shaderReservedBuiltins.Has(id.Name) && (b == nil || b.Kind == syntax.BindImport) {
 			return
 		}
-		if !seenFree[id.Name] {
-			seenFree[id.Name] = true
+		if seenFree.AddNew(id.Name) {
 			tf.FreeVars = append(tf.FreeVars, id.Name)
 		}
 		if b != nil && b.Scope != nil && b.Scope.Kind == syntax.ScopeModule && b.Kind == syntax.BindConst {
-			topConsts[id.Name] = true
+			topConsts.Add(id.Name)
 		}
 	}
 
@@ -258,19 +253,19 @@ func isScopeInside(inner, ancestor *syntax.Scope) bool {
 	return false
 }
 
-var shaderReservedBuiltins = map[string]bool{
-	"true": true, "false": true, "null": true, "undefined": true, "Math": true,
-	"vec2": true, "vec3": true, "vec4": true,
-	"ivec2": true, "ivec3": true, "ivec4": true,
-	"uvec2": true, "uvec3": true, "uvec4": true,
-	"mat2": true, "mat3": true, "mat4": true,
-	"float": true, "int": true, "uint": true, "bool": true,
-	"sin": true, "cos": true, "tan": true, "asin": true, "acos": true, "atan": true, "atan2": true,
-	"pow": true, "exp": true, "exp2": true, "log": true, "log2": true, "sqrt": true, "inversesqrt": true,
-	"abs": true, "sign": true, "floor": true, "ceil": true, "trunc": true, "fract": true, "mod": true,
-	"min": true, "max": true, "clamp": true, "mix": true, "step": true, "smoothstep": true,
-	"length": true, "distance": true, "dot": true, "cross": true, "normalize": true,
-	"reflect": true, "refract": true, "dfdx": true, "dfdy": true, "fwidth": true, "discard": true,
-	"add": true, "sub": true, "mul": true, "div": true, "scale": true, "neg": true,
-	"comptime": true,
-}
+var shaderReservedBuiltins = adt.NewSet(
+	"true", "false", "null", "undefined", "Math",
+	"vec2", "vec3", "vec4",
+	"ivec2", "ivec3", "ivec4",
+	"uvec2", "uvec3", "uvec4",
+	"mat2", "mat3", "mat4",
+	"float", "int", "uint", "bool",
+	"sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+	"pow", "exp", "exp2", "log", "log2", "sqrt", "inversesqrt",
+	"abs", "sign", "floor", "ceil", "trunc", "fract", "mod",
+	"min", "max", "clamp", "mix", "step", "smoothstep",
+	"length", "distance", "dot", "cross", "normalize",
+	"reflect", "refract", "dfdx", "dfdy", "fwidth", "discard",
+	"add", "sub", "mul", "div", "scale", "neg",
+	"comptime",
+)

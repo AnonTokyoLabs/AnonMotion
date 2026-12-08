@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
 	"github.com/MoeForge/moejs"
@@ -18,7 +19,7 @@ import (
 
 const virtualMainModule = "anonmotion"
 
-var stdlibCache sync.Map // map[string]*moejs.Module
+var stdlibCache adt.OnceCache[string, *moejs.Module]
 
 func esbuildTransform(filename, src string, loader api.Loader, format api.Format) (string, error) {
 	opts := api.TransformOptions{
@@ -36,26 +37,24 @@ func esbuildTransform(filename, src string, loader api.Loader, format api.Format
 }
 
 func getStdlibModule(canonical string) (*moejs.Module, error) {
-	if cached, ok := stdlibCache.Load(canonical); ok {
-		return cached.(*moejs.Module), nil
-	}
-	filename, src, err := stdlib.ReadSource(canonical)
-	if err != nil {
-		return nil, err
-	}
-	code, err := esbuildTransform("stdlib/"+filename, src, api.LoaderTS, api.FormatESModule)
-	if err != nil {
-		return nil, fmt.Errorf("anonmotion: %w", err)
-	}
-	if code, err = amshader.TransformJSShaders("stdlib/"+filename, code); err != nil {
-		return nil, fmt.Errorf("anonmotion: shader transform stdlib %s: %w", canonical, err)
-	}
-	mod, err := moejs.Compile(canonical, code)
-	if err != nil {
-		return nil, fmt.Errorf("anonmotion: compile stdlib %s: %w", canonical, err)
-	}
-	actual, _ := stdlibCache.LoadOrStore(canonical, mod)
-	return actual.(*moejs.Module), nil
+	return stdlibCache.GetOrLoad(canonical, func() (*moejs.Module, error) {
+		filename, src, err := stdlib.ReadSource(canonical)
+		if err != nil {
+			return nil, err
+		}
+		code, err := esbuildTransform("stdlib/"+filename, src, api.LoaderTS, api.FormatESModule)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: %w", err)
+		}
+		if code, err = amshader.TransformJSShaders("stdlib/"+filename, code); err != nil {
+			return nil, fmt.Errorf("anonmotion: shader transform stdlib %s: %w", canonical, err)
+		}
+		mod, err := moejs.Compile(canonical, code)
+		if err != nil {
+			return nil, fmt.Errorf("anonmotion: compile stdlib %s: %w", canonical, err)
+		}
+		return mod, nil
+	})
 }
 
 func resolveStdlib(referrer moejs.Referrer, specifier string) (*moejs.Module, bool, error) {
@@ -106,7 +105,7 @@ type LoadedBundle struct {
 
 	mu       sync.Mutex
 	files    []string
-	fileSet  map[string]struct{}
+	fileSet  adt.Set[string]
 	compiled map[string]*moejs.Module
 
 	hasAudio       atomic.Bool
@@ -130,10 +129,9 @@ func (b *LoadedBundle) HasStatefulUI() bool  { return b != nil && b.hasStatefulU
 
 func (b *LoadedBundle) recordFileLocked(absPath string) {
 	if b.fileSet == nil {
-		b.fileSet = make(map[string]struct{})
+		b.fileSet = adt.NewSet[string]()
 	}
-	if _, ok := b.fileSet[absPath]; !ok {
-		b.fileSet[absPath] = struct{}{}
+	if b.fileSet.AddNew(absPath) {
 		b.files = append(b.files, absPath)
 	}
 }
@@ -193,7 +191,7 @@ func (b *LoadedBundle) loadDynamicModule(entryAbs string) (*moejs.Module, error)
 
 	reachesAudio := propagateAudioReachability(transformed)
 	for p, tf := range transformed {
-		if reachesAudio[p] {
+		if reachesAudio.Has(p) {
 			b.hasAudio.Store(true)
 		}
 		if !tf.isJSON && moduleMayNeedPrecomp(tf.code) {
@@ -205,7 +203,7 @@ func (b *LoadedBundle) loadDynamicModule(entryAbs string) (*moejs.Module, error)
 	}
 	for p, tf := range transformed {
 		code := tf.code
-		if !tf.isJSON && !reachesAudio[p] {
+		if !tf.isJSON && !reachesAudio.Has(p) {
 			code = appendNoAudioTags(code)
 		}
 		m, err := moejs.Compile(p, code)
@@ -217,20 +215,23 @@ func (b *LoadedBundle) loadDynamicModule(entryAbs string) (*moejs.Module, error)
 	return b.compiled[entryAbs], nil
 }
 
-func propagateAudioReachability(transformed map[string]*transformedFile) map[string]bool {
-	reachesAudio := make(map[string]bool, len(transformed))
+func propagateAudioReachability(transformed map[string]*transformedFile) adt.Set[string] {
+	reachesAudio := adt.NewSetWithCap[string](len(transformed))
 	for p, tf := range transformed {
-		reachesAudio[p] = tf.directAudio
+		if tf.directAudio {
+			reachesAudio.Add(p)
+		}
 	}
 	for changed := true; changed; {
 		changed = false
 		for p, tf := range transformed {
-			if reachesAudio[p] {
+			if reachesAudio.Has(p) {
 				continue
 			}
 			for _, dep := range tf.localDeps {
-				if reachesAudio[dep] {
-					reachesAudio[p], changed = true, true
+				if reachesAudio.Has(dep) {
+					reachesAudio.Add(p)
+					changed = true
 					break
 				}
 			}
@@ -320,7 +321,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 
 	bundleHasAudio, bundleHasPrecomp, bundleHasStateful := false, false, false
 	for p, tf := range transformed {
-		bundleHasAudio = bundleHasAudio || reachesAudio[p]
+		bundleHasAudio = bundleHasAudio || reachesAudio.Has(p)
 		bundleHasPrecomp = bundleHasPrecomp || (!tf.isJSON && moduleMayNeedPrecomp(tf.code))
 		bundleHasStateful = bundleHasStateful || (!tf.isJSON && moduleUsesStatefulUI(tf.code))
 	}
@@ -333,7 +334,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 		var code string
 		if tf, ok := transformed[absPath]; ok {
 			code = tf.code
-			if !tf.isJSON && !reachesAudio[absPath] {
+			if !tf.isJSON && !reachesAudio.Has(absPath) {
 				code = appendNoAudioTags(code)
 			}
 		} else {
@@ -382,10 +383,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 	if entryTF, ok := transformed[absEntry]; ok && !entryTF.isJSON {
 		entryExports = extractExportNames(entryTF.code)
 	}
-	fileSet := make(map[string]struct{}, len(files))
-	for _, f := range files {
-		fileSet[f] = struct{}{}
-	}
+	fileSet := adt.NewSet(files...)
 	bundle := &LoadedBundle{
 		EntryPath: absEntry, RootDir: rootDir, Module: linked,
 		EntryExports: entryExports, files: files, fileSet: fileSet, compiled: compiled,
@@ -542,10 +540,9 @@ var (
 
 func extractImportSpecifiers(jsCode string) []string {
 	var specs []string
-	seen := make(map[string]struct{})
+	seen := adt.NewSet[string]()
 	add := func(s string) {
-		if _, ok := seen[s]; !ok {
-			seen[s] = struct{}{}
+		if seen.AddNew(s) {
 			specs = append(specs, s)
 		}
 	}
@@ -574,11 +571,10 @@ func moduleDirectlyTouchesAudio(jsCode string) bool {
 
 func scanExportIdentifiers(jsCode string, useExportAlias bool) []string {
 	var names []string
-	seen := make(map[string]struct{})
+	seen := adt.NewSet[string]()
 	add := func(name string) {
 		if name = strings.TrimSpace(name); name != "" && name != "default" {
-			if _, ok := seen[name]; !ok {
-				seen[name] = struct{}{}
+			if seen.AddNew(name) {
 				names = append(names, name)
 			}
 		}

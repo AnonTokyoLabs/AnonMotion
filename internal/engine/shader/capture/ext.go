@@ -137,7 +137,7 @@ func ExternalsSignature(fn *Func, exts map[string]ExtVal) string {
 		}
 		b.WriteString(k)
 		b.WriteByte('=')
-		isConst := fn != nil && fn.TopConsts[k]
+		isConst := fn != nil && fn.TopConsts.Has(k)
 		writeExtSig(&b, exts[k], isConst)
 	}
 	return b.String()
@@ -205,7 +205,7 @@ func writeExtSig(b *strings.Builder, v ExtVal, isConst bool) {
 			for _, fk := range fkeys {
 				b.WriteString(fk)
 				b.WriteByte('=')
-				tc := hFn != nil && hFn.TopConsts[fk]
+				tc := hFn != nil && hFn.TopConsts.Has(fk)
 				writeExtSig(b, v.Externals[fk], tc)
 				b.WriteByte(';')
 			}

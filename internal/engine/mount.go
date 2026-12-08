@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -117,17 +118,14 @@ type siblingStack struct {
 }
 
 func (vm *workerVM) withChildStack(layerStage bool, fn func()) {
-	vm.stacks = append(vm.stacks, siblingStack{layerStage: layerStage})
-	defer func() {
-		vm.stacks = vm.stacks[:len(vm.stacks)-1]
-	}()
+	vm.stacks.Push(siblingStack{layerStage: layerStage})
+	defer vm.stacks.Pop()
 	fn()
 }
 
 func (vm *workerVM) assignSiblingZ(el ui.Element, userZ int, hasUserZ, isAbs bool) {
 	band := 0
-	if n := len(vm.stacks); n > 0 {
-		st := &vm.stacks[n-1]
+	if st := vm.stacks.Top(); st != nil {
 		if !isAbs && st.sawAbs {
 			st.band++
 			st.sawAbs = false
@@ -170,10 +168,10 @@ func hasExplicitFlexLayoutProps(r *engine.Realm, o *engine.Object) bool {
 // `<Canvas fill>` paired with a fixed-size sibling); any subsequent `fill`
 // sibling in the same stage overlays the full stage at (0, 0, W, H).
 func (vm *workerVM) shouldOverlayFill(r *engine.Realm, propsObj *engine.Object) bool {
-	if propsObj == nil || len(vm.stacks) == 0 {
+	st := vm.stacks.Top()
+	if propsObj == nil || st == nil {
 		return false
 	}
-	st := &vm.stacks[len(vm.stacks)-1]
 	if !st.layerStage || !propBoolOr(r, propsObj, "fill", false) {
 		return false
 	}
@@ -334,17 +332,13 @@ func (vm *workerVM) mountPrecompTag(r *engine.Realm, tag string, propsObj *engin
 }
 
 func (vm *workerVM) currentTextStyle() inheritedTextStyle {
-	if n := len(vm.textStyles); n > 0 {
-		return vm.textStyles[n-1]
-	}
-	return inheritedTextStyle{}
+	st, _ := vm.textStyles.Peek()
+	return st
 }
 
 func (vm *workerVM) withTextStyle(style inheritedTextStyle, fn func()) {
-	vm.textStyles = append(vm.textStyles, style)
-	defer func() {
-		vm.textStyles = vm.textStyles[:len(vm.textStyles)-1]
-	}()
+	vm.textStyles.Push(style)
+	defer vm.textStyles.Pop()
 	fn()
 }
 
@@ -364,10 +358,10 @@ var textWidgets = map[string]func(string) ui.Element{
 	"PrimaryButton": func(s string) ui.Element { return ui.PrimaryButton(s) },
 }
 
-var htmlContainerTags = map[string]struct{}{
-	"div": {}, "section": {}, "main": {}, "article": {},
-	"header": {}, "footer": {}, "nav": {}, "aside": {},
-}
+var htmlContainerTags = adt.NewSet(
+	"div", "section", "main", "article",
+	"header", "footer", "nav", "aside",
+)
 
 func htmlTextTagStyle(tag string) (inheritedTextStyle, bool) {
 	switch tag {
@@ -458,6 +452,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	obj := v.AsObject()
 
 	if isArr, err := r.IsArray(v); err == nil && isArr {
+		vm.canUseRootShells = false
 		n, err := r.LengthOfArrayLike(obj)
 		if err != nil {
 			return err
@@ -558,16 +553,21 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	case "__ContextProvider":
 		return vm.mountContextProvider(r, propsObj, childrenVal)
 	case "__Sequence", "Sequence":
+		vm.canUseRootShells = false
 		return vm.mountSequence(r, propsObj, childrenVal)
 	case "__Series", "Series":
+		vm.canUseRootShells = false
 		return vm.mountSeries(r, childrenVal)
 	case "__Loop", "Loop":
+		vm.canUseRootShells = false
 		return vm.mountLoop(r, propsObj, childrenVal)
 	case "__Layer":
 		return vm.mountLayer(r, propsObj, keyVal, childrenVal)
 	case "__Camera":
+		vm.canUseRootShells = false
 		return vm.mountCamera(r, propsObj, keyVal, childrenVal)
 	}
+	vm.canUseRootShells = false
 
 	if vm.audioOnly {
 		if (tag == "__Video" || tag == "Video") && propsObj != nil && !propBoolOr(r, propsObj, "muted", false) {
@@ -631,7 +631,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 				el, isContainer = ui.Row(), true
 				childTextStyle = mergeInheritedTextStyle(overlayTagDefaults(vm.currentTextStyle(), tagDefStyle), r, propsObj)
 			}
-		} else if _, isHTMLBox := htmlContainerTags[tag]; isHTMLBox {
+		} else if htmlContainerTags.Has(tag) {
 			el, isContainer = ui.Box(), true
 			if disp, ok := effectivePropString(r, propsObj, keyDisplay); ok {
 				d := strings.ToLower(strings.TrimSpace(disp))
@@ -764,7 +764,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 			}
 		}
 
-		var skip map[string]struct{}
+		var skip adt.Set[string]
 		if wrapped {
 			skip = wrappedOuterProps // the outer effect wrapper owns layout, transforms, and opacity
 			applyInnerFill(el, fillW, fillH)
@@ -798,6 +798,9 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	if len(effectsChain) == 0 {
 		return mountInner(nil, false, false, false)
 	}
+	if handled, err := vm.tryMountPooledLeafEffects(r, tag, propsObj, propsVal, childrenVal, effectsChain, overlayFill, isAbs, userZ, hasUserZ); handled || err != nil {
+		return err
+	}
 	if len(effectsChain) == 1 {
 		return mountInner(&effectsChain[0], false, false, false)
 	}
@@ -809,7 +812,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		}
 		box := ui.Box().Effect(effectsChain[idx])
 		if idx == len(effectsChain)-1 {
-			var outerSkip map[string]struct{}
+			var outerSkip adt.Set[string]
 			if overlayFill {
 				box.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
 				outerSkip = skipFillProp
@@ -831,10 +834,8 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 func (vm *workerVM) mountContextProvider(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
 	if id, ok := propInt(r, propsObj, keyAssetID); ok {
 		val, _ := propsObj.Get(r, keyValue, engine.ObjectValue(propsObj))
-		vm.contextStack = append(vm.contextStack, contextEntry{id: int64(id), val: val})
-		defer func() {
-			vm.contextStack = vm.contextStack[:len(vm.contextStack)-1]
-		}()
+		vm.contextStack.Push(contextEntry{id: int64(id), val: val})
+		defer vm.contextStack.Pop()
 	}
 	return vm.mountValue(childrenVal)
 }
@@ -1014,6 +1015,8 @@ func (vm *workerVM) mountLoop(r *engine.Realm, propsObj *engine.Object, children
 }
 
 func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
+	canHoistRoot := vm.canUseRootShells
+	vm.canUseRootShells = false
 	if vm.audioOnly || vm.precompOut != nil {
 		return vm.mountValue(childrenVal)
 	}
@@ -1032,6 +1035,24 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 	}
 	isStage := !hasExplicitFlexLayoutProps(r, propsObj)
 	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
+	if canHoistRoot && vm.rootShells != nil && len(effectsChain) > 0 && len(effectsChain) <= maxRetainedRootEffects && canHoistRootLayerEffects(r, propsObj) {
+		vm.rootShells.apply(effectsChain)
+		vm.rootShellsUsed = true
+		el := render.Layer()
+		vm.assignSiblingZ(el, userZ, hasUserZ, true)
+		if err := applyProps(vm, el, propsObj); err != nil {
+			return err
+		}
+		var childErr error
+		el.Children(func() {
+			vm.withTextStyle(childTextStyle, func() {
+				vm.withChildStack(isStage, func() {
+					childErr = vm.mountValue(childrenVal)
+				})
+			})
+		})
+		return childErr
+	}
 	var mountLayered func(idx int) error
 	mountLayered = func(idx int) error {
 		el := render.Layer()

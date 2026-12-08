@@ -1,6 +1,6 @@
 package ir
 
-import "maps"
+import "github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 
 // VisitExpr invokes fn on e and every descendant expression (stopping early if fn returns false).
 func VisitExpr(e Expr, fn func(Expr) bool) bool {
@@ -39,11 +39,8 @@ func VisitExpr(e Expr, fn func(Expr) bool) bool {
 
 // VisitStmts visits every expression inside stmts, passing each expression to fn
 // along with the currently shadowed local variable names.
-func VisitStmts(stmts []Stmt, parentShadow map[string]bool, fn func(e Expr, shadow map[string]bool) bool) bool {
-	shadow := maps.Clone(parentShadow)
-	if shadow == nil {
-		shadow = make(map[string]bool)
-	}
+func VisitStmts(stmts []Stmt, parentShadow adt.Set[string], fn func(e Expr, shadow adt.Set[string]) bool) bool {
+	shadow := parentShadow.Clone()
 	for _, s := range stmts {
 		if !visitStmt(s, shadow, fn) {
 			return false
@@ -52,7 +49,7 @@ func VisitStmts(stmts []Stmt, parentShadow map[string]bool, fn func(e Expr, shad
 	return true
 }
 
-func visitStmt(s Stmt, shadow map[string]bool, fn func(Expr, map[string]bool) bool) bool {
+func visitStmt(s Stmt, shadow adt.Set[string], fn func(Expr, adt.Set[string]) bool) bool {
 	if s == nil {
 		return true
 	}
@@ -66,7 +63,7 @@ func visitStmt(s Stmt, shadow map[string]bool, fn func(Expr, map[string]bool) bo
 		if !check(st.Init) {
 			return false
 		}
-		shadow[st.Name] = true
+		shadow.Add(st.Name)
 	case *AssignStmt:
 		return check(st.Left) && check(st.Right)
 	case *IncDecStmt:
@@ -74,7 +71,7 @@ func visitStmt(s Stmt, shadow map[string]bool, fn func(Expr, map[string]bool) bo
 	case *IfStmt:
 		return check(st.Cond) && VisitStmts(st.Then, shadow, fn) && VisitStmts(st.Else, shadow, fn)
 	case *ForStmt:
-		inner := maps.Clone(shadow)
+		inner := shadow.Clone()
 		if !visitStmt(st.Init, inner, fn) {
 			return false
 		}
@@ -93,24 +90,24 @@ func visitStmt(s Stmt, shadow map[string]bool, fn func(Expr, map[string]bool) bo
 }
 
 // FuncUsesAnyIdent reports whether fn references any unshadowed identifier or callee in names.
-func FuncUsesAnyIdent(fn *Func, names map[string]bool) bool {
-	if fn == nil || len(names) == 0 {
+func FuncUsesAnyIdent(fn *Func, names adt.Set[string]) bool {
+	if fn == nil || names.IsEmpty() {
 		return false
 	}
-	shadow := make(map[string]bool, len(fn.Params))
+	shadow := adt.NewSetWithCap[string](len(fn.Params))
 	for _, p := range fn.Params {
-		shadow[p.Name] = true
+		shadow.Add(p.Name)
 	}
 	found := false
-	VisitStmts(fn.Body, shadow, func(e Expr, sh map[string]bool) bool {
+	VisitStmts(fn.Body, shadow, func(e Expr, sh adt.Set[string]) bool {
 		switch ex := e.(type) {
 		case *Ident:
-			if !sh[ex.Name] && names[ex.Name] {
+			if !sh.Has(ex.Name) && names.Has(ex.Name) {
 				found = true
 				return false
 			}
 		case *Call:
-			if !sh[ex.Callee] && names[ex.Callee] {
+			if !sh.Has(ex.Callee) && names.Has(ex.Callee) {
 				found = true
 				return false
 			}
@@ -123,10 +120,10 @@ func FuncUsesAnyIdent(fn *Func, names map[string]bool) bool {
 // CloneFuncWithRename deep-clones fn under newName, renaming unshadowed identifiers and callees per rename.
 func CloneFuncWithRename(fn *Func, newName string, rename map[string]string) *Func {
 	params := make([]Param, len(fn.Params))
-	shadow := make(map[string]bool, len(fn.Params))
+	shadow := adt.NewSetWithCap[string](len(fn.Params))
 	for i, p := range fn.Params {
 		params[i] = p
-		shadow[p.Name] = true
+		shadow.Add(p.Name)
 	}
 	return &Func{
 		Name:     newName,
@@ -137,11 +134,11 @@ func CloneFuncWithRename(fn *Func, newName string, rename map[string]string) *Fu
 	}
 }
 
-func cloneStmts(stmts []Stmt, rename map[string]string, parentShadow map[string]bool) []Stmt {
+func cloneStmts(stmts []Stmt, rename map[string]string, parentShadow adt.Set[string]) []Stmt {
 	if len(stmts) == 0 {
 		return nil
 	}
-	shadow := maps.Clone(parentShadow)
+	shadow := parentShadow.Clone()
 	out := make([]Stmt, len(stmts))
 	for i, s := range stmts {
 		out[i] = cloneStmt(s, rename, shadow)
@@ -149,7 +146,7 @@ func cloneStmts(stmts []Stmt, rename map[string]string, parentShadow map[string]
 	return out
 }
 
-func cloneStmt(s Stmt, rename map[string]string, shadow map[string]bool) Stmt {
+func cloneStmt(s Stmt, rename map[string]string, shadow adt.Set[string]) Stmt {
 	if s == nil {
 		return nil
 	}
@@ -158,7 +155,7 @@ func cloneStmt(s Stmt, rename map[string]string, shadow map[string]bool) Stmt {
 		return &BlockStmt{Body: cloneStmts(st.Body, rename, shadow)}
 	case *VarStmt:
 		init := cloneExpr(st.Init, rename, shadow)
-		shadow[st.Name] = true
+		shadow.Add(st.Name)
 		return &VarStmt{Name: st.Name, Type: st.Type, Init: init}
 	case *AssignStmt:
 		return &AssignStmt{Op: st.Op, Left: cloneExpr(st.Left, rename, shadow), Right: cloneExpr(st.Right, rename, shadow)}
@@ -171,7 +168,7 @@ func cloneStmt(s Stmt, rename map[string]string, shadow map[string]bool) Stmt {
 			Else: cloneStmts(st.Else, rename, shadow),
 		}
 	case *ForStmt:
-		inner := maps.Clone(shadow)
+		inner := shadow.Clone()
 		return &ForStmt{
 			Init:   cloneStmt(st.Init, rename, inner),
 			Cond:   cloneExpr(st.Cond, rename, inner),
@@ -192,7 +189,7 @@ func cloneStmt(s Stmt, rename map[string]string, shadow map[string]bool) Stmt {
 	return s
 }
 
-func cloneExpr(e Expr, rename map[string]string, shadow map[string]bool) Expr {
+func cloneExpr(e Expr, rename map[string]string, shadow adt.Set[string]) Expr {
 	if e == nil {
 		return nil
 	}
@@ -205,7 +202,7 @@ func cloneExpr(e Expr, rename map[string]string, shadow map[string]bool) Expr {
 		return &LitBool{Val: ex.Val}
 	case *Ident:
 		name := ex.Name
-		if !shadow[name] {
+		if !shadow.Has(name) {
 			if r, ok := rename[name]; ok {
 				name = r
 			}
@@ -221,7 +218,7 @@ func cloneExpr(e Expr, rename map[string]string, shadow map[string]bool) Expr {
 		return &Index{X: cloneExpr(ex.X, rename, shadow), Index: cloneExpr(ex.Index, rename, shadow), Typ: ex.Typ}
 	case *Call:
 		callee := ex.Callee
-		if !shadow[callee] {
+		if !shadow.Has(callee) {
 			if r, ok := rename[callee]; ok {
 				callee = r
 			}

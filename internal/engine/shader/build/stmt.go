@@ -309,7 +309,7 @@ func (sc *funcScope) exprUsesUniform(e ir.Expr) bool {
 	used := false
 	ir.VisitExpr(e, func(cur ir.Expr) bool {
 		if id, ok := cur.(*ir.Ident); ok {
-			if sc.b.uniformNames[id.Name] {
+			if sc.b.uniformNames.Has(id.Name) {
 				used = true
 				return false
 			}
@@ -361,7 +361,7 @@ func (sc *funcScope) checkConstForBound(e syntax.Expr, span types.Span) error {
 								return nil
 							}
 						}
-						if sc.fn.TopConsts[parts[0]] || rootExt.Kind == capture.ExtComptime {
+						if sc.fn.TopConsts.Has(parts[0]) || rootExt.Kind == capture.ExtComptime {
 							return nil
 						}
 						// Check whether the resolved leaf itself was wrapped with comptime(...).
@@ -392,7 +392,7 @@ func (sc *funcScope) checkConstForBound(e syntax.Expr, span types.Span) error {
 			return nil
 		}
 		if ext, ok := sc.externals[x.Name]; ok {
-			if ext.Kind == capture.ExtComptime || sc.fn.TopConsts[x.Name] {
+			if ext.Kind == capture.ExtComptime || sc.fn.TopConsts.Has(x.Name) {
 				return nil
 			}
 			return span.Errorf("for loop bound %q is a dynamic closure variable (auto-uniform); use a top-level const or wrap with comptime(%s)", x.Name, x.Name)

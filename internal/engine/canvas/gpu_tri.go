@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
@@ -542,9 +543,9 @@ type triScratch struct {
 	edgeExt []bool
 }
 
-var triScratchPool = sync.Pool{
-	New: func() any { return &triScratch{} },
-}
+var triScratchPool = adt.NewPool(func() *triScratch {
+	return &triScratch{}
+})
 
 func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col mygostyle.Color) bool {
 	return triangulateRingWithFlagsInto(dst, ring, nil, makeTriStyle(col))
@@ -580,7 +581,7 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 	}
 
 	dst.reserve(n - 2)
-	sc := triScratchPool.Get().(*triScratch)
+	sc := triScratchPool.Get()
 	if cap(sc.idx) < n {
 		sc.idx = make([]int, n)
 	} else {

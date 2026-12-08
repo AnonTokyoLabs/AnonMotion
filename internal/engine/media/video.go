@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -59,7 +60,7 @@ type VideoClip struct {
 	readAhead    int
 	audioSoundID int64
 
-	pixPool sync.Pool
+	pixPool *adt.Pool[[]byte]
 
 	mu         sync.Mutex
 	cond       *sync.Cond
@@ -213,7 +214,7 @@ func NewVideoClip(fullPath string, opts VideoOptions) (*VideoClip, bool, error) 
 		lastIdx: -1, lastRenderFrame: -1, cache: make(map[int]cachedVideoFrame, cacheCap),
 	}
 	vc.cond = sync.NewCond(&vc.mu)
-	vc.pixPool.New = func() any { return make([]byte, frameBytes) }
+	vc.pixPool = adt.NewPool(func() []byte { return make([]byte, frameBytes) })
 	runtime.SetFinalizer(vc, func(v *VideoClip) { v.Close() })
 	return vc, hasAudio, nil
 }
@@ -307,7 +308,7 @@ func (v *VideoClip) readAheadLoop(gen uint64, stdout io.ReadCloser) {
 		curIdx := v.nextIdx
 		v.mu.Unlock()
 
-		pix := v.pixPool.Get().([]byte)
+		pix := v.pixPool.Get()
 		_, err := io.ReadFull(br, pix)
 
 		v.mu.Lock()

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
@@ -49,7 +50,7 @@ type Engine struct {
 	propsGen      atomic.Uint64
 	assetsJSON    []byte
 
-	vms        sync.Map // map[*ui.Context]*workerVM
+	vms        adt.SyncMap[*ui.Context, *workerVM]
 	activePass atomic.Pointer[videoPassState]
 
 	errMu    sync.Mutex
@@ -286,6 +287,57 @@ func (e *Engine) recordErr(err error) {
 	e.errMu.Unlock()
 }
 
+const maxRetainedRootEffects = 8
+
+type rootEffectShells struct {
+	layers [maxRetainedRootEffects]ui.Element
+	active int
+}
+
+func (s *rootEffectShells) clear() {
+	if s == nil || s.active == 0 {
+		return
+	}
+	for k := 0; k < s.active; k++ {
+		s.layers[maxRetainedRootEffects-1-k].Effect(nil)
+	}
+	s.active = 0
+}
+
+func (s *rootEffectShells) apply(chain []ui.ElementEffect) {
+	n := len(chain)
+	for k := 0; k < n; k++ {
+		s.layers[maxRetainedRootEffects-1-k].Effect(chain[k])
+	}
+	for k := n; k < s.active; k++ {
+		s.layers[maxRetainedRootEffects-1-k].Effect(nil)
+	}
+	s.active = n
+}
+
+// mountRetainedRootShells wraps ui.Dynamic in a fixed stack of retained
+// render.Layer elements so a root <Layer effects={[...]}> updates its
+// ElementEffects in place across frames instead of destroying and reallocating
+// full-screen offscreen GPU canvases on every frame.
+func mountRetainedRootShells(body func(shells *rootEffectShells)) {
+	shells := &rootEffectShells{}
+	var build func(depth int)
+	build = func(depth int) {
+		if depth == maxRetainedRootEffects {
+			ui.Dynamic(func() {
+				body(shells)
+			})
+			return
+		}
+		el := render.Layer()
+		shells.layers[depth] = el
+		el.Children(func() {
+			build(depth + 1)
+		})
+	}
+	build(0)
+}
+
 // Composition builds a mygo render.Composition backed by this Engine.
 func (e *Engine) Composition() render.Composition {
 	return render.Composition{
@@ -304,9 +356,9 @@ func (e *Engine) Composition() render.Composition {
 					return
 				}
 			}
-			ui.Dynamic(func() {
+			mountRetainedRootShells(func(shells *rootEffectShells) {
 				_ = f.Exact()
-				e.renderFrame(f)
+				e.renderFrameWithShells(f, shells)
 			})
 		},
 	}
@@ -377,6 +429,10 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 }
 
 func (e *Engine) renderFrame(f render.Frame) {
+	e.renderFrameWithShells(f, nil)
+}
+
+func (e *Engine) renderFrameWithShells(f render.Frame, shells *rootEffectShells) {
 	if e.Err() != nil {
 		return
 	}
@@ -397,6 +453,8 @@ func (e *Engine) renderFrame(f render.Frame) {
 		e.recordErr(err)
 		return
 	}
+	vm.rootShells = shells
+	defer func() { vm.rootShells = nil }()
 	if ps := e.activePass.Load(); ps != nil {
 		if ps.isAudioPass() {
 			if !e.HasAudio() {
@@ -430,14 +488,15 @@ func (e *Engine) renderFrame(f render.Frame) {
 	e.recordErr(vm.render(f))
 }
 
-func (e *Engine) renderChunkFrameWithVM(vm *workerVM, frameIdx int, skipCanvas bool, pf *precompFrame) {
+func (e *Engine) renderChunkFrameWithVM(vm *workerVM, frameIdx int, skipCanvas bool, pf *precompFrame, shells *rootEffectShells) {
 	if e.Err() != nil {
 		return
 	}
-	vm.audioOnly, vm.skipCanvas, vm.precomp = false, skipCanvas, pf
+	vm.audioOnly, vm.skipCanvas, vm.precomp, vm.rootShells = false, skipCanvas, pf, shells
 	defer func() {
 		vm.skipCanvas = false
 		vm.precomp = nil
+		vm.rootShells = nil
 	}()
 	e.recordErr(vm.render(render.FrameAt(frameIdx, e.spec.Frames, e.spec.FPS)))
 }
@@ -457,15 +516,15 @@ func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
 
 func (e *Engine) vmForContext() (*workerVM, error) {
 	c := ui.Current()
-	if v, ok := e.vms.Load(c); ok {
-		return v.(*workerVM), nil
+	if vm, ok := e.vms.Load(c); ok {
+		return vm, nil
 	}
 	vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
 	if err != nil {
 		return nil, err
 	}
 	actual, _ := e.vms.LoadOrStore(c, vm)
-	return actual.(*workerVM), nil
+	return actual, nil
 }
 
 type contextEntry struct {
@@ -484,14 +543,14 @@ type workerVM struct {
 	propsGen  uint64
 	assetsVal moejs.Value
 
-	frameStack        []render.Frame
-	stacks            []siblingStack
+	frameStack        adt.Stack[render.Frame]
+	stacks            adt.Stack[siblingStack]
 	motionSlot        int
 	motionAnims       map[string]*motionValueState
 	motionColorAnims  map[string]*motionColorState
 	motionStartTimes  map[string]motionStartEntry
-	textStyles        []inheritedTextStyle
-	contextStack      []contextEntry
+	textStyles        adt.Stack[inheritedTextStyle]
+	contextStack      adt.Stack[contextEntry]
 	rootFrameIdx      int
 	audioOnly         bool
 	muteAudio         bool
@@ -502,6 +561,9 @@ type workerVM struct {
 	strokeCache       *amcanvas.TextStrokeCache
 	offscreenCanvases []*ui.Canvas
 	offscreenSlot     int
+	rootShells        *rootEffectShells
+	canUseRootShells  bool
+	rootShellsUsed    bool
 	shaderPadFn       *engine.Object
 	audioDummyShader  *engine.Object
 	frameShaderDescs  []*compiledShaderDesc
@@ -809,15 +871,21 @@ func (vm *workerVM) render(f render.Frame) error {
 	vm.frameShaderGen++
 	vm.frameShaderDescs = vm.frameShaderDescs[:0]
 	vm.motionSlot = 0
-	vm.frameStack = append(vm.frameStack[:0], f)
-	vm.stacks = append(vm.stacks[:0], siblingStack{layerStage: true})
-	vm.textStyles = vm.textStyles[:0]
-	vm.contextStack = vm.contextStack[:0]
+	vm.frameStack.Reset()
+	vm.frameStack.Push(f)
+	vm.stacks.Reset()
+	vm.stacks.Push(siblingStack{layerStage: true})
+	vm.textStyles.Reset()
+	vm.contextStack.Reset()
+	vm.canUseRootShells = vm.rootShells != nil && !vm.audioOnly && vm.precompOut == nil
+	vm.rootShellsUsed = false
 	defer func() {
-		vm.frameStack = vm.frameStack[:0]
-		vm.stacks = vm.stacks[:0]
-		vm.textStyles = vm.textStyles[:0]
-		vm.contextStack = vm.contextStack[:0]
+		vm.frameStack.Reset()
+		vm.stacks.Reset()
+		vm.textStyles.Reset()
+		vm.contextStack.Reset()
+		vm.canUseRootShells = false
+		vm.rootShellsUsed = false
 	}()
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)
@@ -827,22 +895,15 @@ func (vm *workerVM) render(f render.Frame) error {
 	if err := vm.mountValue(rootVal); err != nil {
 		return fmt.Errorf("frame %d: %w", fIdx, err)
 	}
+	if vm.rootShells != nil && !vm.rootShellsUsed {
+		vm.rootShells.clear()
+	}
 	return nil
 }
 
-func (vm *workerVM) currentFrame() (render.Frame, bool) {
-	if len(vm.frameStack) == 0 {
-		return render.Frame{}, false
-	}
-	return vm.frameStack[len(vm.frameStack)-1], true
-}
-
-func (vm *workerVM) pushFrame(f render.Frame) { vm.frameStack = append(vm.frameStack, f) }
-func (vm *workerVM) popFrame() {
-	if len(vm.frameStack) > 0 {
-		vm.frameStack = vm.frameStack[:len(vm.frameStack)-1]
-	}
-}
+func (vm *workerVM) currentFrame() (render.Frame, bool) { return vm.frameStack.Peek() }
+func (vm *workerVM) pushFrame(f render.Frame)           { vm.frameStack.Push(f) }
+func (vm *workerVM) popFrame()                          { vm.frameStack.Pop() }
 
 func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 	strArgFn := func(fn func(*engine.Realm, string, []engine.Value) (engine.Value, error)) any {

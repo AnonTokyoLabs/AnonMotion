@@ -5,6 +5,7 @@ import (
 	"math"
 	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -18,60 +19,6 @@ type fontKey struct {
 
 func makeFontKey(family string, size float32, weight int, italic bool) fontKey {
 	return fontKey{family: family, sizeBits: math.Float32bits(size), weight: weight, italic: italic}
-}
-
-type boundedCache[K comparable, V any] struct {
-	mu          sync.RWMutex
-	computeMu   sync.Mutex
-	m           map[K]V
-	order       []K
-	maxEntries  int
-	fifo        bool
-	singleEntry bool
-}
-
-func newBoundedCache[K comparable, V any](initCap, maxEntries int, fifo, singleEntry bool) *boundedCache[K, V] {
-	return &boundedCache[K, V]{m: make(map[K]V, initCap), maxEntries: maxEntries, fifo: fifo, singleEntry: singleEntry}
-}
-
-func (c *boundedCache[K, V]) getOrCompute(key K, compute func() (V, bool)) V {
-	c.mu.RLock()
-	if v, ok := c.m[key]; ok {
-		c.mu.RUnlock()
-		return v
-	}
-	c.mu.RUnlock()
-
-	if c.singleEntry {
-		c.computeMu.Lock()
-		defer c.computeMu.Unlock()
-		c.mu.RLock()
-		if v, ok := c.m[key]; ok {
-			c.mu.RUnlock()
-			return v
-		}
-		c.mu.RUnlock()
-	}
-
-	v, store := compute()
-	if !store {
-		return v
-	}
-	c.mu.Lock()
-	if c.maxEntries > 0 {
-		if c.fifo {
-			if len(c.order) >= c.maxEntries {
-				delete(c.m, c.order[0])
-				c.order = c.order[1:]
-			}
-			c.order = append(c.order, key)
-		} else if len(c.m) >= c.maxEntries {
-			clear(c.m)
-		}
-	}
-	c.m[key] = v
-	c.mu.Unlock()
-	return v
 }
 
 type whiteSpanRequest struct {
@@ -181,11 +128,14 @@ type measureTextKey struct {
 
 type measureTextSize struct{ w, h float32 }
 
-var measureTextCache = newBoundedCache[measureTextKey, measureTextSize](512, 8192, false, false)
+var measureTextCache = adt.NewBoundedCache[measureTextKey, measureTextSize](adt.BoundedCacheOptions{
+	InitCap:    512,
+	MaxEntries: 8192,
+})
 
 // MeasureTextCached returns cached width and height for text shaped with the given font.
 func MeasureTextCached(text, family string, size float32, weight int, italic bool) (float32, float32) {
-	sz := measureTextCache.getOrCompute(measureTextKey{text, makeFontKey(family, size, weight, italic)}, func() (measureTextSize, bool) {
+	sz := measureTextCache.GetOrCompute(measureTextKey{text, makeFontKey(family, size, weight, italic)}, func() (measureTextSize, bool) {
 		l := ui.ShapeText(text, style.Of(style.Font(family), style.FontSize(size), style.FontWeight(style.Weight(weight)), style.Italic(italic)), 0)
 		return measureTextSize{w: l.Width, h: l.Height}, true
 	})
@@ -202,7 +152,10 @@ type FontLineMetrics struct {
 	Baseline, Ascent, Descent, Height float32
 }
 
-var fontMetricsCache = newBoundedCache[fontMetricsKey, FontLineMetrics](128, 1024, false, false)
+var fontMetricsCache = adt.NewBoundedCache[fontMetricsKey, FontLineMetrics](adt.BoundedCacheOptions{
+	InitCap:    128,
+	MaxEntries: 1024,
+})
 
 func stringHasCJK(s string) bool {
 	for _, r := range s {
@@ -216,7 +169,7 @@ func stringHasCJK(s string) bool {
 // FontLineMetricsCached queries real DirectWrite/CoreText line metrics once per unique font+size.
 func FontLineMetricsCached(text, family string, size float32, weight int, italic bool) FontLineMetrics {
 	cjk := stringHasCJK(text)
-	return fontMetricsCache.getOrCompute(fontMetricsKey{makeFontKey(family, size, weight, italic), cjk}, func() (FontLineMetrics, bool) {
+	return fontMetricsCache.GetOrCompute(fontMetricsKey{makeFontKey(family, size, weight, italic), cjk}, func() (FontLineMetrics, bool) {
 		probe := "Hg"
 		if cjk {
 			probe = "中"
@@ -260,7 +213,10 @@ type glyphCacheKey struct {
 	ch         string
 }
 
-var glyphCache = newBoundedCache[glyphCacheKey, *GlyphMask](64, 0, false, true)
+var glyphCache = adt.NewBoundedCache[glyphCacheKey, *GlyphMask](adt.BoundedCacheOptions{
+	InitCap:     64,
+	SingleEntry: true,
+})
 
 // RasterizeGlyph renders a single character headlessly and thresholds its alpha into a 1-bit mask.
 func RasterizeGlyph(ch string, size int, fontFamily string, threshold uint8) *GlyphMask {
@@ -270,7 +226,7 @@ func RasterizeGlyph(ch string, size int, fontFamily string, threshold uint8) *Gl
 	if threshold == 0 {
 		threshold = 105
 	}
-	return glyphCache.getOrCompute(glyphCacheKey{fontFamily, size, threshold, ch}, func() (*GlyphMask, bool) {
+	return glyphCache.GetOrCompute(glyphCacheKey{fontFamily, size, threshold, ch}, func() (*GlyphMask, bool) {
 		cw, chH := max(size*2, 16), max(size*2, 16)
 		img, measuredW := rasterizeWhiteSpan(ui.Span{Text: ch, Style: style.Of(style.FontSize(float32(size)), style.FontWeight(700), style.Font(fontFamily))}, cw, chH, 0, float32(cw*2))
 		minX, minY, maxX, maxY := cw, chH, -1, -1

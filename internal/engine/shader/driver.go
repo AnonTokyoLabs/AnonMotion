@@ -11,8 +11,8 @@ package shader
 import (
 	"fmt"
 	"strings"
-	"sync"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/build"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/capture"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/ir"
@@ -75,9 +75,9 @@ type fusedEffectEntry struct {
 }
 
 var (
-	compiledASTCache sync.Map // map[string]*compiledTemplate
-	irByKageCache    sync.Map // map[string]*ir.Module
-	fusedEffectCache sync.Map // map[string]*fusedEffectEntry
+	compiledASTCache adt.SyncMap[string, *compiledTemplate]
+	irByKageCache    adt.SyncMap[string, *ir.Module]
+	fusedEffectCache adt.SyncMap[string, *fusedEffectEntry]
 )
 
 // TransformJSShaders rewrites `"use gpu"` functions and `shader[.<kind>](...)` calls
@@ -99,10 +99,8 @@ func CompileAST(req CompileASTRequest) (*CompiledASTResult, error) {
 	}
 
 	cacheKey := capture.CacheKey(fn, req.EntryKind, req.Externals)
-	var tmpl *compiledTemplate
-	if v, hit := compiledASTCache.Load(cacheKey); hit {
-		tmpl = v.(*compiledTemplate)
-	} else {
+	tmpl, hit := compiledASTCache.Load(cacheKey)
+	if !hit {
 		built, err := build.Build(fn, req.EntryKind, req.Externals)
 		if err != nil {
 			return nil, err
@@ -115,8 +113,7 @@ func CompileAST(req CompileASTRequest) (*CompiledASTResult, error) {
 			imageSources:    built.ImageSources,
 		}
 		irByKageCache.Store(tmpl.kage, tmpl.module)
-		actual, _ := compiledASTCache.LoadOrStore(cacheKey, tmpl)
-		tmpl = actual.(*compiledTemplate)
+		tmpl, _ = compiledASTCache.LoadOrStore(cacheKey, tmpl)
 	}
 
 	objByID, _ := capture.IndexObjects(req.Externals)
@@ -145,8 +142,8 @@ func CompileAST(req CompileASTRequest) (*CompiledASTResult, error) {
 
 // InspectEffectSource returns an effect shader's entry kind and whether it can participate in IR fusion.
 func InspectEffectSource(kageSrc string) (EffectEntryKind, bool) {
-	if v, ok := irByKageCache.Load(kageSrc); ok {
-		return ir.CanFuse(v.(*ir.Module))
+	if mod, ok := irByKageCache.Load(kageSrc); ok {
+		return ir.CanFuse(mod)
 	}
 	return EffectKindUnknown, false
 }
@@ -159,11 +156,11 @@ func BuildFusedKage(sources []string) (string, []map[string]string, error) {
 	}
 	mods := make([]*ir.Module, len(sources))
 	for i, src := range sources {
-		v, ok := irByKageCache.Load(src)
+		mod, ok := irByKageCache.Load(src)
 		if !ok {
 			return "", nil, fmt.Errorf("fuse: stage %d has no cached IR module", i)
 		}
-		mods[i] = v.(*ir.Module)
+		mods[i] = mod
 	}
 	fusedMod, uniformMaps, err := ir.Fuse(mods)
 	if err != nil {
@@ -180,8 +177,7 @@ func FuseEffects(sources []string) (*mygoshader.Shader, []map[string]string, err
 		return nil, nil, fmt.Errorf("fuse: need at least 2 shaders")
 	}
 	cacheKey := strings.Join(sources, "\x00")
-	if v, ok := fusedEffectCache.Load(cacheKey); ok {
-		ent := v.(*fusedEffectEntry)
+	if ent, ok := fusedEffectCache.Load(cacheKey); ok {
 		return ent.shader, ent.uniformMaps, nil
 	}
 	kageSrc, uniformMaps, err := BuildFusedKage(sources)
@@ -192,8 +188,6 @@ func FuseEffects(sources []string) (*mygoshader.Shader, []map[string]string, err
 	if err != nil {
 		return nil, nil, err
 	}
-	ent := &fusedEffectEntry{shader: sh, kageSrc: kageSrc, uniformMaps: uniformMaps}
-	actual, _ := fusedEffectCache.LoadOrStore(cacheKey, ent)
-	ent = actual.(*fusedEffectEntry)
+	ent, _ := fusedEffectCache.LoadOrStore(cacheKey, &fusedEffectEntry{shader: sh, kageSrc: kageSrc, uniformMaps: uniformMaps})
 	return ent.shader, ent.uniformMaps, nil
 }

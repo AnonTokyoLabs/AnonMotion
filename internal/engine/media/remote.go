@@ -13,11 +13,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 )
 
 var (
 	remoteHTTPClient = &http.Client{Timeout: 30 * time.Second}
-	remoteDownloadMu sync.Map // map[cachePath]*sync.Mutex
+	remoteDownloadMu adt.SyncMap[string, *sync.Mutex]
 	googleFontURLRe  = regexp.MustCompile(`url\((https://fonts\.gstatic\.com/[^)]+\.(?:ttf|otf))\)`)
 )
 
@@ -81,8 +83,7 @@ func FetchRemoteToCache(rawURL, fallbackExt string) (string, error) {
 	}
 	dst := filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
 
-	muIface, _ := remoteDownloadMu.LoadOrStore(dst, &sync.Mutex{})
-	mu := muIface.(*sync.Mutex)
+	mu, _ := remoteDownloadMu.LoadOrStore(dst, &sync.Mutex{})
 	mu.Lock()
 	defer mu.Unlock()
 
