@@ -1,6 +1,6 @@
-import { Composition, Still, createContext, useContext, useAssets, useFrame, Layer, Sequence, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, Still, createContext, useContext, useAssets, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
 import { Column, Row, Box, Text, Spacer, Badge, Button, PrimaryButton, Switch, Slider, Progress, Path } from "@anonmotion/ui";
-import { interpolate, interpolateColor, spring } from "@anonmotion/animation";
+import { interpolate, interpolateColor, spring, StaggeredMotion, AnimatedText, GradientTransition } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import { TransitionSeries, linearTiming, slide, fade } from "@anonmotion/transitions";
 import { glow, shine, vignette } from "@anonmotion/effects";
@@ -30,32 +30,42 @@ export function Promo(props: PromoProps) {
   return (
     <PromoTheme value={DEFAULT_THEME}>
       <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
-        <TransitionSeries>
-          {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
-          <TransitionSeries.Sequence durationInFrames={75} name="title">
-            <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
-          </TransitionSeries.Sequence>
+        <GradientTransition
+          fill
+          duration={180}
+          gradients={[
+            { type: "linear", angle: 160, colors: ["#071024", "#0d1b36"] },
+            { type: "linear", angle: 135, colors: ["#09142c", "#0c2540"] },
+            { type: "linear", angle: 180, colors: ["#081529", "#0d2b3b"] },
+          ]}
+        >
+          <TransitionSeries>
+            {/* Scene 1: Bouncy spring + Keynote-style Morph text transition */}
+            <TransitionSeries.Sequence durationInFrames={75} name="title">
+              <TitleScene brand={props.brand} tagline={props.tagline} sound={res.pluckHigh} />
+            </TransitionSeries.Sequence>
 
-          <TransitionSeries.Transition
-            presentation={slide({ direction: "from-right" })}
-            timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
-          />
+            <TransitionSeries.Transition
+              presentation={slide({ direction: "from-right" })}
+              timing={linearTiming({ durationInFrames: 15, easing: Easing.inOut(Easing.cubic) })}
+            />
 
-          {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
-          <TransitionSeries.Sequence durationInFrames={80} name="widget-card">
-            <WidgetCardScene sound={res.pluckMid} />
-          </TransitionSeries.Sequence>
+            {/* Scene 2: MyGo Timeline + Oklab color + Native Widgets + GPU Shine */}
+            <TransitionSeries.Sequence durationInFrames={80} name="widget-card">
+              <WidgetCardScene sound={res.pluckMid} />
+            </TransitionSeries.Sequence>
 
-          <TransitionSeries.Transition
-            presentation={fade()}
-            timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
-          />
+            <TransitionSeries.Transition
+              presentation={fade()}
+              timing={linearTiming({ durationInFrames: 10, easing: Easing.out(Easing.cubic) })}
+            />
 
-          {/* Scene 3: SVG Path.Trim + Staggered Spring pills + GPU Glow */}
-          <TransitionSeries.Sequence durationInFrames={50} name="outro">
-            <OutroScene sound={res.pluckLow} />
-          </TransitionSeries.Sequence>
-        </TransitionSeries>
+            {/* Scene 3: SVG Path.Trim + StaggeredMotion pills + GPU Glow */}
+            <TransitionSeries.Sequence durationInFrames={50} name="outro">
+              <OutroScene sound={res.pluckLow} />
+            </TransitionSeries.Sequence>
+          </TransitionSeries>
+        </GradientTransition>
       </Layer>
     </PromoTheme>
   );
@@ -126,8 +136,6 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
   audio(sound, { volume: 0.85 });
 
   const pop = spring({ preset: "bouncy" });
-  const subOpacity = interpolate(f.exact, [12, 26], [0, 1]);
-  const subY = interpolate(f.exact, [12, 26], [22, 0], { easing: Easing.out(Easing.cubic) });
 
   // Keynote-style character Morph triggered at frame 34!
   const headline = f.index < 34 ? brand : "Native GPU Video";
@@ -147,14 +155,21 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
       >
         {headline}
       </Text>
-      <Text
+      <AnimatedText
         fontSize={24}
         color={theme.muted}
-        opacity={subOpacity}
-        translateY={subY}
+        transition={{
+          split: "word",
+          splitStagger: 2,
+          delay: 10,
+          duration: 14,
+          y: [20, 0],
+          opacity: [0, 1],
+          easing: Easing.out(Easing.cubic),
+        }}
       >
         {tagline}
-      </Text>
+      </AnimatedText>
     </Column>
   );
 }
@@ -238,7 +253,6 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
   audio(sound, { volume: 0.75 });
 
   const checkDraw = interpolate(f.exact, [0, 22], [0, 1], { easing: Easing.out(Easing.cubic) });
-  const titleOpacity = interpolate(f.exact, [4, 16], [0, 1]);
   const badges = ["Metal", "Direct3D 11", "OpenGL", "CPU", "MoeJS"];
 
   return (
@@ -252,41 +266,60 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
         strokeWidth={5}
         effects={[glow({ radius: 14, intensity: 0.85, threshold: 0.2, color: theme.accent })]}
       />
-      <Text fontSize={50} bold opacity={titleOpacity}>
+      <AnimatedText
+        fontSize={50}
+        bold
+        color="#f8fafc"
+        transition={{
+          split: "word",
+          splitStagger: 2,
+          delay: 4,
+          duration: 14,
+          y: [16, 0],
+          opacity: [0, 1],
+          easing: Easing.out(Easing.cubic),
+        }}
+      >
         Zero Browser. Pure Go + TSX.
-      </Text>
-      <Row gap={12}>
-        {badges.map((name, i) => {
-          const s = spring({ delay: 6 + i * 4, preset: "snappy" });
-          return (
-            <Box
-              key={name}
-              padding={[10, 18]}
-              radius={14}
-              background="rgba(34, 211, 238, 0.12)"
-              border={{ width: 1, color: "rgba(34, 211, 238, 0.35)" }}
-              opacity={Math.min(s * 2, 1)}
-              translateY={28 * (1 - s)}
-            >
-              <Text fontSize={20} bold color={theme.accent}>{name}</Text>
-            </Box>
-          );
-        })}
-      </Row>
-      <Sequence from={18} duration={32} layout="none" name="footnote">
-        <OutroFootnote />
-      </Sequence>
+      </AnimatedText>
+      <StaggeredMotion
+        direction="row"
+        gap={12}
+        transition={{
+          delay: 6,
+          stagger: 4,
+          duration: 16,
+          y: [28, 0],
+          opacity: [0, 1],
+          scale: [0.9, 1],
+          easing: Easing.out(Easing.cubic),
+        }}
+      >
+        {badges.map((name) => (
+          <Box
+            key={name}
+            padding={[10, 18]}
+            radius={14}
+            background="rgba(34, 211, 238, 0.12)"
+            border={{ width: 1, color: "rgba(34, 211, 238, 0.35)" }}
+          >
+            <Text fontSize={20} bold color={theme.accent}>{name}</Text>
+          </Box>
+        ))}
+      </StaggeredMotion>
+      <AnimatedText
+        fontSize={16}
+        color={theme.muted}
+        transition={{
+          delay: 18,
+          duration: 12,
+          y: [8, 0],
+          opacity: [0, 1],
+          easing: Easing.out(Easing.cubic),
+        }}
+      >
+        github.com/egoist/mygo + github.com/MoeForge/moejs
+      </AnimatedText>
     </Column>
-  );
-}
-
-function OutroFootnote() {
-  const f = useFrame();
-  const theme = useContext(PromoTheme);
-  const alpha = interpolate(f.exact, [0, 12], [0, 1]);
-  return (
-    <Text fontSize={16} color={theme.muted} opacity={alpha}>
-      github.com/egoist/mygo + github.com/MoeForge/moejs
-    </Text>
   );
 }

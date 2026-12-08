@@ -6,7 +6,7 @@
 //   .\out\anonmotion.exe still -frame 45 -o out/stills/effects-showcase.png examples/effects-showcase.tsx
 import { Composition, useFrame, staticFile } from "@anonmotion/core";
 import { Column, Row, Box, Text, Img, Badge } from "@anonmotion/ui";
-import { interpolate } from "@anonmotion/animation";
+import { interpolate, StaggeredMotion, AnimatedCounter, AnimatedText } from "@anonmotion/animation";
 import { Easing } from "@anonmotion/easing";
 import {
   duotone,
@@ -73,7 +73,7 @@ function EffectTile({ spec }: { spec: TileSpec }) {
 
 export function EffectsShowcase() {
   const f = useFrame();
-  const p = interpolate(f.exact, [0, 90], [0.15, 0.85], { easing: Easing.inOut(Easing.cubic) });
+  const p = interpolate(f.exact, [0, 120], [0.15, 0.85, 0.15], { easing: Easing.inOut(Easing.cubic) });
 
   const tiles: TileSpec[] = [
     {
@@ -142,23 +142,47 @@ export function EffectsShowcase() {
     <Column fill padding={[36, 48]} gap={24} background="#020617">
       <Row alignItems="center" justify="between">
         <Column gap={4}>
-          <Text fontSize={36} bold color="#f8fafc">
-            @anonmotion/effects — 77 Composable GPU Effects
-          </Text>
-          <Text fontSize={18} color="#94a3b8">
+          <AnimatedCounter
+            values={[0, 77]}
+            duration={20}
+            easing={Easing.out(Easing.cubic)}
+            prefix="@anonmotion/effects — "
+            postfix=" Composable GPU Effects"
+            fontSize={36}
+            bold
+            color="#f8fafc"
+          />
+          <AnimatedText
+            fontSize={18}
+            color="#94a3b8"
+            transition={{ delay: 4, duration: 14, y: [10, 0], opacity: [0, 1], easing: Easing.out(Easing.cubic) }}
+          >
             Pure TypeScript shader() + Go Native GPU Compiler · Zero setup() boilerplate · Multi-pass effects[] chaining
-          </Text>
+          </AnimatedText>
         </Column>
         <Badge>{`Frame ${f.index} / 120`}</Badge>
       </Row>
 
       <Column gap={20}>
-        {[0, 4, 8].map((rowStart) => (
-          <Row key={rowStart} gap={24}>
+        {[0, 4, 8].map((rowStart, rowIdx) => (
+          <StaggeredMotion
+            key={rowStart}
+            direction="row"
+            gap={24}
+            transition={{
+              delay: rowIdx * 4,
+              stagger: 3,
+              duration: 16,
+              y: [24, 0],
+              opacity: [0, 1],
+              scale: [0.96, 1],
+              easing: Easing.out(Easing.cubic),
+            }}
+          >
             {tiles.slice(rowStart, rowStart + 4).map((spec) => (
               <EffectTile key={spec.label} spec={spec} />
             ))}
-          </Row>
+          </StaggeredMotion>
         ))}
       </Column>
     </Column>
