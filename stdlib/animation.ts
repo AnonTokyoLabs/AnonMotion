@@ -23,9 +23,10 @@ export function interpolate(input: number, inputRange: number[], outputRange: nu
 
 export function interpolateColor(value: number, inputRange: number[], outputColors: string[], options?: any): string {
   const opt = options || {}, rawEase = opt.easing ?? opt.ease;
-  if (typeof rawEase === "function") {
+  const easeFn = resolveEasing(rawEase);
+  if (easeFn) {
     const indices = inputRange.map((_, idx) => idx);
-    return globalThis.__am.interpolateColor(interpolate(value, inputRange, indices, { easing: rawEase }), indices, outputColors, { oklab: !!opt.oklab });
+    return globalThis.__am.interpolateColor(interpolate(value, inputRange, indices, { easing: easeFn }), indices, outputColors, { oklab: !!opt.oklab });
   }
   return globalThis.__am.interpolateColor(value, inputRange, outputColors, opt);
 }
