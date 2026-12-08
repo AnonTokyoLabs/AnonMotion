@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	_ "embed"
 	"math"
 	"sort"
 	"sync"
@@ -11,150 +12,13 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
-const triInstanceStride = 13
+const triInstanceStride = 16
 
-const gpuEdgeCovSrc = `
-func edgeCov(p vec2, a vec2, b vec2, mode float) float {
-	e := b - a
-	lenSq := dot(e, e)
-	if lenSq < 1e-8 {
-		return 0.0
-	}
-	n := vec2(-e.y, e.x) / sqrt(lenSq)
-	d := dot(p - a, n)
-	if mode > 0.5 {
-		return clamp(d + 0.5, 0.0, 1.0)
-	}
-	if mode > -0.5 {
-		return step(-0.03, d)
-	}
-	if mode > -1.5 {
-		return step(0.0, d)
-	}
-	return 1.0 - step(0.0, -d)
-}
-`
+//go:embed shaders/tri.kage
+var gpuTriShaderSrc string
 
-const gpuTriFragCovSrc = `
-	v0 := vec2(instanceData(0), instanceData(1))
-	v1 := vec2(instanceData(2), instanceData(3))
-	v2 := vec2(instanceData(4), instanceData(5))
-	c0 := edgeCov(pos, v0, v1, instanceData(10))
-	if c0 <= 0.0 {
-		return vec4(0.0)
-	}
-	c1 := edgeCov(pos, v1, v2, instanceData(11))
-	if c1 <= 0.0 {
-		return vec4(0.0)
-	}
-	c2 := edgeCov(pos, v2, v0, instanceData(12))
-	cov := min(c0, min(c1, c2))
-	if cov <= 0.0 {
-		return vec4(0.0)
-	}
-`
-
-const gpuTriShaderSrc = `package main` + gpuEdgeCovSrc + `
-func Fragment(dst vec4, pos vec2) vec4 {` + gpuTriFragCovSrc + `
-	a := instanceData(9) * cov
-	return vec4(instanceData(6)*a, instanceData(7)*a, instanceData(8)*a, a)
-}
-`
-
-const gpuTriGradShaderSrc = `package main
-
-var GradMode float
-var G0 vec2
-var G1 vec2
-var GParams vec4
-var StopCount float
-var StopAt0 vec4
-var StopAt1 vec4
-var C0 vec4
-var C1 vec4
-var C2 vec4
-var C3 vec4
-var C4 vec4
-var C5 vec4
-var C6 vec4
-var C7 vec4
-` + gpuEdgeCovSrc + `
-func evalGrad(t float) vec4 {
-	if StopCount <= 1.5 || t <= StopAt0.x {
-		return C0
-	}
-	if StopCount <= 2.5 || t <= StopAt0.y {
-		return mix(C0, C1, clamp((t-StopAt0.x)/max(StopAt0.y-StopAt0.x, 1e-5), 0.0, 1.0))
-	}
-	if StopCount <= 3.5 || t <= StopAt0.z {
-		return mix(C1, C2, clamp((t-StopAt0.y)/max(StopAt0.z-StopAt0.y, 1e-5), 0.0, 1.0))
-	}
-	if StopCount <= 4.5 || t <= StopAt0.w {
-		return mix(C2, C3, clamp((t-StopAt0.z)/max(StopAt0.w-StopAt0.z, 1e-5), 0.0, 1.0))
-	}
-	if StopCount <= 5.5 || t <= StopAt1.x {
-		return mix(C3, C4, clamp((t-StopAt0.w)/max(StopAt1.x-StopAt0.w, 1e-5), 0.0, 1.0))
-	}
-	if StopCount <= 6.5 || t <= StopAt1.y {
-		return mix(C4, C5, clamp((t-StopAt1.x)/max(StopAt1.y-StopAt1.x, 1e-5), 0.0, 1.0))
-	}
-	if StopCount <= 7.5 || t <= StopAt1.z {
-		return mix(C5, C6, clamp((t-StopAt1.y)/max(StopAt1.z-StopAt1.y, 1e-5), 0.0, 1.0))
-	}
-	return mix(C6, C7, clamp((t-StopAt1.z)/max(StopAt1.w-StopAt1.z, 1e-5), 0.0, 1.0))
-}
-
-func ignDither(p vec2) float {
-	return fract(52.9829189*fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5
-}
-
-func Fragment(dst vec4, pos vec2) vec4 {` + gpuTriFragCovSrc + `
-	worldPos := vec2(instanceData(6), instanceData(7)) + pos
-	t := 0.0
-	if GradMode < 0.5 {
-		t = clamp(dot(worldPos-G0, G1)/max(GParams.x, 1e-5), 0.0, 1.0)
-	} else if GradMode < 1.5 {
-		r0, r1 := GParams.x, GParams.y
-		c, dr, d := G1-G0, r1-r0, worldPos-G0
-		cc := dot(c, c)
-		if cc < 1e-5 {
-			t = clamp((length(d)-r0)/max(abs(dr), 1e-5), 0.0, 1.0)
-		} else {
-			A, hb, C := cc-dr*dr, dot(d, c)+r0*dr, dot(d, d)-r0*r0
-			if abs(A) < 1e-5 {
-				if abs(hb) < 1e-5 {
-					return vec4(0.0)
-				}
-				t = C / (2.0 * hb)
-				if r0+t*dr < 0.0 {
-					return vec4(0.0)
-				}
-			} else {
-				disc := hb*hb - A*C
-				if disc < 0.0 {
-					return vec4(0.0)
-				}
-				sd := sqrt(disc)
-				tPos, tNeg := (hb+sd)/A, (hb-sd)/A
-				if r0+tPos*dr >= 0.0 && (r0+tNeg*dr < 0.0 || tPos >= tNeg) {
-					t = tPos
-				} else if r0+tNeg*dr >= 0.0 {
-					t = tNeg
-				} else {
-					return vec4(0.0)
-				}
-			}
-			t = clamp(t, 0.0, 1.0)
-		}
-	} else {
-		t = fract((atan2(worldPos.y-G0.y, worldPos.x-G0.x) - G1.x) / 6.28318530718)
-	}
-	col := evalGrad(t)
-	rgb := clamp(col.rgb+vec3(ignDither(worldPos)/255.0), vec3(0.0), vec3(1.0))
-	a := col.a * cov
-	return vec4(rgb*a, a)
-}
-`
+//go:embed shaders/tri_grad.kage
+var gpuTriGradShaderSrc string
 
 var (
 	getGPUTriShader     = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(gpuTriShaderSrc) })
@@ -221,7 +85,7 @@ func (g *TriGradBatch) Draw(p *ui.Painter) {
 	data := g.Tris.data
 	for i, q := range g.Tris.Quads {
 		base := i * triInstanceStride
-		data[base+6], data[base+7] = q.X, q.Y
+		data[base+9], data[base+10] = q.X, q.Y
 	}
 	stops := sampleStopList(g.grad.Stops, 8)
 	var stopAt0, stopAt1 [4]float32
@@ -234,26 +98,61 @@ func (g *TriGradBatch) Draw(p *ui.Painter) {
 		}
 		cols[i] = colorToVec4(st.Color)
 	}
-	var g1 [2]float32
 	var gParams [4]float32
 	switch g.grad.Mode {
 	case GradLinear:
 		dx, dy := g.grad.X1-g.grad.X0, g.grad.Y1-g.grad.Y0
-		g1, gParams = [2]float32{dx, dy}, [4]float32{dx*dx + dy*dy}
+		gParams = [4]float32{dx*dx + dy*dy}
 	case GradRadial:
-		g1, gParams = [2]float32{g.grad.X1, g.grad.Y1}, [4]float32{g.grad.R0, g.grad.R1}
-	case GradConic:
-		g1 = [2]float32{g.grad.X1, 0}
+		gParams = [4]float32{g.grad.R0, g.grad.R1}
 	}
 
-	getGPUTriGradShader().DrawInstances(p, shader.Instances{Rects: g.Tris.Quads, Data: data, Stride: triInstanceStride}, shader.Options{
-		Uniforms: map[string]any{
-			"GradMode": float32(g.grad.Mode), "G0": [2]float32{g.grad.X0, g.grad.Y0}, "G1": g1, "GParams": gParams,
-			"StopCount": float32(len(stops)), "StopAt0": stopAt0, "StopAt1": stopAt1,
-			"C0": cols[0], "C1": cols[1], "C2": cols[2], "C3": cols[3],
-			"C4": cols[4], "C5": cols[5], "C6": cols[6], "C7": cols[7],
-		},
-	})
+	sh := getGPUTriGradShader()
+	baseUniforms := func(g0, g1 [2]float32) shader.Options {
+		return shader.Options{
+			Uniforms: map[string]any{
+				"GradMode": float32(g.grad.Mode), "G0": g0, "G1": g1, "GParams": gParams,
+				"StopCount": float32(len(stops)), "StopAt0": stopAt0, "StopAt1": stopAt1,
+				"C0": cols[0], "C1": cols[1], "C2": cols[2], "C3": cols[3],
+				"C4": cols[4], "C5": cols[5], "C6": cols[6], "C7": cols[7],
+			},
+		}
+	}
+
+	for _, run := range g.Tris.runs {
+		q := g.Tris.Quads[run.start : run.start+run.count]
+		d := data[run.start*triInstanceStride : (run.start+run.count)*triInstanceStride]
+		if run.cos == 1 && run.sin == 0 {
+			var g1 [2]float32
+			switch g.grad.Mode {
+			case GradLinear:
+				g1 = [2]float32{g.grad.X1 - g.grad.X0, g.grad.Y1 - g.grad.Y0}
+			case GradRadial:
+				g1 = [2]float32{g.grad.X1, g.grad.Y1}
+			case GradConic:
+				g1 = [2]float32{g.grad.X1, 0}
+			}
+			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, baseUniforms([2]float32{g.grad.X0, g.grad.Y0}, g1))
+			continue
+		}
+		c, s := run.cos, run.sin
+		rG0 := rotPt([2]float32{g.grad.X0, g.grad.Y0}, c, s)
+		var rG1 [2]float32
+		switch g.grad.Mode {
+		case GradLinear:
+			rEnd := rotPt([2]float32{g.grad.X1, g.grad.Y1}, c, s)
+			rG1 = [2]float32{rEnd[0] - rG0[0], rEnd[1] - rG0[1]}
+		case GradRadial:
+			rG1 = rotPt([2]float32{g.grad.X1, g.grad.Y1}, c, s)
+		case GradConic:
+			theta := float32(math.Atan2(float64(s), float64(c)))
+			rG1 = [2]float32{g.grad.X1 - theta, 0}
+		}
+		opts := baseUniforms(rG0, rG1)
+		p.Transform(ui.Matrix{A: c, B: s, C: -s, D: c}, func() {
+			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, opts)
+		})
+	}
 }
 
 type triStyle struct {
@@ -282,9 +181,74 @@ func triEdgeMode(isExt, opaque bool, pa, pb [2]float32) float32 {
 	return -2.0
 }
 
+type triRun struct {
+	cos, sin float32
+	start    int
+	count    int
+}
+
+// 6 canonical 15-degree buckets over [0°, 90°) — rotating by k*90° produces
+// the exact same tight OBB, so both +45° and -45° diagonal strokes share bucket 3.
+var obbBucketCosSin = [6][2]float32{
+	{1, 0},                                    // 0°
+	{0.9659258262890683, 0.25881904510252074}, // 15°
+	{0.8660254037844387, 0.5},                 // 30°
+	{0.7071067811865476, 0.7071067811865476},  // 45°
+	{0.5, 0.8660254037844387},                 // 60°
+	{0.25881904510252074, 0.9659258262890683}, // 75°
+}
+
+func rotPt(p [2]float32, c, s float32) [2]float32 {
+	return [2]float32{p[0]*c + p[1]*s, -p[0]*s + p[1]*c}
+}
+
+func triRotBounds(p0, p1, p2 [2]float32, c, s float32) (rp0, rp1, rp2 [2]float32, minX, minY, maxX, maxY, area float32) {
+	if c == 1 && s == 0 {
+		rp0, rp1, rp2 = p0, p1, p2
+	} else {
+		rp0, rp1, rp2 = rotPt(p0, c, s), rotPt(p1, c, s), rotPt(p2, c, s)
+	}
+	minX = float32(math.Floor(float64(min(rp0[0], rp1[0], rp2[0])) - 1.5))
+	minY = float32(math.Floor(float64(min(rp0[1], rp1[1], rp2[1])) - 1.5))
+	maxX = float32(math.Ceil(float64(max(rp0[0], rp1[0], rp2[0])) + 1.5))
+	maxY = float32(math.Ceil(float64(max(rp0[1], rp1[1], rp2[1])) + 1.5))
+	area = (maxX - minX) * (maxY - minY)
+	return
+}
+
+func edgePlane(a, b [2]float32) (nx, ny, c float32) {
+	ex, ey := b[0]-a[0], b[1]-a[1]
+	lenSq := ex*ex + ey*ey
+	if lenSq < 1e-8 {
+		return 0, 0, -1
+	}
+	invLen := 1.0 / float32(math.Sqrt(float64(lenSq)))
+	nx, ny = -ey*invLen, ex*invLen
+	c = -(a[0]*nx + a[1]*ny)
+	return
+}
+
+func nearestOBBBucket(uy float32) [2]float32 {
+	switch {
+	case uy < 0.13052619 || uy >= 0.99144486: // [0°, 7.5°) or [82.5°, 90°)
+		return obbBucketCosSin[0]
+	case uy < 0.38268343: // [7.5°, 22.5°) -> 15°
+		return obbBucketCosSin[1]
+	case uy < 0.60876143: // [22.5°, 37.5°) -> 30°
+		return obbBucketCosSin[2]
+	case uy < 0.79335334: // [37.5°, 52.5°) -> 45°
+		return obbBucketCosSin[3]
+	case uy < 0.92387953: // [52.5°, 67.5°) -> 60°
+		return obbBucketCosSin[4]
+	default: // [67.5°, 82.5°) -> 75°
+		return obbBucketCosSin[5]
+	}
+}
+
 type TriBatch struct {
 	Quads []ui.Rect
 	data  []float32
+	runs  []triRun
 }
 
 func (b *TriBatch) reserve(extraTris int) {
@@ -312,10 +276,6 @@ func (b *TriBatch) reserve(extraTris int) {
 }
 
 func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, style triStyle) {
-	b.addTriangleDepth(p0, p1, p2, ext0, ext1, ext2, style, 0)
-}
-
-func (b *TriBatch) addTriangleDepth(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, style triStyle, depth int) {
 	area2 := (p1[0]-p0[0])*(p2[1]-p0[1]) - (p1[1]-p0[1])*(p2[0]-p0[0])
 	absArea2 := float32(math.Abs(float64(area2)))
 	if absArea2 < 1e-4 {
@@ -325,51 +285,124 @@ func (b *TriBatch) addTriangleDepth(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool
 		p1, p2 = p2, p1
 		ext0, ext2 = ext2, ext0
 	}
-	minX := float32(math.Floor(float64(min(p0[0], p1[0], p2[0])) - 1.5))
-	minY := float32(math.Floor(float64(min(p0[1], p1[1], p2[1])) - 1.5))
-	maxX := float32(math.Ceil(float64(max(p0[0], p1[0], p2[0])) + 1.5))
-	maxY := float32(math.Ceil(float64(max(p0[1], p1[1], p2[1])) + 1.5))
+	triArea := absArea2 * 0.5
+	rp0, rp1, rp2, minX, minY, maxX, maxY, aabbArea := triRotBounds(p0, p1, p2, 1, 0)
 	if maxX <= minX || maxY <= minY {
 		return
 	}
-	if depth < 3 {
-		bboxArea := (maxX - minX) * (maxY - minY)
-		triArea := absArea2 * 0.5
-		if bboxArea > 16000 && bboxArea > triArea*4.5 {
-			d01 := (p1[0]-p0[0])*(p1[0]-p0[0]) + (p1[1]-p0[1])*(p1[1]-p0[1])
-			d12 := (p2[0]-p1[0])*(p2[0]-p1[0]) + (p2[1]-p1[1])*(p2[1]-p1[1])
-			d20 := (p0[0]-p2[0])*(p0[0]-p2[0]) + (p0[1]-p2[1])*(p0[1]-p2[1])
-			if d01 >= d12 && d01 >= d20 {
-				m := [2]float32{0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])}
-				b.addTriangleDepth(p0, m, p2, ext0, false, ext2, style, depth+1)
-				b.addTriangleDepth(m, p1, p2, ext0, ext1, false, style, depth+1)
-				return
+	useCos, useSin := float32(1), float32(0)
+
+	// Decide orientation: keep tiny triangles in the active run to avoid
+	// splitting diagonal stroke batches on joins/caps; rotate skinny diagonal
+	// triangles into a tight quantized or exact OBB to eliminate AABB overdraw.
+	if aabbArea <= 256 {
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				rp0, rp1, rp2, minX, minY, maxX, maxY, _ = triRotBounds(p0, p1, p2, last.cos, last.sin)
+				useCos, useSin = last.cos, last.sin
 			}
-			if d12 >= d20 {
-				m := [2]float32{0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])}
-				b.addTriangleDepth(p0, p1, m, ext0, ext1, false, style, depth+1)
-				b.addTriangleDepth(p0, m, p2, false, ext1, ext2, style, depth+1)
-				return
+		}
+	} else if aabbArea > triArea*2.6 {
+		chosen := false
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				tr0, tr1, tr2, tMinX, tMinY, tMaxX, tMaxY, tArea := triRotBounds(p0, p1, p2, last.cos, last.sin)
+				if tArea < aabbArea*0.85 && (tArea <= triArea*3.2 || tArea <= 1600) {
+					rp0, rp1, rp2, minX, minY, maxX, maxY = tr0, tr1, tr2, tMinX, tMinY, tMaxX, tMaxY
+					useCos, useSin = last.cos, last.sin
+					chosen = true
+				}
 			}
-			m := [2]float32{0.5 * (p2[0] + p0[0]), 0.5 * (p2[1] + p0[1])}
-			b.addTriangleDepth(p0, p1, m, ext0, false, ext2, style, depth+1)
-			b.addTriangleDepth(m, p1, p2, false, ext1, ext2, style, depth+1)
+		}
+		if !chosen {
+			e0x, e0y := p1[0]-p0[0], p1[1]-p0[1]
+			e1x, e1y := p2[0]-p1[0], p2[1]-p1[1]
+			e2x, e2y := p0[0]-p2[0], p0[1]-p2[1]
+			d0, d1, d2 := e0x*e0x+e0y*e0y, e1x*e1x+e1y*e1y, e2x*e2x+e2y*e2y
+			ex, ey, dMax := e0x, e0y, d0
+			if d1 > dMax {
+				ex, ey, dMax = e1x, e1y, d1
+			}
+			if d2 > dMax {
+				ex, ey, dMax = e2x, e2y, d2
+			}
+			if dMax > 1e-6 {
+				invL := 1.0 / float32(math.Sqrt(float64(dMax)))
+				ux, uy := ex*invL, ey*invL
+				// Fold unit vector into [0°, 90°) by multiples of 90°.
+				if ux < 0 {
+					ux, uy = -ux, -uy
+				}
+				if uy < 0 {
+					ux, uy = -uy, ux
+				}
+				bk := nearestOBBBucket(uy)
+				br0, br1, br2, bMinX, bMinY, bMaxX, bMaxY, bArea := triRotBounds(p0, p1, p2, bk[0], bk[1])
+				if bArea > 2500 && bArea > triArea*3.5 {
+					er0, er1, er2, eMinX, eMinY, eMaxX, eMaxY, eArea := triRotBounds(p0, p1, p2, ux, uy)
+					if eArea < aabbArea*0.85 && eArea < bArea*0.85 {
+						rp0, rp1, rp2, minX, minY, maxX, maxY = er0, er1, er2, eMinX, eMinY, eMaxX, eMaxY
+						useCos, useSin = ux, uy
+						chosen = true
+					}
+				}
+				if !chosen && (bk[0] != 1 || bk[1] != 0) && bArea < aabbArea*0.85 {
+					rp0, rp1, rp2, minX, minY, maxX, maxY = br0, br1, br2, bMinX, bMinY, bMaxX, bMaxY
+					useCos, useSin = bk[0], bk[1]
+				}
+			}
+		}
+	}
+
+	if maxX <= minX || maxY <= minY {
+		return
+	}
+	v0 := [2]float32{rp0[0] - minX, rp0[1] - minY}
+	v1 := [2]float32{rp1[0] - minX, rp1[1] - minY}
+	v2 := [2]float32{rp2[0] - minX, rp2[1] - minY}
+	nx0, ny0, c0 := edgePlane(v0, v1)
+	nx1, ny1, c1 := edgePlane(v1, v2)
+	nx2, ny2, c2 := edgePlane(v2, v0)
+	col := style.rgba
+	opaque := style.opaque
+
+	idx := len(b.Quads)
+	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.data = append(b.data,
+		nx0, ny0, c0,
+		nx1, ny1, c1,
+		nx2, ny2, c2,
+		col[0], col[1], col[2], col[3],
+		triEdgeMode(ext0, opaque, p0, p1), triEdgeMode(ext1, opaque, p1, p2), triEdgeMode(ext2, opaque, p2, p0),
+	)
+	if n := len(b.runs); n > 0 {
+		last := &b.runs[n-1]
+		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
+			last.count++
 			return
 		}
 	}
-	c := style.rgba
-	opaque := style.opaque
-	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
-	b.data = append(b.data,
-		p0[0]-minX, p0[1]-minY, p1[0]-minX, p1[1]-minY, p2[0]-minX, p2[1]-minY,
-		c[0], c[1], c[2], c[3],
-		triEdgeMode(ext0, opaque, p0, p1), triEdgeMode(ext1, opaque, p1, p2), triEdgeMode(ext2, opaque, p2, p0),
-	)
+	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
 }
 
 func (b *TriBatch) Draw(p *ui.Painter) {
-	if len(b.Quads) > 0 {
-		getGPUTriShader().DrawInstances(p, shader.Instances{Rects: b.Quads, Data: b.data, Stride: triInstanceStride}, shader.Options{})
+	if len(b.Quads) == 0 {
+		return
+	}
+	sh := getGPUTriShader()
+	for _, run := range b.runs {
+		q := b.Quads[run.start : run.start+run.count]
+		d := b.data[run.start*triInstanceStride : (run.start+run.count)*triInstanceStride]
+		if run.cos == 1 && run.sin == 0 {
+			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, shader.Options{})
+			continue
+		}
+		c, s := run.cos, run.sin
+		p.Transform(ui.Matrix{A: c, B: s, C: -s, D: c}, func() {
+			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, shader.Options{})
+		})
 	}
 }
 
@@ -817,11 +850,19 @@ func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col mygostyle.Co
 	est := estimateRingTris(rings)
 	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdTriBatch {
 		dst := (*cmds)[n-1].Tris
-		prevQ, prevD := len(dst.Quads), len(dst.data)
+		prevQ, prevD, prevR := len(dst.Quads), len(dst.data), len(dst.runs)
+		prevLastCount := 0
+		if prevR > 0 {
+			prevLastCount = dst.runs[prevR-1].count
+		}
 		dst.reserve(est)
 		if !TriangulateRingsInto(dst, rings, col, evenOdd) {
 			dst.Quads = dst.Quads[:prevQ]
 			dst.data = dst.data[:prevD]
+			dst.runs = dst.runs[:prevR]
+			if prevR > 0 {
+				dst.runs[prevR-1].count = prevLastCount
+			}
 			return false
 		}
 		return true

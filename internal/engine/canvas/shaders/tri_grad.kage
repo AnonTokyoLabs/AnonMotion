@@ -1,0 +1,119 @@
+package main
+
+var GradMode float
+var G0 vec2
+var G1 vec2
+var GParams vec4
+var StopCount float
+var StopAt0 vec4
+var StopAt1 vec4
+var C0 vec4
+var C1 vec4
+var C2 vec4
+var C3 vec4
+var C4 vec4
+var C5 vec4
+var C6 vec4
+var C7 vec4
+
+func edgeCovD(d float, mode float) float {
+	if mode > 0.5 {
+		return clamp(d+0.5, 0.0, 1.0)
+	}
+	if mode > -0.5 {
+		return step(-0.03, d)
+	}
+	if mode > -1.5 {
+		return step(0.0, d)
+	}
+	return 1.0 - step(0.0, -d)
+}
+
+func evalGrad(t float) vec4 {
+	if StopCount <= 1.5 || t <= StopAt0.x {
+		return C0
+	}
+	if StopCount <= 2.5 || t <= StopAt0.y {
+		return mix(C0, C1, clamp((t-StopAt0.x)/max(StopAt0.y-StopAt0.x, 1e-5), 0.0, 1.0))
+	}
+	if StopCount <= 3.5 || t <= StopAt0.z {
+		return mix(C1, C2, clamp((t-StopAt0.y)/max(StopAt0.z-StopAt0.y, 1e-5), 0.0, 1.0))
+	}
+	if StopCount <= 4.5 || t <= StopAt0.w {
+		return mix(C2, C3, clamp((t-StopAt0.z)/max(StopAt0.w-StopAt0.z, 1e-5), 0.0, 1.0))
+	}
+	if StopCount <= 5.5 || t <= StopAt1.x {
+		return mix(C3, C4, clamp((t-StopAt0.w)/max(StopAt1.x-StopAt0.w, 1e-5), 0.0, 1.0))
+	}
+	if StopCount <= 6.5 || t <= StopAt1.y {
+		return mix(C4, C5, clamp((t-StopAt1.x)/max(StopAt1.y-StopAt1.x, 1e-5), 0.0, 1.0))
+	}
+	if StopCount <= 7.5 || t <= StopAt1.z {
+		return mix(C5, C6, clamp((t-StopAt1.y)/max(StopAt1.z-StopAt1.y, 1e-5), 0.0, 1.0))
+	}
+	return mix(C6, C7, clamp((t-StopAt1.z)/max(StopAt1.w-StopAt1.z, 1e-5), 0.0, 1.0))
+}
+
+func ignDither(p vec2) float {
+	return fract(52.9829189*fract(dot(p, vec2(0.06711056, 0.00583715)))) - 0.5
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	c0 := edgeCovD(instanceData(0)*pos.x+instanceData(1)*pos.y+instanceData(2), instanceData(13))
+	if c0 <= 0.0 {
+		return vec4(0.0)
+	}
+	c1 := edgeCovD(instanceData(3)*pos.x+instanceData(4)*pos.y+instanceData(5), instanceData(14))
+	if c1 <= 0.0 {
+		return vec4(0.0)
+	}
+	c2 := edgeCovD(instanceData(6)*pos.x+instanceData(7)*pos.y+instanceData(8), instanceData(15))
+	cov := min(c0, min(c1, c2))
+	if cov <= 0.0 {
+		return vec4(0.0)
+	}
+	worldPos := vec2(instanceData(9), instanceData(10)) + pos
+	t := 0.0
+	if GradMode < 0.5 {
+		t = clamp(dot(worldPos-G0, G1)/max(GParams.x, 1e-5), 0.0, 1.0)
+	} else if GradMode < 1.5 {
+		r0, r1 := GParams.x, GParams.y
+		c, dr, d := G1-G0, r1-r0, worldPos-G0
+		cc := dot(c, c)
+		if cc < 1e-5 {
+			t = clamp((length(d)-r0)/max(abs(dr), 1e-5), 0.0, 1.0)
+		} else {
+			A, hb, C := cc-dr*dr, dot(d, c)+r0*dr, dot(d, d)-r0*r0
+			if abs(A) < 1e-5 {
+				if abs(hb) < 1e-5 {
+					return vec4(0.0)
+				}
+				t = C / (2.0 * hb)
+				if r0+t*dr < 0.0 {
+					return vec4(0.0)
+				}
+			} else {
+				disc := hb*hb - A*C
+				if disc < 0.0 {
+					return vec4(0.0)
+				}
+				sd := sqrt(disc)
+				tPos, tNeg := (hb+sd)/A, (hb-sd)/A
+				if r0+tPos*dr >= 0.0 && (r0+tNeg*dr < 0.0 || tPos >= tNeg) {
+					t = tPos
+				} else if r0+tNeg*dr >= 0.0 {
+					t = tNeg
+				} else {
+					return vec4(0.0)
+				}
+			}
+			t = clamp(t, 0.0, 1.0)
+		}
+	} else {
+		t = fract((atan2(worldPos.y-G0.y, worldPos.x-G0.x) - G1.x) / 6.28318530718)
+	}
+	col := evalGrad(t)
+	rgb := clamp(col.rgb+vec3(ignDither(worldPos)/255.0), vec3(0.0), vec3(1.0))
+	a := col.a * cov
+	return vec4(rgb*a, a)
+}

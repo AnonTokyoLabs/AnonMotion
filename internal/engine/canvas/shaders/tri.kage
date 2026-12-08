@@ -1,0 +1,32 @@
+package main
+
+func edgeCovD(d float, mode float) float {
+	if mode > 0.5 {
+		return clamp(d+0.5, 0.0, 1.0)
+	}
+	if mode > -0.5 {
+		return step(-0.03, d)
+	}
+	if mode > -1.5 {
+		return step(0.0, d)
+	}
+	return 1.0 - step(0.0, -d)
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	c0 := edgeCovD(instanceData(0)*pos.x+instanceData(1)*pos.y+instanceData(2), instanceData(13))
+	if c0 <= 0.0 {
+		return vec4(0.0)
+	}
+	c1 := edgeCovD(instanceData(3)*pos.x+instanceData(4)*pos.y+instanceData(5), instanceData(14))
+	if c1 <= 0.0 {
+		return vec4(0.0)
+	}
+	c2 := edgeCovD(instanceData(6)*pos.x+instanceData(7)*pos.y+instanceData(8), instanceData(15))
+	cov := min(c0, min(c1, c2))
+	if cov <= 0.0 {
+		return vec4(0.0)
+	}
+	a := instanceData(12) * cov
+	return vec4(instanceData(9)*a, instanceData(10)*a, instanceData(11)*a, a)
+}

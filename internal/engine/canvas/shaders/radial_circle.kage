@@ -1,0 +1,18 @@
+package main
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	dx := pos.x - instanceData(8)
+	dy := pos.y - instanceData(9)
+	r := instanceData(10)
+	distSq := dx*dx + dy*dy
+	rPad := r + 0.5
+	if distSq >= rPad*rPad {
+		return vec4(0.0)
+	}
+	d := sqrt(distSq)
+	cov := clamp(r-d+0.5, 0.0, 1.0)
+	t := clamp((d*instanceData(11)-instanceData(12))*instanceData(13), 0.0, 1.0)
+	c0 := vec4(instanceData(0), instanceData(1), instanceData(2), instanceData(3))
+	c1 := vec4(instanceData(4), instanceData(5), instanceData(6), instanceData(7))
+	return mix(c0, c1, t) * cov
+}

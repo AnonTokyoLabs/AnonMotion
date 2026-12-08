@@ -60,6 +60,9 @@ func appendGradRectCmd(cmds *[]amcanvas.DrawCmd, g amcanvas.GradSpec, rect ui.Re
 		ang := float32(math.Atan2(float64(g.X1-g.X0), float64(-(g.Y1-g.Y0))) * 180.0 / math.Pi)
 		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillGradRect, Rect: rect, Radius: rad, LinGrad: ui.LinearGradient{Angle: ang, Stops: g.Stops}})
 	case amcanvas.GradRadial:
+		if amcanvas.TryEmitGPURadialCircle(cmds, rect, rad, g) {
+			return
+		}
 		stops := g.Stops
 		if g.R0 > 0 && g.R1 > g.R0 {
 			remapped := make([]ui.GradientStop, 0, len(stops)+1)

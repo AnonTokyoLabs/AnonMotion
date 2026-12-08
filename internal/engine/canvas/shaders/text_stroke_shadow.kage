@@ -1,0 +1,46 @@
+package main
+
+var StrokeColor vec4
+var FillColor vec4
+var ShadowOffset vec2
+var ShadowBlur float
+var ShadowColor vec4
+
+func sampleShadowAlpha(sp vec2, blur float) float {
+	if blur <= 0.5 {
+		return image0Sample(sp).g
+	}
+	sum := image0Sample(sp).g * 0.20
+	rad1, rad2 := blur*0.45, blur*0.90
+	const step6 = 1.0471975512
+	for i := 0; i < 6; i++ {
+		a1 := float(i) * step6
+		sum += image0Sample(sp+vec2(cos(a1), sin(a1))*rad1).g * 0.08
+		a2 := a1 + 0.5235987756
+		sum += image0Sample(sp+vec2(cos(a2), sin(a2))*rad2).g * 0.0533333
+	}
+	return clamp(sum, 0.0, 1.0)
+}
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	sc := pixelScale()
+	p := pos * sc
+	out := vec4(0.0)
+
+	if ShadowColor.a > 0.0 {
+		shA := ShadowColor.a * sampleShadowAlpha(p-ShadowOffset*sc, max(ShadowBlur*sc, 0.0))
+		if shA > 0.0 {
+			out = vec4(ShadowColor.rgb*shA, shA)
+		}
+	}
+	s := image0Sample(p)
+	if StrokeColor.a > 0.0 && s.g > 0.0 {
+		sa := StrokeColor.a * s.g
+		out = vec4(StrokeColor.rgb*sa, sa) + out*(1.0-sa)
+	}
+	if FillColor.a > 0.0 && s.r > 0.0 {
+		fa := FillColor.a * s.r
+		out = vec4(FillColor.rgb*fa, fa) + out*(1.0-fa)
+	}
+	return out
+}

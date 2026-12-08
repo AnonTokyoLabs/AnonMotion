@@ -34,6 +34,7 @@ const (
 	CmdPopClip
 	CmdTriBatch
 	CmdTriGradBatch
+	CmdRadialCircleBatch
 )
 
 // DrawCmd is an immutable pure-Go GPU draw command recorded during JS build
@@ -71,8 +72,9 @@ type DrawCmd struct {
 	OX, OY     float32
 	Bmp        *ui.Bitmap
 	Fit        ui.Fit
-	Tris       *TriBatch
-	TriGrads   *TriGradBatch
+	Tris          *TriBatch
+	TriGrads      *TriGradBatch
+	RadialCircles *RadialCircleBatch
 }
 
 func (c DrawCmd) baseSpan() ui.Span {
@@ -159,6 +161,10 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 		case CmdTriGradBatch:
 			if c.TriGrads != nil {
 				c.TriGrads.Draw(p)
+			}
+		case CmdRadialCircleBatch:
+			if c.RadialCircles != nil {
+				c.RadialCircles.Draw(p)
 			}
 		case CmdText:
 			if c.HasStroke && c.StrokeW > 0 && DrawGPUTextStroke(p, strokeCache, c) {

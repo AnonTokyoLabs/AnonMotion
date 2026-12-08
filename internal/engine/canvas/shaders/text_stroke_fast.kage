@@ -1,0 +1,18 @@
+package main
+
+var StrokeColor vec4
+var FillColor vec4
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	s := image0Sample(pos * pixelScale())
+	out := vec4(0.0)
+	if StrokeColor.a > 0.0 && s.g > 0.0 {
+		sa := StrokeColor.a * s.g
+		out = vec4(StrokeColor.rgb*sa, sa)
+	}
+	if FillColor.a > 0.0 && s.r > 0.0 {
+		fa := FillColor.a * s.r
+		out = vec4(FillColor.rgb*fa, fa) + out*(1.0-fa)
+	}
+	return out
+}
