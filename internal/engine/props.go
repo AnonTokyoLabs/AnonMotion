@@ -334,113 +334,21 @@ func parseSpringObj(r *engine.Realm, o *engine.Object, fallback ui.SpringOptions
 	return sp
 }
 
-func easeOut(fn ui.Easing) ui.Easing {
-	return func(t float32) float32 { return 1 - fn(1-t) }
-}
-
-func easeInOut(fn ui.Easing) ui.Easing {
-	return func(t float32) float32 {
-		if t < 0.5 {
-			return fn(t*2) / 2
-		}
-		return 1 - fn((1-t)*2)/2
-	}
-}
-
-func easeBounceOut(t float32) float32 {
-	switch {
-	case t < 1/2.75:
-		return 7.5625 * t * t
-	case t < 2/2.75:
-		t2 := t - 1.5/2.75
-		return 7.5625*t2*t2 + 0.75
-	case t < 2.5/2.75:
-		t2 := t - 2.25/2.75
-		return 7.5625*t2*t2 + 0.9375
-	default:
-		t2 := t - 2.625/2.75
-		return 7.5625*t2*t2 + 0.984375
-	}
-}
-
-func easeElasticIn(t float32) float32 {
-	if t <= 0 {
-		return 0
-	}
-	if t >= 1 {
-		return 1
-	}
-	ft := float64(t)
-	return float32(-math.Pow(2, 10*ft-10) * math.Sin((ft*10-10.75)*(2*math.Pi/3)))
-}
-
-var namedEasings = func() map[string]ui.Easing {
-	quad := ui.Easing(func(t float32) float32 { return t * t })
-	cubic := ui.Easing(func(t float32) float32 { return t * t * t })
-	quart := ui.Easing(func(t float32) float32 { return t * t * t * t })
-	quint := ui.Easing(func(t float32) float32 { return t * t * t * t * t })
-	sine := ui.Easing(func(t float32) float32 { return float32(1 - math.Cos(float64(t)*math.Pi/2)) })
-	expo := ui.Easing(func(t float32) float32 {
-		if t <= 0 {
-			return 0
-		}
-		return float32(math.Pow(2, 10*(float64(t)-1)))
-	})
-	circ := ui.Easing(func(t float32) float32 {
-		v := 1 - float64(t)*float64(t)
-		if v < 0 {
-			v = 0
-		}
-		return float32(1 - math.Sqrt(v))
-	})
-	back := ui.Easing(func(t float32) float32 {
-		const s = 1.70158
-		return t * t * ((s+1)*t - s)
-	})
-	bounceIn := easeOut(easeBounceOut)
-	return map[string]ui.Easing{
-		"linear":           ui.Linear,
-		"ease":             ui.EaseIn,
-		"easein":           ui.EaseIn,
-		"easeout":          ui.EaseOut,
-		"easeinout":        ui.EaseInOut,
-		"bounce":           easeBounceOut,
-		"easeinquad":       quad,
-		"easeoutquad":      easeOut(quad),
-		"easeinoutquad":    easeInOut(quad),
-		"easeincubic":      cubic,
-		"easeoutcubic":     easeOut(cubic),
-		"easeinoutcubic":   easeInOut(cubic),
-		"easeinquart":      quart,
-		"easeoutquart":     easeOut(quart),
-		"easeinoutquart":   easeInOut(quart),
-		"easeinquint":      quint,
-		"easeoutquint":     easeOut(quint),
-		"easeinoutquint":   easeInOut(quint),
-		"easeinsine":       sine,
-		"easeoutsine":      easeOut(sine),
-		"easeinoutsine":    easeInOut(sine),
-		"easeinexpo":       expo,
-		"easeoutexpo":      easeOut(expo),
-		"easeinoutexpo":    easeInOut(expo),
-		"easeincirc":       circ,
-		"easeoutcirc":      easeOut(circ),
-		"easeinoutcirc":    easeInOut(circ),
-		"easeinback":       back,
-		"easeoutback":      easeOut(back),
-		"easeinoutback":    easeInOut(back),
-		"easeinelastic":    easeElasticIn,
-		"easeoutelastic":   easeOut(easeElasticIn),
-		"easeinoutelastic": easeInOut(easeElasticIn),
-		"easeinbounce":     bounceIn,
-		"easeoutbounce":    easeBounceOut,
-		"easeinoutbounce":  easeInOut(bounceIn),
-	}
-}()
-
 func parseEasingName(name string) ui.Easing {
-	key := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "")
-	return namedEasings[key]
+	switch strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "") {
+	case "linear":
+		return ui.Linear
+	case "ease", "easein":
+		return ui.EaseIn
+	case "easeout":
+		return ui.EaseOut
+	case "easeinout":
+		return ui.EaseInOut
+	case "bounce":
+		return ui.Bounce(ui.EaseOut)
+	default:
+		return nil
+	}
 }
 
 func parseEasingVal(r *engine.Realm, v engine.Value) (ui.Easing, error) {

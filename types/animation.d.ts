@@ -1,18 +1,6 @@
 declare module "@anonmotion/easing" {
   export type EasingFunction = (t: number) => number;
-  export type NamedEasing =
-    | "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "bounce"
-    | "easeInQuad" | "easeOutQuad" | "easeInOutQuad"
-    | "easeInCubic" | "easeOutCubic" | "easeInOutCubic"
-    | "easeInQuart" | "easeOutQuart" | "easeInOutQuart"
-    | "easeInQuint" | "easeOutQuint" | "easeInOutQuint"
-    | "easeInSine" | "easeOutSine" | "easeInOutSine"
-    | "easeInExpo" | "easeOutExpo" | "easeInOutExpo"
-    | "easeInCirc" | "easeOutCirc" | "easeInOutCirc"
-    | "easeInBack" | "easeOutBack" | "easeInOutBack"
-    | "easeInElastic" | "easeOutElastic" | "easeInOutElastic"
-    | "easeInBounce" | "easeOutBounce" | "easeInOutBounce";
-  export type EasingName = NamedEasing | [number, number, number, number] | EasingFunction;
+  export type EasingName = "linear" | "ease" | "easeIn" | "easeOut" | "easeInOut" | "bounce" | [number, number, number, number] | EasingFunction;
 
   export const Easing: {
     linear: EasingFunction; step0: EasingFunction; step1: EasingFunction; ease: EasingFunction;
@@ -21,19 +9,7 @@ declare module "@anonmotion/easing" {
     poly(n: number): EasingFunction; elastic(bounciness?: number): EasingFunction; back(s?: number): EasingFunction;
     bezier(x1: number, y1: number, x2: number, y2: number): EasingFunction;
     in(fn: EasingFunction): EasingFunction; out(fn: EasingFunction): EasingFunction; inOut(fn: EasingFunction): EasingFunction;
-    easeIn: EasingFunction; easeOut: EasingFunction; easeInOut: EasingFunction;
-    easeInQuad: EasingFunction; easeOutQuad: EasingFunction; easeInOutQuad: EasingFunction;
-    easeInCubic: EasingFunction; easeOutCubic: EasingFunction; easeInOutCubic: EasingFunction;
-    easeInQuart: EasingFunction; easeOutQuart: EasingFunction; easeInOutQuart: EasingFunction;
-    easeInQuint: EasingFunction; easeOutQuint: EasingFunction; easeInOutQuint: EasingFunction;
-    easeInSine: EasingFunction; easeOutSine: EasingFunction; easeInOutSine: EasingFunction;
-    easeInExpo: EasingFunction; easeOutExpo: EasingFunction; easeInOutExpo: EasingFunction;
-    easeInCirc: EasingFunction; easeOutCirc: EasingFunction; easeInOutCirc: EasingFunction;
-    easeInBack: EasingFunction; easeOutBack: EasingFunction; easeInOutBack: EasingFunction;
-    easeInElastic: EasingFunction; easeOutElastic: EasingFunction; easeInOutElastic: EasingFunction;
-    easeInBounce: EasingFunction; easeOutBounce: EasingFunction; easeInOutBounce: EasingFunction;
   };
-  export function resolveEasing(e: EasingName | string | null | undefined): EasingFunction | null;
 }
 declare module "anonmotion/easing" { export * from "@anonmotion/easing"; }
 declare module "anon:easing" { export * from "@anonmotion/easing"; }

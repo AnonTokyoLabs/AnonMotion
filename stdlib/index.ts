@@ -5,7 +5,7 @@
 // "@anonmotion/easing", "@anonmotion/player", "@anonmotion/canvas") or "anonmotion/*" / "anon:*".
 
 export * from "./core";
-export { Easing, resolveEasing } from "./easing";
+export { Easing } from "./easing";
 export {
   interpolate,
   interpolateColor,

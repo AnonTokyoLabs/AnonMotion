@@ -35,7 +35,7 @@ const y = interpolate(f.exact, [0, 24], [40, 0], {
 
 | Option | Values | Default |
 |---|---|---|
-| `easing` / `ease` | `EasingFunction`, any `NamedEasing` string (e.g. `"linear"`, `"easeOut"`, `"easeOutCubic"`, `"easeInOutQuad"`, `"easeOutBack"`, `"easeOutElastic"`, `"easeOutBounce"`), or `[x1, y1, x2, y2]` cubic-bezier | linear |
+| `easing` / `ease` | `EasingFunction`, `"linear"`, `"ease"`, `"easeIn"`, `"easeOut"`, `"easeInOut"`, `"bounce"`, or `[x1, y1, x2, y2]` cubic-bezier | linear |
 | `extrapolate` | `"clamp" \| "extend" \| "identity"` | `"clamp"` |
 | `extrapolateLeft` / `extrapolateRight` | `"clamp" \| "extend" \| "identity"` | `extrapolate` |
 
@@ -54,21 +54,14 @@ const tint = interpolateColor(f.exact, [0, 45, 90], ["#0ea5e9", "#f472b6", "#f59
 
 ### Easing curves (`@anonmotion/easing`)
 
-`Easing` keeps Remotion's core curves and combinators while also providing the
-full set of named curves (usable both as `Easing.<name>` functions and as string
-names in `interpolate`, `interpolateColor`, `linearTiming`, `transition`, and
-`motion` timelines):
+`Easing` mirrors Remotion's composable easing API — combine any curve with
+`Easing.in`, `Easing.out`, or `Easing.inOut` (e.g. `Easing.out(Easing.cubic)`):
 
-- **Core curves**: `linear`, `step0`, `step1`, `ease`, `quad`, `cubic`, `sin`,
+- **Curves**: `linear`, `step0`, `step1`, `ease`, `quad`, `cubic`, `sin`,
   `circle`, `exp`, `bounce`
 - **Factories**: `poly(n)`, `elastic(bounciness?)`, `back(s?)`,
   `bezier(x1, y1, x2, y2)`
 - **Combinators**: `Easing.in(fn)`, `Easing.out(fn)`, `Easing.inOut(fn)`
-- **Named curves (`NamedEasing`)**: `easeIn`, `easeOut`, `easeInOut`, and
-  `easeIn*` / `easeOut*` / `easeInOut*` for `Quad`, `Cubic`, `Quart`, `Quint`,
-  `Sine`, `Expo`, `Circ`, `Back`, `Elastic`, `Bounce`
-- **Resolver**: `resolveEasing(nameOrBezierOrFn)` converts any `EasingName` into
-  an `EasingFunction` (or `null` if unknown).
 
 ### Springs (`spring`, `springIn`, `measureSpring`)
 
