@@ -267,9 +267,10 @@ strictly deterministic:
 - **Derive all motion from frame time**: read `useFrame()` (`f.index`,
   `f.exact`, `f.seconds`, `f.progress`) or `spring()` / `interpolate()`.
   Never call `Date.now()` or `performance.now()`.
-- **Use seeded randomness**: call `random("particle-" + i)` from
-  `@anonmotion/core` or `noise2D` / `noise3D` / `noise4D` from
-  `@anonmotion/noise`. Never call `Math.random()`.
+- **Use seeded randomness**: call `random("particle-" + i)`,
+  `randomFloat(seed, min, max)`, `randomInt(seed, min, max)`, or
+  `randomPick(seed, items)` from `@anonmotion/core`, or `noise2D` / `noise3D` /
+  `noise4D` from `@anonmotion/noise`. Never call `Math.random()`.
 - **No cross-frame mutable state**: do not accumulate counters, physics
   positions, or lazy caches in module-level variables inside your component;
   each worker VM has its own JS heap and evaluates a different subset of frames.

@@ -184,6 +184,9 @@ declare module "@anonmotion/core" {
   export function audio(sound: SoundHandle | string | null | undefined, options?: AudioPlayOptions): void;
   export function Audio(props: AudioPlayOptions & { src: SoundHandle | string | null | undefined }): any;
   export function random(seed?: string | number): number;
+  export function randomFloat(seed: string | number, min: number, max: number): number;
+  export function randomInt(seed: string | number, min: number, max: number): number;
+  export function randomPick<T>(seed: string | number, items: readonly T[]): T;
   export function staticFile(relPath: string): string;
 
   export const Fragment: any;

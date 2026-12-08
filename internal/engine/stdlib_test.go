@@ -124,3 +124,21 @@ func TestInterpolateKeyframes(t *testing.T) {
 		}
 	}
 }
+
+func TestRandomHelpers(t *testing.T) {
+	entry := testdataPath("stdlib", "random_helpers.tsx")
+	eng, err := LoadFile(entry, Options{})
+	if err != nil {
+		t.Fatalf("LoadFile(%s): %v", entry, err)
+	}
+	img, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still: %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error: %v", jsErr)
+	}
+	if img.Bounds().Dx() != 200 || img.Bounds().Dy() != 160 {
+		t.Fatalf("unexpected image size: %v", img.Bounds())
+	}
+}

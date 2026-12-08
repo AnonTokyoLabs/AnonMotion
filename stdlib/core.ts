@@ -96,4 +96,21 @@ export function Audio(props: any) {
 }
 
 export const random = (seed?: string | number): number => globalThis.__am.random(seed);
+
+export function randomFloat(seed: string | number, min: number, max: number): number {
+  const lo = Math.min(min, max), hi = Math.max(min, max);
+  return lo + random(seed) * (hi - lo);
+}
+
+export function randomInt(seed: string | number, min: number, max: number): number {
+  const lo = Math.ceil(Math.min(min, max)), hi = Math.floor(Math.max(min, max));
+  if (hi <= lo) return lo;
+  return Math.min(hi, Math.floor(lo + random(seed) * (hi - lo + 1)));
+}
+
+export function randomPick<T>(seed: string | number, items: readonly T[]): T {
+  if (!items || items.length === 0) throw new Error("randomPick requires a non-empty array");
+  return items[Math.floor(random(seed) * items.length)];
+}
+
 export const staticFile = (relPath: string): string => (!relPath ? "./" : "./" + String(relPath).replace(/^\/+/, ""));
