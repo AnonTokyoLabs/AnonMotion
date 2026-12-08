@@ -179,3 +179,12 @@ export const rotate = (deg: number | string) => `rotate(${unit(deg, "deg")})`;
 export const skew = (x: number | string, y: number | string) => `skew(${unit(x, "deg")}, ${unit(y, "deg")})`;
 export const skewX = (x: number | string) => `skewX(${unit(x, "deg")})`;
 export const skewY = (y: number | string) => `skewY(${unit(y, "deg")})`;
+
+export {
+  useMotionTiming,
+  StaggeredMotion,
+  AnimatedText,
+  TypeWriter,
+  AnimatedCounter,
+  GradientTransition,
+} from "./motion";

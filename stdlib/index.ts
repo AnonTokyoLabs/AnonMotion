@@ -15,6 +15,12 @@ export {
   measureSpring,
   stepFrame,
   makeTransform,
+  useMotionTiming,
+  StaggeredMotion,
+  AnimatedText,
+  TypeWriter,
+  AnimatedCounter,
+  GradientTransition,
 } from "./animation";
 export * from "./ui";
 export { Player } from "./player";

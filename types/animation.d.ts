@@ -16,6 +16,7 @@ declare module "anon:easing" { export * from "@anonmotion/easing"; }
 
 declare module "@anonmotion/animation" {
   import type { EasingName } from "@anonmotion/easing";
+  import type { BaseElementProps } from "@anonmotion/ui";
 
   export type SpringPreset = "smooth" | "snappy" | "bouncy";
   export type Extrapolate = "clamp" | "extend" | "identity";
@@ -23,6 +24,131 @@ declare module "@anonmotion/animation" {
   export interface SpringOptions extends Omit<SpringConfig, "overshootClamping"> {
     frame?: number; fps?: number; preset?: SpringPreset; durationMs?: number; bounce?: number; from?: number; to?: number;
     delay?: number; durationInFrames?: number; durationRestThreshold?: number; reverse?: boolean;
+  }
+
+  export type StaggerDirection = "forward" | "reverse" | "center" | "random";
+  export type Keyframes<T = number> = T | readonly T[];
+  export type TextSplitMode = "none" | "character" | "word" | "line";
+
+  export interface MotionTimingOptions {
+    frame?: number;
+    frames?: [number, number];
+    delay?: number;
+    duration?: number;
+    stagger?: number;
+    index?: number;
+    count?: number;
+    staggerDirection?: StaggerDirection;
+    seed?: string | number;
+    easing?: EasingName;
+    ease?: EasingName;
+    cycleOffset?: number;
+  }
+  export interface MotionTimingResult {
+    readonly frame: number;
+    readonly progress: number;
+    readonly eased: number;
+    readonly startFrame: number;
+    readonly endFrame: number;
+    readonly duration: number;
+    readonly started: boolean;
+    readonly finished: boolean;
+  }
+
+  export interface MotionTransition extends Omit<MotionTimingOptions, "index" | "count"> {
+    x?: Keyframes<number>;
+    y?: Keyframes<number>;
+    z?: Keyframes<number>;
+    scale?: Keyframes<number>;
+    scaleX?: Keyframes<number>;
+    scaleY?: Keyframes<number>;
+    rotate?: Keyframes<number>;
+    rotateX?: Keyframes<number>;
+    rotateY?: Keyframes<number>;
+    skewX?: Keyframes<number>;
+    skewY?: Keyframes<number>;
+    opacity?: Keyframes<number>;
+    blur?: Keyframes<number>;
+    color?: Keyframes<string>;
+    backgroundColor?: Keyframes<string>;
+    oklab?: boolean;
+    perspective?: number;
+  }
+  export interface StaggeredMotionProps extends BaseElementProps {
+    transition?: MotionTransition;
+    cycleOffset?: number;
+    direction?: "row" | "column";
+  }
+
+  export interface TextCycleConfig {
+    texts: readonly string[];
+    itemDuration: number;
+    loop?: boolean;
+  }
+  export interface AnimatedTextTransition extends MotionTransition {
+    split?: TextSplitMode;
+    splitStagger?: number;
+    cycle?: TextCycleConfig;
+  }
+  export interface AnimatedTextProps extends BaseElementProps {
+    text?: string;
+    transition?: AnimatedTextTransition;
+  }
+
+  export interface TypeWriterProps extends BaseElementProps {
+    text?: string | readonly string[];
+    delay?: number;
+    typeSpeed?: number;
+    deleteSpeed?: number;
+    pauseAfterType?: number;
+    pauseAfterDelete?: number;
+    loop?: boolean;
+    cursor?: boolean | string;
+    cursorBlinkFrames?: number;
+    cursorColor?: string;
+    errorRate?: number;
+    errorCorrectDelay?: number;
+    seed?: string | number;
+    variance?: number;
+  }
+
+  export interface AnimatedCounterProps extends BaseElementProps {
+    values: readonly number[];
+    frame?: number;
+    frames?: [number, number];
+    delay?: number;
+    duration?: number;
+    easing?: EasingName;
+    ease?: EasingName;
+    toFixed?: number;
+    separator?: boolean | string;
+    format?: (value: number) => string;
+    prefix?: string;
+    postfix?: string;
+  }
+
+  export interface GradientStopSpec { color: string; at: number; }
+  export interface GradientSpec {
+    type?: "linear" | "radial" | "conic";
+    stops?: readonly GradientStopSpec[];
+    colors?: readonly string[];
+    from?: string;
+    to?: string;
+    angle?: number;
+    centerX?: number;
+    centerY?: number;
+    radius?: number;
+  }
+  export interface GradientTransitionProps extends BaseElementProps {
+    gradients: readonly GradientSpec[];
+    frame?: number;
+    frames?: [number, number];
+    delay?: number;
+    duration?: number;
+    easing?: EasingName;
+    ease?: EasingName;
+    oklab?: boolean;
+    cornerRadius?: number;
   }
 
   export function interpolate(value: number, inputRange: number[], outputRange: number[], options?: { easing?: EasingName; ease?: EasingName; extrapolate?: Extrapolate; extrapolateLeft?: Extrapolate; extrapolateRight?: Extrapolate }): number;
@@ -33,6 +159,12 @@ declare module "@anonmotion/animation" {
   export function measureSpring(opts?: { fps?: number; config?: Omit<SpringConfig, "overshootClamping">; threshold?: number; durationRestThreshold?: number }): number;
   export function stepFrame(frame: number, step: number): number;
   export function makeTransform(transforms: string[]): string;
+  export function useMotionTiming(options?: MotionTimingOptions): MotionTimingResult;
+  export function StaggeredMotion(props: StaggeredMotionProps): any;
+  export function AnimatedText(props: AnimatedTextProps): any;
+  export function TypeWriter(props: TypeWriterProps): any;
+  export function AnimatedCounter(props: AnimatedCounterProps): any;
+  export function GradientTransition(props: GradientTransitionProps): any;
 
   type Dim = number | string;
   export function translate(x: Dim, y: Dim): string;

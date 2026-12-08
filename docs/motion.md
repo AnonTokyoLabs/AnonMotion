@@ -114,6 +114,19 @@ const celFrame = stepFrame(f.index, 3); // holds each drawing for 3 frames
 transform pipelines. On native UI elements, prefer direct style props
 (`translate`, `scale`, `rotate`, `rotateX`, `rotateY`, `perspective`).
 
+### Declarative frame-driven components
+
+`@anonmotion/animation` (and the umbrella `anonmotion` module) also exports
+stateless, parallel-safe motion building blocks built directly on `useFrame()`
+and `interpolate`:
+
+- **`useMotionTiming(options)`**: computes `{ frame, progress, eased, startFrame, endFrame, duration, started, finished }` for staggered or delayed timelines (`frames`, `delay`, `duration`, `stagger`, `staggerDirection: "forward" | "reverse" | "center" | "random"`, `easing`).
+- **`<StaggeredMotion transition={...}>`**: animates keyframe arrays (`x`, `y`, `z`, `scale`, `rotate`, `rotateX`, `rotateY`, `opacity`, `blur`, `color`, `backgroundColor`) on a wrapper or staggers across direct children when `stagger > 0`.
+- **`<AnimatedText transition={{ split, splitStagger, cycle, ... }}>`**: splits text by `"none"`, `"character"`, `"word"`, or `"line"` and animates each unit, with optional string cycling (`cycle: { texts, itemDuration }`).
+- **`<TypeWriter text={...} />`**: deterministic typewriter with multi-string cycling, blinking cursor, variable typing cadence (`variance`), and seeded typo-correction simulation (`errorRate`, `errorCorrectDelay`, `seed`).
+- **`<AnimatedCounter values={[0, 1280]} />`**: interpolates numeric keyframes with `toFixed`, thousands `separator`, custom `format`, `prefix`, and `postfix`.
+- **`<GradientTransition gradients={[...]} />`**: GPU-accelerated multi-stop linear, radial, and conic gradient morphing in Oklab space (rendered lazily via `<Canvas>` so Pass-1 audio pruning skips it).
+
 ## Layer 2: Declarative transitions
 
 ### Scene transitions (`<TransitionSeries>`)

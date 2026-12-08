@@ -142,3 +142,48 @@ func TestRandomHelpers(t *testing.T) {
 		t.Fatalf("unexpected image size: %v", img.Bounds())
 	}
 }
+
+func TestMotionComponents(t *testing.T) {
+	entry := testdataPath("stdlib", "motion_components.tsx")
+	eng, err := LoadFile(entry, Options{})
+	if err != nil {
+		t.Fatalf("LoadFile(%s): %v", entry, err)
+	}
+	img0, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=0): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 0: %v", jsErr)
+	}
+	img15, err := render.Still(eng.Composition(), 15, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=15): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 15: %v", jsErr)
+	}
+	img30, err := render.Still(eng.Composition(), 30, render.Options{Renderer: render.CPU})
+	if err != nil {
+		t.Fatalf("render.Still(frame=30): %v", err)
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		t.Fatalf("JS runtime error on frame 30: %v", jsErr)
+	}
+
+	// Verify GradientTransition actually morphed background from blue (#1d4ed8) at frame 0
+	// (angle=0 is bottom-to-top in CSS/MyGo) toward warm orange (#f97316, angle=90 left-to-right)
+	// at frame 30 on bottom-left pixel (4, 315).
+	c0 := img0.RGBAAt(4, 315)
+	c15 := img15.RGBAAt(4, 315)
+	c30 := img30.RGBAAt(4, 315)
+	if !(c0.B > c0.R+80) {
+		t.Fatalf("frame 0 bottom-left expected blue-dominant gradient, got %v", c0)
+	}
+	if !(c30.R > c30.B+120) {
+		t.Fatalf("frame 30 bottom-left expected warm orange gradient, got %v", c30)
+	}
+	if c15 == c0 || c15 == c30 {
+		t.Fatalf("frame 15 gradient did not interpolate smoothly: c0=%v c15=%v c30=%v", c0, c15, c30)
+	}
+}
