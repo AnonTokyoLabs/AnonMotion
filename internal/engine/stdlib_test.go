@@ -26,3 +26,61 @@ func TestStdlibModularImports(t *testing.T) {
 		}
 	}
 }
+
+func TestVideoConfigViewport(t *testing.T) {
+	entry := testdataPath("stdlib", "viewport_rect.tsx")
+
+	t.Run("LandscapeScale1", func(t *testing.T) {
+		eng, err := LoadFile(entry, Options{CompositionID: "landscape"})
+		if err != nil {
+			t.Fatalf("LoadFile(%s): %v", entry, err)
+		}
+		img, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU})
+		if err != nil {
+			t.Fatalf("render.Still: %v", err)
+		}
+		if jsErr := eng.Err(); jsErr != nil {
+			t.Fatalf("JS runtime error: %v", jsErr)
+		}
+		if img.Bounds().Dx() != 640 || img.Bounds().Dy() != 360 {
+			t.Fatalf("unexpected image size: %v", img.Bounds())
+		}
+		// Centered green box (#22c55e => 34,197,94) at (320, 180)
+		center := img.RGBAAt(320, 180)
+		if center.R > 45 || center.G < 185 || center.B > 105 {
+			t.Fatalf("expected green box at center (320,180), got %v", center)
+		}
+		// Background (#102030 => 16,32,48) at corner (10, 10)
+		corner := img.RGBAAt(10, 10)
+		if corner.R > 25 || corner.G > 42 || corner.B < 38 {
+			t.Fatalf("expected background at (10,10), got %v", corner)
+		}
+	})
+
+	t.Run("PortraitScale2", func(t *testing.T) {
+		eng, err := LoadFile(entry, Options{CompositionID: "portrait-scaled"})
+		if err != nil {
+			t.Fatalf("LoadFile(%s): %v", entry, err)
+		}
+		img, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU})
+		if err != nil {
+			t.Fatalf("render.Still: %v", err)
+		}
+		if jsErr := eng.Err(); jsErr != nil {
+			t.Fatalf("JS runtime error: %v", jsErr)
+		}
+		if img.Bounds().Dx() != 240 || img.Bounds().Dy() != 400 {
+			t.Fatalf("unexpected image size: %v", img.Bounds())
+		}
+		// Centered rose box (#f43f5e => 244,63,94) at physical center (120, 200)
+		center := img.RGBAAt(120, 200)
+		if center.R < 230 || center.G > 80 || center.B < 80 {
+			t.Fatalf("expected rose box at physical center (120,200), got %v", center)
+		}
+		// Outside the centered box (physical [100..140, 180..220]) at (10, 10) should be background (#0f172a)
+		corner := img.RGBAAt(10, 10)
+		if corner.R > 25 || corner.G > 35 || corner.B > 55 {
+			t.Fatalf("expected dark background at (10,10), got %v", corner)
+		}
+	})
+}

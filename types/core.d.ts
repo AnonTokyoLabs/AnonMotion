@@ -5,7 +5,24 @@ declare module "@anonmotion/core" {
   type FC<P = BaseElementProps> = (props: P) => any;
 
   export interface FrameInfo { index: number; exact: number; count: number; fps: number; seconds: number; progress: number; timeMs: number; }
-  export interface VideoConfig { id: string; width: number; height: number; fps: number; durationInFrames: number; scale: number; }
+  export interface ViewportRect {
+    readonly width: number;
+    readonly height: number;
+    readonly x: number;
+    readonly y: number;
+    readonly left: number;
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly cx: number;
+    readonly cy: number;
+    readonly vw: number;
+    readonly vh: number;
+    readonly vmin: number;
+    readonly vmax: number;
+    readonly aspectRatio: number;
+  }
+  export interface VideoConfig { id: string; width: number; height: number; fps: number; durationInFrames: number; scale: number; readonly viewport: ViewportRect; }
   export interface SoundHandle { readonly __amAsset: "sound"; readonly id: number; readonly sampleRate: number; readonly channelCount: number; readonly durationInSeconds: number; }
   export interface ImageHandle {
     readonly __amAsset: "image"; readonly id: number; readonly width: number; readonly height: number;

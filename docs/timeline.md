@@ -35,8 +35,19 @@ function Caption() {
 
 ### `VideoConfig` (`useVideoConfig()`)
 
-Returns `{ id, width, height, fps, durationInFrames, scale }` for the active
-composition.
+Returns `{ id, width, height, fps, durationInFrames, scale, viewport }` for the active
+composition, where `width` and `height` are physical output pixels and `viewport`
+(`ViewportRect`) provides responsive layout metrics in logical DIP coordinates
+(`width = cfg.width / scale`, `height = cfg.height / scale`):
+
+| `viewport` field | Type | Description |
+|---|---|---|
+| `width`, `height` | `number` | Logical viewport size in DIPs. |
+| `x`, `y`, `left`, `top`, `right`, `bottom` | `number` | Viewport bounds (`0`, `0`, `0`, `0`, `width`, `height`). |
+| `cx`, `cy` | `number` | Horizontal and vertical center (`width / 2`, `height / 2`). |
+| `vw`, `vh` | `number` | 1% of logical width and height (`width / 100`, `height / 100`). |
+| `vmin`, `vmax` | `number` | 1% of the smaller and larger logical dimension. |
+| `aspectRatio` | `number` | `width / height` (`0` when `height === 0`). |
 
 ## `<Sequence>`
 

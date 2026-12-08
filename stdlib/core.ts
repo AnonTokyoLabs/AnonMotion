@@ -37,8 +37,35 @@ export function useContext<T>(ctx: any): T {
 
 export const useFrame = () => globalThis.__am.useFrame();
 export const useCurrentFrame = (): number => globalThis.__am.useFrame().index;
-export const useVideoConfig = () => globalThis.__am.useVideoConfig();
-export const useCurrentScale = (): number => useVideoConfig().scale || 1;
+
+export function useVideoConfig() {
+  const cfg = globalThis.__am.useVideoConfig();
+  const scale = cfg.scale > 0 ? cfg.scale : 1;
+  const width = cfg.width / scale;
+  const height = cfg.height / scale;
+  const minDim = Math.min(width, height);
+  const maxDim = Math.max(width, height);
+  cfg.viewport = {
+    width,
+    height,
+    x: 0,
+    y: 0,
+    left: 0,
+    top: 0,
+    right: width,
+    bottom: height,
+    cx: width / 2,
+    cy: height / 2,
+    vw: width / 100,
+    vh: height / 100,
+    vmin: minDim / 100,
+    vmax: maxDim / 100,
+    aspectRatio: height > 0 ? width / height : 0,
+  };
+  return cfg;
+}
+
+export const useCurrentScale = (): number => globalThis.__am.useVideoConfig().scale || 1;
 export const useAssets = () => globalThis.__am.useAssets();
 export const getInputProps = () => globalThis.__am.getInputProps();
 export const getStaticFiles = (subDir?: string) => globalThis.__am.getStaticFiles(subDir);

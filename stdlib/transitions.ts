@@ -94,8 +94,8 @@ function flattenChildren(input: any): any[] {
 function TransitionSeriesRoot(props: { children?: any }) {
   const items = flattenChildren(props?.children);
   const frameInfo = useFrame(), cfg = useVideoConfig();
-  const fps = frameInfo.fps || cfg.fps || 30, dipScale = cfg.scale > 0 ? cfg.scale : 1;
-  const dims = { width: cfg.width / dipScale, height: cfg.height / dipScale };
+  const fps = frameInfo.fps || cfg.fps || 30;
+  const dims = cfg.viewport;
   const seqs: any[] = [], overlays: any[] = [];
   let cursor = 0;
 
