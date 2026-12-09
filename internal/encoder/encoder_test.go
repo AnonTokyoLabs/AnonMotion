@@ -1,7 +1,8 @@
-package engine
+package encoder
 
 import (
 	"os/exec"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/plugins/render"
@@ -50,12 +51,40 @@ func TestRewriteFFmpegVideoArgs(t *testing.T) {
 		"-c:v", "h264_nvenc", "-preset", "p4", "-pix_fmt", "yuv420p", "-rc", "vbr", "-cq", "19", "-b:v", "0",
 		"-movflags", "+faststart", "-color_primaries", "bt709", "out.mp4",
 	}
-	if len(got) != len(want) {
-		t.Fatalf("len mismatch: got %v, want %v", got, want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("mismatch:\ngot:  %v\nwant: %v", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("arg[%d]: got %q, want %q (full: %v)", i, got[i], want[i], got)
-		}
+}
+
+func TestRewriteFFmpegVideoArgsNV12VAAPI(t *testing.T) {
+	in := []string{
+		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "nv12", "-i", "pipe:0",
+		"-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-crf", "18",
+		"-movflags", "+faststart", "out.mp4",
+	}
+	vaapi := []string{"-vf", "hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv", "-c:v", "h264_vaapi", "-qp", "21"}
+	got := stripFFmpegFaststart(rewriteFFmpegVideoArgs(in, vaapi))
+	want := []string{
+		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "nv12", "-i", "pipe:0",
+		"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-qp", "21",
+		"out.mp4",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("mismatch:\ngot:  %v\nwant: %v", got, want)
+	}
+}
+
+func TestChooseEncWorkers(t *testing.T) {
+	if got := chooseEncWorkers(0, 1000, 48); got != 1 {
+		t.Fatalf("default: got %d, want 1", got)
+	}
+	if got := chooseEncWorkers(1, 1000, 48); got != 1 {
+		t.Fatalf("explicit 1: got %d, want 1", got)
+	}
+	if got := chooseEncWorkers(3, 1000, 48); got != 3 {
+		t.Fatalf("explicit 3: got %d, want 3", got)
+	}
+	if got := chooseEncWorkers(4, 60, 48); got != 1 {
+		t.Fatalf("short range: got %d, want 1", got)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	amencoder "github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 	"github.com/egoist/mygo/plugins/render"
 	s "github.com/egoist/mygo/style"
@@ -110,7 +111,7 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	report.FFprobe = probeBinary(ctx, "ffprobe")
 
 	if runtime.GOOS == "linux" {
-		report.VAAPIDevice = findVAAPIDevice()
+		report.VAAPIDevice = amencoder.FindVAAPIDevice()
 	}
 
 	if report.FFmpeg.Found && !opts.SkipEncoderProbe {
@@ -229,56 +230,18 @@ func probeBinary(ctx context.Context, name string) BinaryStatus {
 }
 
 func probeCodecEncoders(ffmpegPath string, codec render.Codec) (selected string, statuses []EncoderStatus) {
-	isHEVC := codec == render.HEVC
-	codecLabel := "h264"
-	if isHEVC {
-		codecLabel = "hevc"
-	}
-	selected, _, _, _ = probeHWEncoderFull(ffmpegPath, codec, "auto", "", 0, false, "bgra")
-
-	for _, enc := range hwCandidates(isHEVC, "auto") {
-		var ok bool
-		var note string
-		if strings.HasSuffix(enc, "_vaapi") {
-			dev := findVAAPIDevice()
-			if dev == "" {
-				note = "no /dev/dri/renderD* device"
-			} else {
-				_, ok = probeVAAPIEncoder(ffmpegPath, enc, dev, "bgra")
-				note = dev
-			}
-		} else {
-			ok = probeEncoderAvailable(ffmpegPath, enc)
-			if !ok && !ffmpegEncoderListed(ffmpegPath, enc) {
-				note = "not built into ffmpeg"
-			}
+	selected, raw := amencoder.ProbeCodecEncoders(ffmpegPath, codec)
+	statuses = make([]EncoderStatus, len(raw))
+	for i, st := range raw {
+		statuses[i] = EncoderStatus{
+			Codec:     st.Codec,
+			Name:      st.Name,
+			Kind:      st.Kind,
+			Available: st.Available,
+			Selected:  st.Selected,
+			Note:      st.Note,
 		}
-		statuses = append(statuses, EncoderStatus{
-			Codec:     codecLabel,
-			Name:      enc,
-			Kind:      "hw",
-			Available: ok,
-			Selected:  ok && enc == selected,
-			Note:      note,
-		})
 	}
-
-	swName := "libx264"
-	if isHEVC {
-		swName = "libx265"
-	}
-	swOK := ffmpegEncoderListed(ffmpegPath, swName)
-	if !isHEVC && !swOK && ffmpegEncoderListed(ffmpegPath, "libopenh264") {
-		swName = "libopenh264"
-		swOK = true
-	}
-	statuses = append(statuses, EncoderStatus{
-		Codec:     codecLabel,
-		Name:      swName,
-		Kind:      "sw",
-		Available: swOK,
-		Selected:  swOK && swName == selected,
-	})
 	return selected, statuses
 }
 
@@ -623,7 +586,7 @@ func DefaultBenchmarkCases() []BenchmarkCase {
 		{Renderer: render.Auto, Encoder: "frames", Codec: render.H264, Workers: 0},
 		{Renderer: render.Auto, Encoder: "system", Codec: render.H264, Workers: 0},
 	}
-	if _, err := resolveFFmpegBin(""); err == nil {
+	if _, err := amencoder.ResolveFFmpegBin(""); err == nil {
 		cases = append(cases, BenchmarkCase{Renderer: render.Auto, Encoder: "ffmpeg", Codec: render.H264, Workers: 0})
 	}
 	return cases

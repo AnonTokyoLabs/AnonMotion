@@ -8,7 +8,8 @@ This file documents the repository layout, build/test commands, and engineering 
 AnonMotion/
 ├── cmd/anonmotion/           # CLI entrypoint (render, still, preview, list, stdlib, init, doctor, benchmark, clean)
 ├── internal/
-│   ├── engine/               # Core TSX/TS VM engine, loader, mount, prefetch, encoder, tests
+│   ├── encoder/              # Hardware/software FFmpeg video/GIF/WebP/WAV/MP3 encoding, proxy, chunked pipeline
+│   ├── engine/               # Core TSX/TS VM engine, loader, mount, prefetch, tests
 │   │   ├── audio/            # Pure-Go PCM, WAV writer, Radix-2 FFT spectrum & waveform DSP
 │   │   ├── canvas/           # GPU Canvas/Canvas2D shaders (tri, stroke ribbon, text stroke, SVG path, font metrics)
 │   │   ├── media/            # Pure-Go GIF/WebP decoder, streaming FFmpeg video frames, HTTP remote cache

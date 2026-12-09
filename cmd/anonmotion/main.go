@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/studio"
@@ -22,7 +23,7 @@ import (
 )
 
 func main() {
-	if engine.InitFFmpegProxy() {
+	if encoder.InitFFmpegProxy() {
 		return
 	}
 	log.SetFlags(0)
@@ -90,6 +91,7 @@ Render flags:
   -codec NAME     h264, hevc, prores, prores4444, vp9
   -renderer NAME  auto, gpu, cpu (default "auto")
   -workers N      Parallel frame workers (0 = auto)
+  -enc-workers N  Concurrent video encoder sessions (default 1; >1 enables chunked encoding)
   -ffmpeg         Encode using async ffmpeg pipeline instead of system encoder
   -hwenc MODE     Hardware encoder for -ffmpeg: auto, nvenc, qsv, vaapi, amf, videotoolbox, none (default "auto")
   -preset NAME    Software x264/x265 preset for -ffmpeg (default "fast")
@@ -197,6 +199,7 @@ func runRender(args []string) error {
 	codec := fs.String("codec", "", "video codec: h264, hevc, prores, prores4444, vp9")
 	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
 	workers := fs.Int("workers", 0, "parallel workers (0 = auto)")
+	encWorkers := fs.Int("enc-workers", 1, "concurrent video encoder sessions (>1 enables chunked encoding)")
 	useFFmpeg := fs.Bool("ffmpeg", false, "encode using async ffmpeg pipeline")
 	hwenc := fs.String("hwenc", "auto", "hardware encoder when using -ffmpeg: auto, nvenc, qsv, vaapi, amf, videotoolbox, none")
 	preset := fs.String("preset", "", "software x264/x265 preset when using -ffmpeg (default fast)")
@@ -261,8 +264,8 @@ func runRender(args []string) error {
 	if strings.Contains(*out, "%") {
 		err = render.Images(context.Background(), comp, *out, ro)
 	} else {
-		err = eng.RenderVideoWithOptions(context.Background(), *out, engine.VideoEncodeOptions{
-			Options: ro, HWEncoder: *hwenc, Preset: *preset, SelectedEncoder: &selectedEnc,
+		err = eng.RenderVideoWithOptions(context.Background(), *out, encoder.Options{
+			Options: ro, EncWorkers: *encWorkers, HWEncoder: *hwenc, Preset: *preset, SelectedEncoder: &selectedEnc,
 		})
 	}
 	fmt.Println()

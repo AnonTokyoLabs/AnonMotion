@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -381,35 +379,6 @@ func (e *Engine) Composition() render.Composition {
 			})
 		},
 	}
-}
-
-func (e *Engine) RenderVideo(ctx context.Context, path string, opts render.Options) error {
-	return e.RenderVideoWithOptions(ctx, path, VideoEncodeOptions{Options: opts, HWEncoder: "auto"})
-}
-
-// RenderVideoWithOptions renders the composition to a video/animated-image/audio file.
-func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts VideoEncodeOptions) error {
-	switch ext := strings.ToLower(filepath.Ext(path)); ext {
-	case ".gif", ".webp":
-		return e.renderAnimatedImage(ctx, path, ext[1:], opts)
-	case ".wav", ".mp3":
-		return e.renderAudioOnly(ctx, path, ext[1:], opts)
-	}
-	e.assets.WarmVideos()
-	if opts.Encoder == render.FFmpeg {
-		return e.renderVideoFastFFmpeg(ctx, path, opts)
-	}
-	if handled, err := e.tryRenderVideoChunkedSystem(ctx, path, opts); handled {
-		return err
-	}
-	from, to := e.clampFrameRange(opts.From, opts.To)
-	videoOpts := opts.Options
-	if e.spec.MotionBlur.Samples <= 1 {
-		videoOpts.Workers = 1
-	}
-	return e.withVideoPass(ctx, from, to, opts.Workers, true, func() error {
-		return render.Video(ctx, e.Composition(), path, videoOpts)
-	})
 }
 
 func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAudioPass bool, fn func() error) error {
