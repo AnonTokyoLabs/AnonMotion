@@ -164,7 +164,7 @@ export function lightLeak(opts?: any): EffectDescriptor | null {
   const seed = opts?.seed ?? 1;
   const hueShift = opts?.hueShift ?? 0;
   const intensity = opts?.intensity ?? 0.85;
-  return shader.color((pos, c, ctx) => {
+  const desc = shader.color((pos, c, ctx) => {
     const uv = pos.div(max(ctx.size, 1.0));
     const t0 = time * 0.65 + seed * 3.17;
     const p1 = vec2(0.18 + 0.28 * sin(t0 * 0.9), 0.35 + 0.25 * cos(t0 * 0.7));
@@ -182,4 +182,8 @@ export function lightLeak(opts?: any): EffectDescriptor | null {
     const outRgb = clamp(vec3(1.0).sub(invSrc.mul(invLeak)).add(leakCol.mul(flare * 0.18)), 0.0, 1.0);
     return fxPremul(outRgb, max(c.a, clamp(flare * intensity * 0.5, 0.0, 1.0)));
   });
+  if (desc && desc.__amEffect) {
+    (desc as any).__amLightLeak = { time, seed, hueShift, intensity };
+  }
+  return desc;
 }

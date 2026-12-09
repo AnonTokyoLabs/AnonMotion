@@ -111,14 +111,21 @@ func isInvisibleStatic(r *engine.Realm, propsObj *engine.Object) bool {
 }
 
 type siblingStack struct {
-	band       int
-	sawAbs     bool
-	sawFill    bool
-	layerStage bool
+	band         int
+	sawAbs       bool
+	sawFill      bool
+	layerStage   bool
+	fullViewport bool
 }
 
 func (vm *workerVM) withChildStack(layerStage bool, fn func()) {
 	vm.stacks.Push(siblingStack{layerStage: layerStage})
+	defer vm.stacks.Pop()
+	fn()
+}
+
+func (vm *workerVM) withViewportStack(layerStage, fullViewport bool, fn func()) {
+	vm.stacks.Push(siblingStack{layerStage: layerStage, fullViewport: fullViewport})
 	defer vm.stacks.Pop()
 	fn()
 }
@@ -886,6 +893,10 @@ func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premount
 	}
 
 	var childErr error
+	parentFull := false
+	if st := vm.stacks.Top(); st != nil {
+		parentFull = st.fullViewport
+	}
 	// Always mount the Layer even while inactive to preserve sibling identity
 	// and Enter/Exit transitions (matching render.Frame.Sequence).
 	el := render.Layer()
@@ -895,7 +906,7 @@ func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premount
 	vm.assignSiblingZ(el, 0, false, true)
 	el.Children(func() {
 		if mounted {
-			vm.withChildStack(true, func() {
+			vm.withViewportStack(true, parentFull, func() {
 				childErr = mountChildren()
 			})
 		}
@@ -1034,6 +1045,11 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 		return err
 	}
 	isStage := !hasExplicitFlexLayoutProps(r, propsObj)
+	parentFull := false
+	if st := vm.stacks.Top(); st != nil {
+		parentFull = st.fullViewport
+	}
+	isFullViewport := parentFull && canHoistRootLayerEffects(r, propsObj)
 	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
 	if canHoistRoot && vm.rootShells != nil && len(effectsChain) > 0 && len(effectsChain) <= maxRetainedRootEffects && canHoistRootLayerEffects(r, propsObj) {
 		vm.rootShells.apply(effectsChain)
@@ -1046,12 +1062,21 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 		var childErr error
 		el.Children(func() {
 			vm.withTextStyle(childTextStyle, func() {
-				vm.withChildStack(isStage, func() {
+				vm.withViewportStack(isStage, isFullViewport, func() {
 					childErr = vm.mountValue(childrenVal)
 				})
 			})
 		})
 		return childErr
+	}
+	if isFullViewport && len(effectsChain) > 0 {
+		for k, fx := range effectsChain {
+			if fx != nil {
+				if m := fx.EffectMargin(); m.X > 0 || m.Y > 0 {
+					effectsChain[k] = zeroMarginEffect{inner: fx}
+				}
+			}
+		}
 	}
 	var mountLayered func(idx int) error
 	mountLayered = func(idx int) error {
@@ -1067,7 +1092,7 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 			var childErr error
 			el.Children(func() {
 				vm.withTextStyle(childTextStyle, func() {
-					vm.withChildStack(isStage, func() {
+					vm.withViewportStack(isStage, isFullViewport, func() {
 						childErr = vm.mountValue(childrenVal)
 					})
 				})
@@ -1090,7 +1115,7 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 			var childErr error
 			el.Children(func() {
 				vm.withTextStyle(childTextStyle, func() {
-					vm.withChildStack(isStage, func() {
+					vm.withViewportStack(isStage, isFullViewport, func() {
 						childErr = vm.mountValue(childrenVal)
 					})
 				})

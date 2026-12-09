@@ -29,6 +29,11 @@ function fxBrightTap(src: any, pos: Vec2, th: Float, hi: Float): Vec3 {
   return rgb.mul(smoothstep(th, hi, fxLuma(rgb)));
 }
 
+const OUTLINE_DIRS_8 = Array.from({ length: 8 }, (_, i) => {
+  const a = (i * Math.PI) / 4;
+  return vec2(Math.cos(a), Math.sin(a));
+});
+
 const OUTLINE_DIRS = Array.from({ length: 12 }, (_, i) => {
   const a = (i * Math.PI) / 6;
   return vec2(Math.cos(a), Math.sin(a));
@@ -176,7 +181,7 @@ export function glow(opts?: any): EffectDescriptor | null {
   const threshold = opts?.threshold ?? 0.35;
   const color = parseColorRGB(opts?.color, [1, 1, 1]);
   const useTint = opts?.color ? 1 : 0;
-  return shader.layer((pos, layer) => {
+  const desc = shader.layer((pos, layer) => {
     const base = layer.sample(pos);
     if (intensity <= 0.001) return base;
     const hi = min(threshold + 0.35, 1.0);
@@ -202,18 +207,23 @@ export function glow(opts?: any): EffectDescriptor | null {
     if (useTint > 0.5) g = color.mul(fxLuma(g) * 1.4);
     return vec4(clamp(base.rgb.add(g), 0.0, 1.0), max(base.a, clamp(fxLuma(g), 0.0, 1.0)));
   }).padding(radius);
+  if (desc && desc.__amEffect) {
+    (desc as any).__amGlow = { radius, intensity, threshold, color: color.v, useTint };
+  }
+  return desc;
 }
 
 export function outline(opts?: any): EffectDescriptor | null {
   if (opts?.enabled === false) return null;
   const w = Math.max(1, opts?.width ?? 4);
   const color = parseColorRGBA(opts?.color, [1, 1, 1, 1]);
+  const dirs = w <= 5 ? OUTLINE_DIRS_8 : OUTLINE_DIRS;
   return shader.layer((pos, layer) => {
     const src = layer.sample(pos);
     if (src.a >= 0.996) return src;
     let maxA = src.a;
-    for (let i = 0; i < OUTLINE_DIRS.length; i++) {
-      maxA = max(maxA, layer.sample(pos.add(OUTLINE_DIRS[i].mul(w))).a);
+    for (let i = 0; i < dirs.length; i++) {
+      maxA = max(maxA, layer.sample(pos.add(dirs[i].mul(w))).a);
     }
     const ring = clamp(maxA - src.a, 0.0, 1.0) * color.a;
     return src.add(vec4(color.rgb.mul(ring), ring).mul(1.0 - src.a));

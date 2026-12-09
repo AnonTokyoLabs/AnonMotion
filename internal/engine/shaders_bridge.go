@@ -795,6 +795,12 @@ func applyEffectProp(vm *workerVM, el ui.Element, ev engine.Value) error {
 	if ev.IsNullish() || ev.IsFalse() {
 		return nil
 	}
+	if gp, ok := extractGlowParams(vm.rt.Realm(), ev); ok {
+		if fx, has, err := buildGlowUIEffect(vm, ev, gp, nil, nil); err == nil && has {
+			el.Effect(fx)
+			return nil
+		}
+	}
 	if cd, ok := vm.resolveShaderDesc(ev); ok {
 		if fx, has, err := buildUIEffectFromDesc(vm, cd); err != nil || !has {
 			return err
@@ -993,6 +999,11 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.ElementEffe
 		if v.IsNullish() || v.IsFalse() {
 			return nil, false, nil
 		}
+		if gp, ok := extractGlowParams(r, v); ok {
+			if fx, has, err := buildGlowUIEffect(vm, v, gp, nil, nil); err == nil && has {
+				return fx, true, nil
+			}
+		}
 		if cd, ok := vm.resolveShaderDesc(v); ok {
 			return buildUIEffectFromDesc(vm, cd)
 		}
@@ -1054,9 +1065,47 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]ui.ElementEffe
 		return nil
 	}
 
-	for _, item := range itemVals {
+	for i := 0; i < len(itemVals); i++ {
+		item := itemVals[i]
 		if item.IsNullish() || item.IsFalse() {
 			continue
+		}
+		if gp, isGlow := extractGlowParams(r, item); isGlow {
+			if err := flushPending(); err != nil {
+				return nil, err
+			}
+			var trailing []rawEffectStage
+			var singleLeak *lightLeakParams
+			endIdx := i
+			for j := i + 1; j < len(itemVals); j++ {
+				nxt := itemVals[j]
+				if nxt.IsNullish() || nxt.IsFalse() {
+					endIdx = j
+					continue
+				}
+				if _, nxtGlow := extractGlowParams(r, nxt); nxtGlow {
+					break
+				}
+				st, fusible := parseRawEffectStageVal(vm, nxt)
+				if !fusible || st.kind != amshader.EffectKindColor {
+					break
+				}
+				if len(trailing) == 0 {
+					if lp, isLL := extractLightLeakParams(r, nxt); isLL {
+						lpCopy := lp
+						singleLeak = &lpCopy
+					}
+				} else {
+					singleLeak = nil
+				}
+				trailing = append(trailing, st)
+				endIdx = j
+			}
+			if fx, has, err := buildGlowUIEffect(vm, item, gp, trailing, singleLeak); err == nil && has {
+				out = append(out, fx)
+				i = endIdx
+				continue
+			}
 		}
 		st, fusible := parseRawEffectStageVal(vm, item)
 		if !fusible {

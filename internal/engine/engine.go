@@ -304,10 +304,29 @@ func (s *rootEffectShells) clear() {
 	s.active = 0
 }
 
+// zeroMarginEffect wraps a root-level ui.ElementEffect to clamp its offscreen
+// margin to (0, 0). Pixels beyond the composition's viewport are clipped by
+// the output frame anyway, so avoiding margin expansion eliminates unnecessary
+// overscan offscreen surfaces (e.g. 1984x1152 instead of 1920x1080).
+type zeroMarginEffect struct {
+	inner ui.ElementEffect
+}
+
+func (z zeroMarginEffect) EffectMargin() ui.Point { return ui.Point{} }
+func (z zeroMarginEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	z.inner.PaintEffect(p, box, content, inset)
+}
+
 func (s *rootEffectShells) apply(chain []ui.ElementEffect) {
 	n := len(chain)
 	for k := 0; k < n; k++ {
-		s.layers[maxRetainedRootEffects-1-k].Effect(chain[k])
+		fx := chain[k]
+		if fx != nil {
+			if m := fx.EffectMargin(); m.X > 0 || m.Y > 0 {
+				fx = zeroMarginEffect{inner: fx}
+			}
+		}
+		s.layers[maxRetainedRootEffects-1-k].Effect(fx)
 	}
 	for k := n; k < s.active; k++ {
 		s.layers[maxRetainedRootEffects-1-k].Effect(nil)
@@ -874,7 +893,7 @@ func (vm *workerVM) render(f render.Frame) error {
 	vm.frameStack.Reset()
 	vm.frameStack.Push(f)
 	vm.stacks.Reset()
-	vm.stacks.Push(siblingStack{layerStage: true})
+	vm.stacks.Push(siblingStack{layerStage: true, fullViewport: true})
 	vm.textStyles.Reset()
 	vm.contextStack.Reset()
 	vm.canUseRootShells = vm.rootShells != nil && !vm.audioOnly && vm.precompOut == nil
