@@ -387,6 +387,192 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
 }
 
+func quadRotBounds(p0, p1, p2, p3 [2]float32, c, s float32) (rp0, rp1, rp2, rp3 [2]float32, minX, minY, maxX, maxY, area float32) {
+	if c == 1 && s == 0 {
+		rp0, rp1, rp2, rp3 = p0, p1, p2, p3
+	} else {
+		rp0, rp1, rp2, rp3 = rotPt(p0, c, s), rotPt(p1, c, s), rotPt(p2, c, s), rotPt(p3, c, s)
+	}
+	minX = float32(math.Floor(float64(min(rp0[0], rp1[0], rp2[0], rp3[0])) - 1.5))
+	minY = float32(math.Floor(float64(min(rp0[1], rp1[1], rp2[1], rp3[1])) - 1.5))
+	maxX = float32(math.Ceil(float64(max(rp0[0], rp1[0], rp2[0], rp3[0])) + 1.5))
+	maxY = float32(math.Ceil(float64(max(rp0[1], rp1[1], rp2[1], rp3[1])) + 1.5))
+	area = (maxX - minX) * (maxY - minY)
+	return
+}
+
+// addStrokeQuad emits a parallel-sided stroke segment (l0, r0, r1, l1) as a
+// single GPU instance (instead of 2 triangles), eliminating 2x overlapping
+// bounding-box overdraw and optionally rendering analytic round caps directly
+// in the fragment shader without extra cap fan triangles.
+func (b *TriBatch) addStrokeQuad(p0, l0, r0, r1, l1 [2]float32, dx, dy, nx, ny, hw float32, startExt, endExt, startRound, endRound bool, style triStyle) bool {
+	lLen := (l1[0]-l0[0])*dx + (l1[1]-l0[1])*dy
+	rLen := (r1[0]-r0[0])*dx + (r1[1]-r0[1])*dy
+	if hw <= 0 || lLen <= 1e-4 || rLen <= 1e-4 {
+		b.addTriangle(l0, r0, r1, startExt, true, false, style)
+		b.addTriangle(l0, r1, l1, false, endExt, true, style)
+		return false
+	}
+	// Bounding box corners extend by hw past round cap centers so the full
+	// analytic semicircle is covered, while the cap planes stay at l0/r0/r1/l1.
+	bl0c, br0c, br1c, bl1c := l0, r0, r1, l1
+	extraLen := float32(0)
+	if startRound {
+		bl0c = [2]float32{l0[0] - dx*hw, l0[1] - dy*hw}
+		br0c = [2]float32{r0[0] - dx*hw, r0[1] - dy*hw}
+		extraLen += hw
+	}
+	if endRound {
+		bl1c = [2]float32{l1[0] + dx*hw, l1[1] + dy*hw}
+		br1c = [2]float32{r1[0] + dx*hw, r1[1] + dy*hw}
+		extraLen += hw
+	}
+	quadArea := (lLen + rLen + 2*extraLen) * hw
+	_, _, _, _, minX, minY, maxX, maxY, aabbArea := quadRotBounds(bl0c, br0c, br1c, bl1c, 1, 0)
+	if maxX <= minX || maxY <= minY {
+		return true
+	}
+	useCos, useSin := float32(1), float32(0)
+
+	if aabbArea <= 256 {
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				_, _, _, _, minX, minY, maxX, maxY, _ = quadRotBounds(bl0c, br0c, br1c, bl1c, last.cos, last.sin)
+				useCos, useSin = last.cos, last.sin
+			}
+		}
+	} else if aabbArea > quadArea*1.8 {
+		chosen := false
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				_, _, _, _, tMinX, tMinY, tMaxX, tMaxY, tArea := quadRotBounds(bl0c, br0c, br1c, bl1c, last.cos, last.sin)
+				if tArea < aabbArea*0.85 && (tArea <= quadArea*2.6 || tArea <= 1600) {
+					minX, minY, maxX, maxY = tMinX, tMinY, tMaxX, tMaxY
+					useCos, useSin = last.cos, last.sin
+					chosen = true
+				}
+			}
+		}
+		if !chosen {
+			ux, uy := dx, dy
+			if ux < 0 {
+				ux, uy = -ux, -uy
+			}
+			if uy < 0 {
+				ux, uy = -uy, ux
+			}
+			bk := nearestOBBBucket(uy)
+			_, _, _, _, bMinX, bMinY, bMaxX, bMaxY, bArea := quadRotBounds(bl0c, br0c, br1c, bl1c, bk[0], bk[1])
+			if bArea > 2500 && bArea > quadArea*2.8 {
+				_, _, _, _, eMinX, eMinY, eMaxX, eMaxY, eArea := quadRotBounds(bl0c, br0c, br1c, bl1c, ux, uy)
+				if eArea < aabbArea*0.85 && eArea < bArea*0.85 {
+					minX, minY, maxX, maxY = eMinX, eMinY, eMaxX, eMaxY
+					useCos, useSin = ux, uy
+					chosen = true
+				}
+			}
+			if !chosen && (bk[0] != 1 || bk[1] != 0) && bArea < aabbArea*0.85 {
+				minX, minY, maxX, maxY = bMinX, bMinY, bMaxX, bMaxY
+				useCos, useSin = bk[0], bk[1]
+			}
+		}
+	}
+
+	if maxX <= minX || maxY <= minY {
+		return true
+	}
+	rp0, rn := p0, [2]float32{nx, ny}
+	rl0, rr0, rr1, rl1 := l0, r0, r1, l1
+	if useCos != 1 || useSin != 0 {
+		rp0 = rotPt(p0, useCos, useSin)
+		rn = rotPt(rn, useCos, useSin)
+		rl0 = rotPt(l0, useCos, useSin)
+		rr0 = rotPt(r0, useCos, useSin)
+		rr1 = rotPt(r1, useCos, useSin)
+		rl1 = rotPt(l1, useCos, useSin)
+	}
+	cCenter := -((rp0[0]-minX)*rn[0] + (rp0[1]-minY)*rn[1])
+	vl0 := [2]float32{rl0[0] - minX, rl0[1] - minY}
+	vr0 := [2]float32{rr0[0] - minX, rr0[1] - minY}
+	vr1 := [2]float32{rr1[0] - minX, rr1[1] - minY}
+	vl1 := [2]float32{rl1[0] - minX, rl1[1] - minY}
+	snx, sny, sc := edgePlane(vl0, vr0)
+	enx, eny, ec := edgePlane(vr1, vl1)
+	col := style.rgba
+	opaque := style.opaque
+
+	m1 := triEdgeMode(startExt, opaque, l0, r0)
+	if startRound {
+		m1 = 2.0
+	}
+	m2 := triEdgeMode(endExt, opaque, r1, l1)
+	if endRound {
+		m2 = 2.0
+	}
+
+	idx := len(b.Quads)
+	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.data = append(b.data,
+		rn[0], rn[1], cCenter,
+		snx, sny, sc,
+		enx, eny, ec,
+		col[0], col[1], col[2], col[3],
+		hw+2.0, m1, m2,
+	)
+	if n := len(b.runs); n > 0 {
+		last := &b.runs[n-1]
+		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
+			last.count++
+			return true
+		}
+	}
+	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+	return true
+}
+
+// addRoundDot emits a single-point round stroke cap as 1 analytic circle instance.
+func (b *TriBatch) addRoundDot(p [2]float32, hw float32, style triStyle) {
+	if hw <= 0 {
+		return
+	}
+	useCos, useSin := float32(1), float32(0)
+	rp := p
+	if n := len(b.runs); n > 0 {
+		last := b.runs[n-1]
+		if last.cos != 1 || last.sin != 0 {
+			useCos, useSin = last.cos, last.sin
+			rp = rotPt(p, useCos, useSin)
+		}
+	}
+	minX := float32(math.Floor(float64(rp[0]-hw) - 1.5))
+	minY := float32(math.Floor(float64(rp[1]-hw) - 1.5))
+	maxX := float32(math.Ceil(float64(rp[0]+hw) + 1.5))
+	maxY := float32(math.Ceil(float64(rp[1]+hw) + 1.5))
+	cx, cy := rp[0]-minX, rp[1]-minY
+	col := style.rgba
+
+	idx := len(b.Quads)
+	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	// d0 = pos.y - cy, d1 = pos.x - cx, d2 = -(pos.x - cx) => ax = -abs(pos.x - cx).
+	b.data = append(b.data,
+		0, 1, -cy,
+		1, 0, -cx,
+		-1, 0, cx,
+		col[0], col[1], col[2], col[3],
+		hw+2.0, 2.0, 2.0,
+	)
+	if n := len(b.runs); n > 0 {
+		last := &b.runs[n-1]
+		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
+			last.count++
+			return
+		}
+	}
+	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+}
+
 func (b *TriBatch) Draw(p *ui.Painter) {
 	if len(b.Quads) == 0 {
 		return

@@ -14,16 +14,43 @@ func edgeCovD(d float, mode float) float {
 }
 
 func Fragment(dst vec4, pos vec2) vec4 {
-	c0 := edgeCovD(instanceData(0)*pos.x+instanceData(1)*pos.y+instanceData(2), instanceData(13))
-	if c0 <= 0.0 {
-		return vec4(0.0)
+	m0 := instanceData(13)
+	d0 := instanceData(0)*pos.x + instanceData(1)*pos.y + instanceData(2)
+	var cov float
+	if m0 > 1.5 {
+		hw := m0 - 2.0
+		d1 := instanceData(3)*pos.x + instanceData(4)*pos.y + instanceData(5)
+		d2 := instanceData(6)*pos.x + instanceData(7)*pos.y + instanceData(8)
+		m1 := instanceData(14)
+		m2 := instanceData(15)
+		ax := 0.0
+		cov = 1.0
+		if m1 > 1.5 {
+			ax = min(ax, d1)
+		} else {
+			cov = min(cov, edgeCovD(d1, m1))
+		}
+		if m2 > 1.5 {
+			ax = min(ax, d2)
+		} else {
+			cov = min(cov, edgeCovD(d2, m2))
+		}
+		if cov <= 0.0 {
+			return vec4(0.0)
+		}
+		cov = min(cov, clamp(hw-length(vec2(ax, d0))+0.5, 0.0, 1.0))
+	} else {
+		c0 := edgeCovD(d0, m0)
+		if c0 <= 0.0 {
+			return vec4(0.0)
+		}
+		c1 := edgeCovD(instanceData(3)*pos.x+instanceData(4)*pos.y+instanceData(5), instanceData(14))
+		if c1 <= 0.0 {
+			return vec4(0.0)
+		}
+		c2 := edgeCovD(instanceData(6)*pos.x+instanceData(7)*pos.y+instanceData(8), instanceData(15))
+		cov = min(c0, min(c1, c2))
 	}
-	c1 := edgeCovD(instanceData(3)*pos.x+instanceData(4)*pos.y+instanceData(5), instanceData(14))
-	if c1 <= 0.0 {
-		return vec4(0.0)
-	}
-	c2 := edgeCovD(instanceData(6)*pos.x+instanceData(7)*pos.y+instanceData(8), instanceData(15))
-	cov := min(c0, min(c1, c2))
 	if cov <= 0.0 {
 		return vec4(0.0)
 	}

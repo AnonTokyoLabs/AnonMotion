@@ -123,8 +123,7 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 		if len(pts) == 1 {
 			p := pts[0]
 			if capCode == 1 {
-				st := [2]float32{p[0] + hw, p[1]}
-				emitArcFan(dst, p, p, st, st, hw, 0, 2*math.Pi, 8, 32, style)
+				dst.addRoundDot(p, hw, style)
 			} else if capCode == 2 {
 				tl, tr := [2]float32{p[0] - hw, p[1] - hw}, [2]float32{p[0] + hw, p[1] - hw}
 				br, bl := [2]float32{p[0] + hw, p[1] + hw}, [2]float32{p[0] - hw, p[1] + hw}
@@ -198,7 +197,10 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 			}
 			leftOut := cross < 0
 			anchor := p
-			if denom := 1.0 + dot; denom > 0.08 && float32(math.Abs(float64(cross)))*hw/denom <= 0.49*min(a.length, b.length) {
+			denom := 1.0 + dot
+			minLen := min(a.length, b.length)
+			miterShift := float32(math.Abs(float64(cross))) * hw / max(denom, 1e-6)
+			if denom > 0.08 && miterShift <= 0.49*minLen {
 				scale := hw / denom
 				sign := float32(1)
 				if leftOut {
@@ -211,6 +213,20 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 					a.l1, b.l0 = innerPt, innerPt
 				}
 				anchor = innerPt
+				if denom > 1.5 && miterShift <= 0.45*minLen {
+					invCos := float32(math.Sqrt(2.0 / float64(denom)))
+					mergeOuter := (joinCode == 0 && invCos <= miterLimit) || (joinCode != 0 && hw*(invCos-1.0) <= 0.15)
+					if mergeOuter {
+						mPt := [2]float32{p[0] - sign*(a.nx+b.nx)*scale, p[1] - sign*(a.ny+b.ny)*scale}
+						if leftOut {
+							a.l1, b.l0 = mPt, mPt
+						} else {
+							a.r1, b.r0 = mPt, mPt
+						}
+						joins[j].active = false
+						continue
+					}
+				}
 			}
 			outA, outB := a.r1, b.r0
 			nA, nB := [2]float32{-a.nx, -a.ny}, [2]float32{-b.nx, -b.ny}
@@ -221,12 +237,21 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 			joins[j] = strokeJoinData{active: true, anchor: anchor, outA: outA, outB: outB, center: p, nA: nA, nB: nB}
 		}
 
+		needStartCap, needEndCap := false, false
 		for i := range segs {
 			s := &segs[i]
 			startExt := !closed && i == 0 && capCode != 1
 			endExt := !closed && i == segCount-1 && capCode != 1
-			dst.addTriangle(s.l0, s.r0, s.r1, startExt, true, false, style)
-			dst.addTriangle(s.l0, s.r1, s.l1, false, endExt, true, style)
+			startRound := !closed && i == 0 && capCode == 1
+			endRound := !closed && i == segCount-1 && capCode == 1
+			if !dst.addStrokeQuad(s.p0, s.l0, s.r0, s.r1, s.l1, s.dx, s.dy, s.nx, s.ny, hw, startExt, endExt, startRound, endRound, style) {
+				if startRound {
+					needStartCap = true
+				}
+				if endRound {
+					needEndCap = true
+				}
+			}
 		}
 		for i := range joins {
 			jn := &joins[i]
@@ -234,9 +259,12 @@ func ExpandStrokePolysInto(dst *TriBatch, polys [][][2]float32, lw float32, capC
 				emitStrokeJoin(dst, jn.anchor, jn.center, jn.outA, jn.outB, jn.nA, jn.nB, hw, joinCode, miterLimit, style)
 			}
 		}
-		if !closed && capCode == 1 {
-			s0, sL := &segs[0], &segs[segCount-1]
+		if needStartCap {
+			s0 := &segs[0]
 			emitSemiCap(dst, s0.p0, s0.l0, s0.r0, -s0.dx, -s0.dy, hw, style)
+		}
+		if needEndCap {
+			sL := &segs[segCount-1]
 			emitSemiCap(dst, sL.p1, sL.r1, sL.l1, sL.dx, sL.dy, hw, style)
 		}
 	}
