@@ -1,6 +1,6 @@
-// Distort GPU Effects (@anonmotion/effects/distort) — 13 GPU Effects.
+// Distort GPU Effects (@anonmotion/effects/distort) — 15 GPU Effects.
 import {
-  shader, vec2, vec3, vec4, sin, cos, asin, atan2, abs, sqrt, floor, fract,
+  shader, vec2, vec3, vec4, sin, cos, asin, atan2, abs, sqrt, pow, floor, fract,
   dot, mix, max, clamp, length, step, smoothstep,
 } from "../shader";
 import { degDir, fxHash12, fxVNoise, fxFbm, type EffectDescriptor } from "./common";
@@ -206,4 +206,63 @@ export function glitch(opts?: any): EffectDescriptor | null {
     const gS = layer.sample(sp);
     return vec4(layer.sample(sp.add(vec2(rgbShift, 0.0))).r, gS.g, layer.sample(sp.sub(vec2(rgbShift, 0.0))).b, gS.a);
   }).padding(24, 4);
+}
+
+export function sway(opts?: any): EffectDescriptor | null {
+  if (opts?.enabled === false) return null;
+  const amp = opts?.amplitude ?? opts?.amp ?? 10;
+  const freq = opts?.frequency ?? opts?.freq ?? 1.5;
+  const speed = opts?.speed ?? 3.0;
+  const phase = opts?.phase ?? ((opts?.time ?? 0) * speed);
+  const bend = opts?.bend ?? 0;
+  const falloff = Math.max(0.25, opts?.falloff ?? 1.8);
+  const anchor = opts?.anchor ?? "bottom";
+  const anchorCode =
+    anchor === "top" ? 1 : anchor === "left" ? 2 : anchor === "right" ? 3 : anchor === "none" ? 4 : 0;
+  return shader.distort((pos, ctx) => {
+    const sz = max(ctx.size, 1.0);
+    const uv = pos.div(sz);
+    let dist = 1.0 - uv.y;
+    let axisCoord = uv.y;
+    let horizontal = 1.0;
+    if (anchorCode > 3.5) {
+      dist = 1.0;
+    } else if (anchorCode > 2.5) {
+      dist = 1.0 - uv.x;
+      axisCoord = uv.x;
+      horizontal = 0.0;
+    } else if (anchorCode > 1.5) {
+      dist = uv.x;
+      axisCoord = uv.x;
+      horizontal = 0.0;
+    } else if (anchorCode > 0.5) {
+      dist = uv.y;
+    }
+    const w = pow(max(dist, 0.0001), falloff) * step(0.0001, dist);
+    const disp = (sin(axisCoord * freq * 6.2831853 + phase) * amp + bend) * w;
+    return horizontal > 0.5 ? pos.add(vec2(disp, 0.0)) : pos.add(vec2(0.0, disp));
+  }).padding(Math.abs(amp) + Math.abs(bend) + 4);
+}
+
+export function breathe(opts?: any): EffectDescriptor | null {
+  if (opts?.enabled === false) return null;
+  const amount = opts?.amount ?? opts?.strength ?? 0.035;
+  const lift = opts?.lift ?? 4;
+  const center = vec2(opts?.centerX ?? 0.5, opts?.centerY ?? 0.52);
+  const radius = Math.max(0.05, opts?.radius ?? 0.32);
+  const speed = opts?.speed ?? 2.2;
+  const pulse =
+    opts?.progress !== undefined
+      ? opts.progress
+      : 0.5 + 0.5 * Math.sin((opts?.time ?? 0) * speed + (opts?.phase ?? 0));
+  const aspect = Math.max(0.25, opts?.aspect ?? 1.0);
+  return shader.distort((pos, ctx) => {
+    const sz = max(ctx.size, 1.0);
+    const uv = pos.div(sz);
+    const d = uv.sub(center);
+    const dist = length(vec2(d.x / aspect, d.y));
+    const mask = 1.0 - smoothstep(0.0, radius, dist);
+    const w = mask * pulse;
+    return pos.sub(d.mul(sz).mul(w * amount)).add(vec2(0.0, w * lift));
+  }).padding(Math.ceil(Math.abs(lift) + Math.abs(amount) * 180) + 4);
 }

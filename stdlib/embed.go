@@ -57,7 +57,7 @@ var Modules = []ModuleInfo{
 	pubMod("ui", "Native MyGo UI & drawing primitives (Column, Row, Box, Text, Image, Img, Path, Canvas, PixelCanvas, ShaderFill)"),
 	pubMod("canvas", "Pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas backed by flat Float32Array command buffer"),
 	pubMod("shader", "Write GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR Kage compiler)"),
-	pubMod("effects", "77 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform"),
+	pubMod("effects", "79 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform"),
 	pubMod("player", "Embeddable <Player> component for nested composition previews"),
 	pubMod("transitions", "TransitionSeries, linearTiming, springTiming, fade, slide, wipe, flip, clockWipe"),
 	pubMod("shapes", "SVG shape generators (makeRect, makeCircle, makeTriangle, makePolygon, makeStar, makeEllipse, makePie) & geometry helpers"),

@@ -50,7 +50,7 @@ const ALL_EFFECTS = [
   fx.irisWipe({ progress: 0.7 }),
   fx.venetianBlinds({ progress: 0.55, count: 8 }),
 
-  // Distort (13)
+  // Distort (15)
   fx.barrelDistortion({ strength: 0.3 }),
   fx.chromaticAberration({ intensity: 6 }),
   fx.fisheye({ strength: 0.5 }),
@@ -60,6 +60,8 @@ const ALL_EFFECTS = [
   fx.sphere({ radius: 0.85, rotation: 30 }),
   fx.cylinder({ radius: 0.85, rotation: 20 }),
   fx.wave({ amplitude: 8, wavelength: 40, phase: 1.2 }),
+  fx.sway({ amplitude: 10, frequency: 1.5, time: 0.8, anchor: "bottom" }),
+  fx.breathe({ time: 0.8, amount: 0.04, lift: 4, centerY: 0.52, radius: 0.32 }),
   fx.skew({ skewX: 8, skewY: 0 }),
   fx.turbulentDisplace({ amount: 12, size: 40 }),
   fx.noiseDisplacement({ amount: 10, scale: 8 }),
@@ -98,8 +100,8 @@ const ALL_EFFECTS = [
   fx.tile({ columns: 2, rows: 2 }),
 ];
 
-if (ALL_EFFECTS.length !== 77) {
-  throw new Error("expected 77 effects, got " + ALL_EFFECTS.length);
+if (ALL_EFFECTS.length !== 79) {
+  throw new Error("expected 79 effects, got " + ALL_EFFECTS.length);
 }
 
 const Main = () => (

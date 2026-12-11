@@ -47,7 +47,7 @@ declare module "@anonmotion/effects" {
   export const irisWipe: Fx<{ progress?: number; centerX?: number; centerY?: number; feather?: number }>;
   export const venetianBlinds: Fx<{ progress?: number; count?: number; angle?: number; feather?: number }>;
 
-  // 4. Distort (13)
+  // 4. Distort (15)
   export const barrelDistortion: Fx<{ strength?: number; zoom?: number }>;
   export const chromaticAberration: Fx<{ intensity?: number; angle?: number; radial?: boolean }>;
   export const fisheye: Fx<{ strength?: number }>;
@@ -56,6 +56,8 @@ declare module "@anonmotion/effects" {
   export const pageTurn: Fx<{ progress?: number; radius?: number; backOpacity?: number }>;
   export const sphere: Fx<{ radius?: number; rotation?: number; shading?: number }>, cylinder: Fx<{ radius?: number; rotation?: number; shading?: number }>;
   export const wave: Fx<{ amplitude?: number; wavelength?: number; phase?: number; direction?: "horizontal" | "vertical" }>;
+  export const sway: Fx<{ amplitude?: number; amp?: number; frequency?: number; freq?: number; time?: number; speed?: number; phase?: number; bend?: number; falloff?: number; anchor?: "bottom" | "top" | "left" | "right" | "none" }>;
+  export const breathe: Fx<{ time?: number; speed?: number; phase?: number; progress?: number; amount?: number; strength?: number; lift?: number; centerX?: number; centerY?: number; radius?: number; aspect?: number }>;
   export const skew: Fx<{ skewX?: number; skewY?: number }>;
   export const turbulentDisplace: Fx<{ amount?: number; size?: number; evolution?: number }>;
   export const noiseDisplacement: Fx<{ amount?: number; scale?: number; seed?: number }>;
