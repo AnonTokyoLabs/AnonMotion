@@ -28,7 +28,7 @@ The output container or format is chosen from `-o` (or the `outPath` passed to
 | Animated GIF | `.gif` | FFmpeg 2-pass `palettegen` + `paletteuse` (Sierra dithering, infinite loop) | Yes (`reserve_transparent=1`) |
 | Animated WebP | `.webp` | FFmpeg `libwebp_anim` (`quality=85`, infinite loop) | Yes (`yuva420p`) |
 | PNG sequence | `frames/%04d.png` | Pure-Go PNG encoder (`render.Images`) | Yes |
-| Single still | `anonmotion still` | Pure-Go PNG encoder (`render.Still`) | Yes |
+| Single / batch stills | `anonmotion still` (`-frame` / `-frames`) | Pure-Go PNG encoder (`Engine.RenderStills`) | Yes |
 | WAV audio | `.wav` | Pure-Go 48 kHz stereo `pcm_s16le` RIFF WAV (skips GPU rendering) | — |
 | MP3 audio | `.mp3` | FFmpeg `libmp3lame -q:a 2` (skips GPU rendering) | — |
 

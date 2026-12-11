@@ -8,7 +8,14 @@ timing/layout revision before final handoff.
 ## 1. Measure & Render Stills First
 
 Render and visually inspect (via `read_file`) a disciplined set of PNG stills
-with `anonmotion still`:
+in a **single batch invocation** of `anonmotion still -frames ...` (never spawn
+a separate `anonmotion still` process per frame in a `for` loop — batch mode
+reuses one bundle load, `setup(assets)`, and GPU session):
+
+```sh
+# Hero beats + cut-seam pairs + motion-arc range in one command -> out/stills/f0000.png, ...
+anonmotion still -frames 0,45,118,122,180-183,240 -o out/stills/ src/index.tsx
+```
 
 1. **Frame 0 (thumbnail check)**: must NEVER be blank black or an empty fade-in.
 2. **Hero beat frames**: opening hook settled, middle proof/climax, payoff, and
@@ -52,9 +59,10 @@ Rank strictly:
 - **P2** — Minor polish.
 
 Fix in order: **text/legibility → timing/seams → visual polish**. Re-render
-only the affected stills and **wait until you have inspected the revised stills
-with `read` and confirmed every fix before running `anonmotion render` — never
-call `anonmotion render` in parallel with reading unverified stills**. If a
+only the affected stills in one batch (`anonmotion still -frames ... -o out/stills/ <entry.tsx>`)
+and **wait until you have inspected the revised stills with `read` and confirmed
+every fix before running `anonmotion render` — never call `anonmotion render` in
+parallel with reading unverified stills**. If a
 frame feels busy, remove a third of the motion and keep only the move that
 guides the eye. Never "score the video 9/10" — scores hide real defects.
 

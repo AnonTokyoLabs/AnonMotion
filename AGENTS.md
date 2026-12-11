@@ -56,8 +56,8 @@ go build -o out/anonmotion.exe ./cmd/anonmotion
 # Inspect compositions in a multi-composition project
 go run ./cmd/anonmotion list examples/project.tsx
 
-# Render still frames for visual inspection (hook, hero climax, outro)
-go run ./cmd/anonmotion still -frame 45 -o out/stills/check.png examples/promo.tsx
+# Batch-render still frames in a single session for visual inspection (hook, hero climax, outro)
+go run ./cmd/anonmotion still -frames 0,45,120 -o out/stills/ examples/promo.tsx
 
 # Render full MP4 (add -ffmpeg for async hardware-encoded pipeline)
 go run ./cmd/anonmotion render -o out/promo.mp4 examples/promo.tsx

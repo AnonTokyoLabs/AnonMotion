@@ -74,7 +74,10 @@ Choose the cleanest editable AnonMotion layer for each visual component:
 
 ## Step 4: Verify Frame-by-Frame Parity
 
-1. Render matching frame indices with `anonmotion still -frame N -o out/stills/remake-fN.png src/index.tsx`.
+1. Batch-render all matching frame indices in a **single** command (avoid looping per-frame processes):
+   ```sh
+   anonmotion still -frames 0,45,118-122,240 -o out/stills/remake-f%04d.png src/index.tsx
+   ```
 2. Inspect the original reference frame and the AnonMotion still side by side
    via `read_file` across:
    - Frame 0 (opening thumbnail)

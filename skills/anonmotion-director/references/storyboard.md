@@ -36,10 +36,10 @@ rendered and visually verified, and `- status: approved` after user sign-off.
    real palette, real data, and focal visuals large enough to read at phone
    width. Never pose gray placeholder boxes or "Lorem ipsum" unless a real
    screenshot is explicitly missing (then label the placeholder clearly).
-2. **Render all storyboard stills** with `anonmotion still`:
+2. **Batch-render all storyboard stills in a single session** with `anonmotion still -frames` (avoid per-frame loops):
    ```sh
-   anonmotion still -frame 45  -o out/storyboard/frame-01.png src/index.tsx
-   anonmotion still -frame 135 -o out/storyboard/frame-02.png src/index.tsx
+   anonmotion still -frames 45,135,225 -o out/storyboard/ src/index.tsx
+   # -> out/storyboard/f0045.png, out/storyboard/f0135.png, out/storyboard/f0225.png
    ```
 3. **Inspect every still yourself first** (`review.md` §2): fix clipped text,
    weak contrast, or cluttered framing before showing the board to the user.

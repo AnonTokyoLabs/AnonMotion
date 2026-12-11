@@ -101,12 +101,10 @@ variable/reverse playback (`-rate`), and multi-composition switching.
 
 ## Render stills and video
 
-Inspect individual hero frames before rendering a full video:
+Inspect hero frames in a single batch session before rendering a full video:
 
 ```sh
-anonmotion still -frame 0  -o out/hook.png  my-film/src/index.tsx
-anonmotion still -frame 45 -o out/hero.png  my-film/src/index.tsx
-anonmotion still -frame 120 -o out/outro.png my-film/src/index.tsx
+anonmotion still -frames 0,45,120 -o out/stills/ my-film/src/index.tsx
 ```
 
 Render the full video:

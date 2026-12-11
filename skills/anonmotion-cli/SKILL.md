@@ -28,7 +28,7 @@ writing complex scenes, animations, shaders, or soundtracks:
 | `anonmotion init <dir>` | Scaffold a modular multi-file project (`index.tsx`, `cues.json`, `theme.ts`, `audio.ts`, `scenes/`) |
 | `anonmotion list <entry.tsx>` | List all `<Composition />` and `<Still />` IDs, dimensions, FPS, and frame counts |
 | `anonmotion stdlib [flags] [path]` | Browse & search the embedded stdlib virtual FS (`types/*.d.ts` & `src/*.ts`): `-ls [path]`, `<path>`, `-lines A-B <path>`, `-search <keyword> [scope]` |
-| `anonmotion still [flags] <entry.tsx>` | Render a single frame to PNG for fast visual inspection |
+| `anonmotion still [flags] <entry.tsx>` | Render one or more frames to PNG in a single session (use `-frames` for batch review) |
 | `anonmotion preview [flags] <entry.tsx>` | Launch native GPU Studio preview with 250 ms hot reload & synced 48 kHz audio |
 | `anonmotion render [flags] <entry.tsx>` | Export `.mp4`, `.mov`, `.webm`, `.gif`, `.webp`, `.wav`, `.mp3`, or PNG sequence (`frames/%04d.png`) |
 | `anonmotion doctor [-fast] [-json]` | Check GPU/CPU renderers, FFmpeg, hardware encoders, and cache health |
@@ -46,9 +46,11 @@ anonmotion stdlib types/effects.d.ts    # read a .d.ts file (module shorthand li
 anonmotion stdlib -lines 1-60 src/easing.ts  # read a line range from embedded .ts source
 anonmotion stdlib -search Scene3D       # search types/*.d.ts (pass `src` or `.` to include .ts)
 
-# 2. Render key hero frames & cut seams for visual review
-anonmotion still -id my-comp -frame 0   -o out/stills/f0.png   src/index.tsx
-anonmotion still -id my-comp -frame 45  -o out/stills/f45.png  src/index.tsx
+# 2. Batch-render key hero frames & cut seams in one session (avoid looping per-frame processes)
+anonmotion still -id my-comp -frames 0,45,118-122,240 -o out/stills/ src/index.tsx
+anonmotion still -id my-comp -frames 0-240:60 -o out/stills/f%04d.png src/index.tsx
+# Single-frame still when only one frame is needed
+anonmotion still -id my-comp -frame 45 -o out/stills/hero.png src/index.tsx
 
 # 3. Preview interactively with trim range and playback rate
 anonmotion preview -id my-comp -in 30 -out 120 -rate 0.5 src/index.tsx
@@ -80,7 +82,12 @@ anonmotion render -renderer cpu -ffmpeg -hwenc none -o out/ci.mp4 src/index.tsx
 - `-id ID` — Select one composition from a multi-composition file (unrelated
   imported compositions are pruned before bundling).
 - `-props JSON` — Override `defaultProps` at render/still/preview time.
-- `-frames START-END` (or single `N`) — Inclusive frame range slice.
+- `-frames SPEC` — For `render`: inclusive range `START-END` (or single `N`).
+  For `still`: batch comma-separated indices, inclusive ranges, and optional
+  steps in a single GPU/engine session (e.g. `0,45,118-122,240` or `0-240:60`);
+  pass a directory (`-o out/stills/` -> `f%04d.png`) or printf pattern
+  (`-o out/stills/f%04d.png`). Always prefer batch `-frames` over running
+  `anonmotion still -frame` in a shell loop.
 - `-codec NAME` — `h264`, `hevc`, `prores`, `prores4444`, `vp9`.
 - `-renderer NAME` — `auto`, `gpu`, `cpu`.
 - `-workers N` — Parallel frame prefetch workers (`0` = auto).

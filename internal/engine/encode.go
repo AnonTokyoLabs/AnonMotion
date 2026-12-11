@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"image"
 	"sync/atomic"
 
 	amencoder "github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
@@ -34,6 +36,84 @@ func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts V
 		NewChunkWorker:  func(prefetchCount int) (amencoder.ChunkFunc, error) { return e.newChunkWorker(comp, prefetchCount) },
 		Err:             e.Err,
 	}, path, opts)
+}
+
+// RenderStills renders one or more specific frame indices in a single engine
+// and GPU/CPU session, invoking fn(frameIndex, img) for each frame in the
+// requested order. For stateless compositions (the default), it jumps directly
+// to the requested frames without building intermediate frames.
+func (e *Engine) RenderStills(
+	ctx context.Context,
+	frames []int,
+	opts render.Options,
+	fn func(frame int, img *image.RGBA) error,
+) error {
+	if len(frames) == 0 {
+		return nil
+	}
+	for _, idx := range frames {
+		if idx < 0 || idx >= e.spec.Frames {
+			return fmt.Errorf("anonmotion: frame %d out of range [0, %d)", idx, e.spec.Frames)
+		}
+	}
+	e.assets.WarmImages()
+	if e.HasStatefulUI() {
+		comp := e.Composition()
+		ro := opts
+		ro.Workers = 1
+		for _, idx := range frames {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			img, err := render.Still(comp, idx, ro)
+			if err != nil {
+				return err
+			}
+			if jsErr := e.Err(); jsErr != nil {
+				return fmt.Errorf("JS error during still render: %w", jsErr)
+			}
+			if err := fn(idx, img); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	vcomp := e.Composition()
+	vcomp.Frames = len(frames)
+	vcomp.View = func(f render.Frame) {
+		mountRetainedRootShells(func(shells *rootEffectShells) {
+			_ = f.Exact()
+			slot := f.Index()
+			if slot < 0 || slot >= len(frames) {
+				return
+			}
+			realIdx := frames[slot]
+			mapped := f.Shift(slot-realIdx, e.spec.Frames)
+			e.renderFrameWithShells(mapped, shells)
+		})
+	}
+	ro := opts
+	ro.From = 0
+	ro.To = len(frames)
+	if ro.Workers <= 0 && ro.Renderer != render.CPU {
+		// Reuse a single GPU device + VM across all stills instead of paying
+		// multi-device initialization cost for a small batch of frames.
+		ro.Workers = 1
+	}
+	err := render.Frames(ctx, vcomp, ro, func(slot int, img *image.RGBA) error {
+		if jsErr := e.Err(); jsErr != nil {
+			return fmt.Errorf("JS error during still render: %w", jsErr)
+		}
+		return fn(frames[slot], img)
+	})
+	if err != nil {
+		return err
+	}
+	if jsErr := e.Err(); jsErr != nil {
+		return fmt.Errorf("JS error during still render: %w", jsErr)
+	}
+	return nil
 }
 
 func (e *Engine) newChunkWorker(base render.Composition, prefetchCount int) (amencoder.ChunkFunc, error) {

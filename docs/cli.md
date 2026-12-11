@@ -88,19 +88,28 @@ anonmotion render -o out/score.wav examples/promo.tsx
 anonmotion still [flags] <entry.tsx>
 ```
 
-Renders a single frame of a composition to a PNG file. Does not mix audio.
+Renders one or more frames of a composition to PNG files in a single engine and
+GPU/CPU session (reusing bundle compilation, `setup(assets)`, fonts, and GPU
+initialization across all frames). Does not mix audio.
 
 ### Flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `-frame` | `0` | Zero-based frame index to render. |
-| `-o` | `still.png` | Output PNG file path. |
+| `-frame` | `0` | Zero-based single frame index to render (mutually exclusive with `-frames`). |
+| `-frames` | `""` | Batch frame spec in one session: comma-separated indices, inclusive ranges, and optional `:STEP` (e.g. `0,45,120`, `0,118-122,240`, `0-240:60`). |
+| `-o` | `still.png` | Output PNG path, `printf` pattern (`out/stills/f%04d.png`), or directory (`out/stills/` -> `f%04d.png`). When multiple frames are given with a `.png` path lacking `%`, `_f%04d` is inserted automatically. |
 | `-renderer` | `auto` | Rasterizer backend: `auto`, `gpu`, or `cpu`. |
+| `-workers` | `0` | Parallel render workers (`0` = automatic: `1` shared GPU session, or multi-worker CPU). |
 
 ### Examples
 
 ```sh
+# Batch-render hero beats and cut seams in one session (recommended)
+anonmotion still -frames 0,45,118-122,179 -o out/stills/ examples/promo.tsx
+anonmotion still -frames 0-150:30 -o out/stills/check_%04d.png examples/promo.tsx
+
+# Render a single still frame
 anonmotion still -frame 45 -o out/stills/hero.png examples/promo.tsx
 anonmotion still -id synthwave -frame 90 -o out/stills/synthwave.png examples/project.tsx
 ```

@@ -5,14 +5,17 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"image"
 	"image/png"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
@@ -71,7 +74,7 @@ func usage() {
 
 Usage:
   anonmotion render  [flags] <entry.tsx>   Render composition to video (.mp4/.mov/.webm) or images (frames/%04d.png)
-  anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
+  anonmotion still   [flags] <entry.tsx>   Render one or more frames to PNG in a single session
   anonmotion preview [flags] <entry.tsx>   Open native Studio preview window with hot reload
   anonmotion list      <entry.tsx>           List compositions in a single file or multi-composition entry
   anonmotion stdlib  [flags] [path]        Browse & search the embedded stdlib virtual FS (types/*.d.ts & src/*.ts)
@@ -96,9 +99,11 @@ Render flags:
   -preset NAME    Software x264/x265 preset for -ffmpeg (default "fast")
 
 Still flags:
-  -frame N        Frame index to render (default 0)
-  -o PATH         Output PNG path (default "still.png")
+  -frame N        Single frame index to render (default 0)
+  -frames LIST    Batch frame list/ranges in one session: e.g. "0,45,120", "0,118-122,240", or "0-240:60"
+  -o PATH         Output PNG path, printf pattern (e.g. out/stills/f%04d.png), or directory (e.g. out/stills/)
   -renderer NAME  auto, gpu, cpu (default "auto")
+  -workers N      Parallel render workers (0 = auto: 1 GPU session or multi-worker CPU)
 
 Preview / Player flags:
   -frame N        Initial frame (default 0)
@@ -370,41 +375,302 @@ func runRender(args []string) error {
 }
 
 func runStill(args []string) error {
-	fs := flag.NewFlagSet("still", flag.ExitOnError)
+	return runStillTo(os.Stdout, args)
+}
+
+func runStillTo(w io.Writer, args []string) error {
+	fs := flag.NewFlagSet("still", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
 	compID, propsRaw := bindCommonFlags(fs)
-	frameIdx := fs.Int("frame", 0, "frame index to render")
-	out := fs.String("o", "still.png", "output PNG path")
+	frameIdx := fs.Int("frame", 0, "single frame index to render")
+	framesRaw := fs.String("frames", "", "batch frame list/ranges (e.g. 0,45,120 or 0,118-122,240 or 0-240:60)")
+	out := fs.String("o", "still.png", "output PNG path, printf pattern (f%04d.png), or directory")
 	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
+	workers := fs.Int("workers", 0, "parallel render workers (0 = auto)")
 
 	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
 	if err != nil {
 		return err
 	}
+	var frameSet, framesSet, outSet bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "frame":
+			frameSet = true
+		case "frames":
+			framesSet = true
+		case "o":
+			outSet = true
+		}
+	})
+	if frameSet && framesSet {
+		return fmt.Errorf("cannot specify both -frame and -frames")
+	}
+
+	loadStart := time.Now()
 	eng, err := engine.LoadFile(entry, engOpts)
 	if err != nil {
 		return err
 	}
-	img, err := render.Still(eng.Composition(), *frameIdx, render.Options{Renderer: parseRenderer(*renderer)})
+	loadDur := time.Since(loadStart)
+	spec := eng.Spec()
+
+	var frames []int
+	if framesSet {
+		frames, err = parseStillFrames(*framesRaw, spec.Frames)
+		if err != nil {
+			return err
+		}
+	} else {
+		if *frameIdx < 0 || *frameIdx >= spec.Frames {
+			return fmt.Errorf("invalid -frame %d: out of range [0, %d)", *frameIdx, spec.Frames)
+		}
+		frames = []int{*frameIdx}
+	}
+
+	outPaths, err := resolveStillOutputPaths(*out, outSet, frames)
 	if err != nil {
 		return err
 	}
-	if jsErr := eng.Err(); jsErr != nil {
-		return fmt.Errorf("JS error during still render: %w", jsErr)
+	pathByFrame := make(map[int]string, len(frames))
+	for i, f := range frames {
+		pathByFrame[f] = outPaths[i]
+		if err := ensureParentDir(outPaths[i]); err != nil {
+			return err
+		}
 	}
-	if err := ensureParentDir(*out); err != nil {
-		return err
+
+	start := time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type pngJob struct {
+		path string
+		img  *image.RGBA
 	}
-	f, err := os.Create(*out)
-	if err != nil {
-		return err
+	encWorkers := 1
+	if len(frames) > 1 {
+		encWorkers = min(len(frames), max(1, runtime.GOMAXPROCS(0)))
 	}
-	defer f.Close()
-	if err := png.Encode(f, img); err != nil {
-		return err
+	jobs := make(chan pngJob, encWorkers)
+	var (
+		encWG    sync.WaitGroup
+		encErrMu sync.Mutex
+		encErr   error
+	)
+	recordEncErr := func(e error) {
+		if e == nil {
+			return
+		}
+		encErrMu.Lock()
+		if encErr == nil {
+			encErr = e
+			cancel()
+		}
+		encErrMu.Unlock()
 	}
-	abs, _ := filepath.Abs(*out)
-	fmt.Printf("Rendered %s frame %d -> %s (%dx%d)\n", eng.Spec().ID, *frameIdx, abs, img.Bounds().Dx(), img.Bounds().Dy())
+	for range encWorkers {
+		encWG.Add(1)
+		go func() {
+			defer encWG.Done()
+			enc := png.Encoder{CompressionLevel: png.BestSpeed}
+			for job := range jobs {
+				if err := writePNGWithEncoder(&enc, job.path, job.img); err != nil {
+					recordEncErr(err)
+				}
+			}
+		}()
+	}
+
+	renderErr := eng.RenderStills(ctx, frames, render.Options{
+		Renderer: parseRenderer(*renderer),
+		Workers:  *workers,
+	}, func(frame int, img *image.RGBA) error {
+		select {
+		case jobs <- pngJob{path: pathByFrame[frame], img: img}:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	close(jobs)
+	encWG.Wait()
+
+	if encErr != nil {
+		return encErr
+	}
+	if renderErr != nil {
+		return renderErr
+	}
+
+	renderDur := time.Since(start)
+	for i, f := range frames {
+		abs, _ := filepath.Abs(outPaths[i])
+		fmt.Fprintf(w, "Rendered %s frame %d -> %s (%dx%d)\n", spec.ID, f, abs, spec.Width, spec.Height)
+	}
+	if len(frames) > 1 {
+		fmt.Fprintf(w, "Rendered %d stills (%s: %dx%d) in %v (load/setup: %v)\n",
+			len(frames), spec.ID, spec.Width, spec.Height,
+			renderDur.Round(time.Millisecond), loadDur.Round(time.Millisecond))
+	}
 	return nil
+}
+
+func writePNGWithEncoder(enc *png.Encoder, path string, img *image.RGBA) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	encodeErr := enc.Encode(f, img)
+	closeErr := f.Close()
+	if encodeErr != nil {
+		return encodeErr
+	}
+	return closeErr
+}
+
+func parseStillFrames(raw string, totalFrames int) ([]int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("invalid -frames %q: empty frame list", raw)
+	}
+	if totalFrames <= 0 {
+		return nil, fmt.Errorf("composition has no frames (%d)", totalFrames)
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[int]struct{}, len(parts))
+	out := make([]int, 0, len(parts))
+	addFrame := func(n int) {
+		if _, ok := seen[n]; ok {
+			return
+		}
+		seen[n] = struct{}{}
+		out = append(out, n)
+	}
+
+	for _, part := range parts {
+		tok := strings.TrimSpace(part)
+		if tok == "" {
+			return nil, fmt.Errorf("invalid -frames %q: empty item", raw)
+		}
+		step := 1
+		rangePart := tok
+		if left, stepStr, hasStep := strings.Cut(tok, ":"); hasStep {
+			s, err := strconv.Atoi(strings.TrimSpace(stepStr))
+			if err != nil || s <= 0 {
+				return nil, fmt.Errorf("invalid -frames %q: step %q must be a positive integer", raw, stepStr)
+			}
+			step = s
+			rangePart = strings.TrimSpace(left)
+			if !strings.Contains(rangePart, "-") {
+				return nil, fmt.Errorf("invalid -frames %q: step syntax requires START-END:STEP", raw)
+			}
+		}
+		if aStr, bStr, isRange := strings.Cut(rangePart, "-"); isRange {
+			a, e1 := strconv.Atoi(strings.TrimSpace(aStr))
+			b, e2 := strconv.Atoi(strings.TrimSpace(bStr))
+			if e1 != nil || e2 != nil {
+				return nil, fmt.Errorf("invalid -frames %q: bad range %q", raw, tok)
+			}
+			if a < 0 || b < 0 || a > b || b >= totalFrames {
+				return nil, fmt.Errorf("invalid -frames %q: range %d-%d out of bounds [0, %d)", raw, a, b, totalFrames)
+			}
+			for n := a; n <= b; n += step {
+				addFrame(n)
+			}
+			continue
+		}
+		n, err := strconv.Atoi(rangePart)
+		if err != nil {
+			return nil, fmt.Errorf("invalid -frames %q: bad frame index %q", raw, tok)
+		}
+		if n < 0 || n >= totalFrames {
+			return nil, fmt.Errorf("invalid -frames %q: frame %d out of range [0, %d)", raw, n, totalFrames)
+		}
+		addFrame(n)
+	}
+	return out, nil
+}
+
+func hasPrintfVerb(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		if i+1 < len(s) && s[i+1] == '%' {
+			i++
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func formatStillPattern(pattern string, frame int) (string, error) {
+	formatted := fmt.Sprintf(pattern, frame)
+	if strings.Contains(formatted, "%!") {
+		return "", fmt.Errorf("invalid -o pattern %q: expected a single integer format verb like %%d or %%04d", pattern)
+	}
+	return formatted, nil
+}
+
+func isDirOutSpec(p string) bool {
+	if p == "" {
+		return false
+	}
+	if strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) {
+		return true
+	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
+
+func resolveStillOutputPaths(outSpec string, outExplicit bool, frames []int) ([]string, error) {
+	if len(frames) == 0 {
+		return nil, nil
+	}
+	if len(frames) == 1 {
+		if hasPrintfVerb(outSpec) {
+			p, err := formatStillPattern(outSpec, frames[0])
+			if err != nil {
+				return nil, err
+			}
+			return []string{p}, nil
+		}
+		if isDirOutSpec(outSpec) {
+			return []string{filepath.Join(outSpec, fmt.Sprintf("f%04d.png", frames[0]))}, nil
+		}
+		return []string{outSpec}, nil
+	}
+
+	pattern := outSpec
+	if !outExplicit {
+		pattern = "still_f%04d.png"
+	} else if !hasPrintfVerb(outSpec) {
+		if isDirOutSpec(outSpec) || filepath.Ext(outSpec) == "" {
+			pattern = filepath.Join(outSpec, "f%04d.png")
+		} else {
+			ext := filepath.Ext(outSpec)
+			base := strings.TrimSuffix(outSpec, ext)
+			pattern = base + "_f%04d" + ext
+		}
+	}
+
+	paths := make([]string, len(frames))
+	seen := make(map[string]struct{}, len(frames))
+	for i, f := range frames {
+		p, err := formatStillPattern(pattern, f)
+		if err != nil {
+			return nil, err
+		}
+		clean := filepath.Clean(p)
+		if _, dup := seen[clean]; dup {
+			return nil, fmt.Errorf("invalid -o pattern %q: multiple frames resolve to %q", outSpec, clean)
+		}
+		seen[clean] = struct{}{}
+		paths[i] = p
+	}
+	return paths, nil
 }
 
 func runPreview(args []string) error {

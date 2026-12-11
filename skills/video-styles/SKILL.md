@@ -63,6 +63,8 @@ director and engine skills (`../anonmotion-director/SKILL.md`,
 4. **Render geometric motifs natively**: Translate CSS-described blooms, grids,
    hatches, rings, chamfers, and pills cleanly using `<Box>`, `<Canvas>`,
    `<Path>`, or `@anonmotion/shader` (`../anonmotion-cli/references/visuals.md`).
-5. **Visual Craft Gate (`anonmotion still`)**: Inspect at least 4 hero stills
+5. **Visual Craft Gate (`anonmotion still -frames`)**: Batch-render and inspect
+   at least 4 hero stills in a single invocation
+   (`anonmotion still -frames 0,45,120,240 -o out/stills/ src/index.tsx`)
    against the chosen `FRAME.md`'s **Frame Craft Bar** and **Pre-Render Self-Audit**
    before running `anonmotion render`.

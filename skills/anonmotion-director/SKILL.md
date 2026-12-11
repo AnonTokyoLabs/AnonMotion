@@ -108,9 +108,9 @@ animated `<Composition />` when thumbnails or key art are useful.
 3. **Build modularly**: Author `cues.json`, `theme.ts`, `audio.ts`, and
    pure-visual `scenes/*.tsx`. For complex multi-scene films, verify the
    opening hook + Scene 1 first before writing all remaining scenes.
-4. **Visual review pass (`references/review.md`)**: Render hero beat stills and
-   cut-seam stills (`anonmotion still -frame N -o out/stills/...`), inspect
-   every rendered PNG directly as a harsh motion director, fix every P0/P1
+4. **Visual review pass (`references/review.md`)**: Batch-render hero beat stills
+   and cut-seam stills in a **single** command (`anonmotion still -frames 0,45,118,122,... -o out/stills/ src/index.tsx` — never loop per-frame processes),
+   inspect every rendered PNG directly as a harsh motion director, fix every P0/P1
    issue (text clipping, contrast, wrong timing, generated tells), and write a
    short `REVIEW.md` delivery note.
 5. **Preview & export**: Launch `anonmotion preview` for interactive 250 ms
