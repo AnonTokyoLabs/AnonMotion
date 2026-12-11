@@ -66,8 +66,7 @@ func remoteCacheDir() (string, error) {
 	return dir, os.MkdirAll(dir, 0o755)
 }
 
-// FetchRemoteToCache downloads rawURL to a deterministic disk-cached path.
-func FetchRemoteToCache(rawURL, fallbackExt string) (string, error) {
+func remoteCachePath(dir, rawURL, fallbackExt string) (string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", fmt.Errorf("invalid remote URL %q: %w", rawURL, err)
@@ -77,11 +76,30 @@ func FetchRemoteToCache(rawURL, fallbackExt string) (string, error) {
 		ext = fallbackExt
 	}
 	sum := sha256.Sum256([]byte(rawURL))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+ext), nil
+}
+
+func atomicReplace(tmp, dst string) error {
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(dst)
+		if err2 := os.Rename(tmp, dst); err2 != nil {
+			_ = os.Remove(tmp)
+			return err2
+		}
+	}
+	return nil
+}
+
+// FetchRemoteToCache downloads rawURL to a deterministic disk-cached path.
+func FetchRemoteToCache(rawURL, fallbackExt string) (string, error) {
 	dir, err := remoteCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("remote cache dir: %w", err)
 	}
-	dst := filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
+	dst, err := remoteCachePath(dir, rawURL, fallbackExt)
+	if err != nil {
+		return "", err
+	}
 
 	mu, _ := remoteDownloadMu.LoadOrStore(dst, &sync.Mutex{})
 	mu.Lock()
@@ -110,12 +128,8 @@ func FetchRemoteToCache(rawURL, fallbackExt string) (string, error) {
 		_ = os.Remove(tmp)
 		return "", err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(dst)
-		if err2 := os.Rename(tmp, dst); err2 != nil {
-			_ = os.Remove(tmp)
-			return "", err2
-		}
+	if err := atomicReplace(tmp, dst); err != nil {
+		return "", err
 	}
 	return dst, nil
 }
@@ -129,6 +143,25 @@ func FetchGoogleFontFile(family string, weight int, italic bool) (string, error)
 	if weight <= 0 {
 		weight = 400
 	}
+	dir, err := remoteCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("googleFont(%q): remote cache dir: %w", family, err)
+	}
+	metaSum := sha256.Sum256([]byte(fmt.Sprintf("gfont|%s|%d|%v", strings.ToLower(family), weight, italic)))
+	metaPath := filepath.Join(dir, "gfont-"+hex.EncodeToString(metaSum[:16])+".url")
+
+	mu, _ := remoteDownloadMu.LoadOrStore(metaPath, &sync.Mutex{})
+	mu.Lock()
+	defer mu.Unlock()
+
+	if raw, err := os.ReadFile(metaPath); err == nil {
+		if dst, perr := remoteCachePath(dir, strings.TrimSpace(string(raw)), ".ttf"); perr == nil {
+			if st, serr := os.Stat(dst); serr == nil && st.Size() > 0 {
+				return dst, nil
+			}
+		}
+	}
+
 	spec := fmt.Sprintf("wght@%d", weight)
 	if italic {
 		spec = fmt.Sprintf("ital,wght@1,%d", weight)
@@ -147,5 +180,13 @@ func FetchGoogleFontFile(family string, weight int, italic bool) (string, error)
 	if len(m) < 2 {
 		return "", fmt.Errorf("googleFont(%q): no TTF/OTF URL found in CSS response", family)
 	}
-	return FetchRemoteToCache(string(m[1]), ".ttf")
+	fontURL := string(m[1])
+	dst, err := FetchRemoteToCache(fontURL, ".ttf")
+	if err != nil {
+		return "", err
+	}
+	if tmpMeta := metaPath + ".part"; os.WriteFile(tmpMeta, []byte(fontURL+"\n"), 0o644) == nil {
+		_ = atomicReplace(tmpMeta, metaPath)
+	}
+	return dst, nil
 }

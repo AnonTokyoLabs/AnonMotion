@@ -90,12 +90,21 @@ func (e *Engine) RenderStills(
 			}
 			realIdx := frames[slot]
 			mapped := f.Shift(slot-realIdx, e.spec.Frames)
-			e.renderFrameWithShells(mapped, shells)
+			e.renderFrameWithShells(mapped, shells, true)
 		})
 	}
 	ro := opts
 	ro.From = 0
 	ro.To = len(frames)
+	if ro.Progress != nil {
+		origProg := ro.Progress
+		ro.Progress = func(p render.Progress) {
+			if p.Frame >= 0 && p.Frame < len(frames) {
+				p.Frame = frames[p.Frame]
+			}
+			origProg(p)
+		}
+	}
 	if ro.Workers <= 0 && ro.Renderer != render.CPU {
 		// Reuse a single GPU device + VM across all stills instead of paying
 		// multi-device initialization cost for a small batch of frames.

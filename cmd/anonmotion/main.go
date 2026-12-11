@@ -293,17 +293,11 @@ func runRender(args []string) error {
 	if err != nil {
 		return err
 	}
-	if *cpuProf != "" {
-		pf, err := os.Create(*cpuProf)
-		if err != nil {
-			return err
-		}
-		if err := pprof.StartCPUProfile(pf); err != nil {
-			pf.Close()
-			return err
-		}
-		defer func() { pprof.StopCPUProfile(); pf.Close() }()
+	stopProf, err := startCPUProfile(*cpuProf)
+	if err != nil {
+		return err
 	}
+	defer stopProf()
 
 	loadStart := time.Now()
 	eng, err := engine.LoadFile(entry, engOpts)
@@ -346,7 +340,21 @@ func runRender(args []string) error {
 	var selectedEnc string
 	start := time.Now()
 	if strings.Contains(*out, "%") {
-		err = render.Images(context.Background(), comp, *out, ro)
+		if !eng.HasStatefulUI() && spec.MotionBlur.Samples <= 1 {
+			end := toFrame
+			if end <= 0 || end > spec.Frames {
+				end = spec.Frames
+			}
+			frames := make([]int, max(0, end-fromFrame))
+			for i := range frames {
+				frames[i] = fromFrame + i
+			}
+			err = renderFramesToPNGs(context.Background(), eng, frames, ro, func(f int) string {
+				return fmt.Sprintf(*out, f)
+			})
+		} else {
+			err = render.Images(context.Background(), comp, *out, ro)
+		}
 	} else {
 		err = eng.RenderVideoWithOptions(context.Background(), *out, encoder.Options{
 			Options: ro, EncWorkers: *encWorkers, HWEncoder: *hwenc, Preset: *preset, SelectedEncoder: &selectedEnc,
@@ -387,11 +395,17 @@ func runStillTo(w io.Writer, args []string) error {
 	out := fs.String("o", "still.png", "output PNG path, printf pattern (f%04d.png), or directory")
 	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
 	workers := fs.Int("workers", 0, "parallel render workers (0 = auto)")
+	cpuProf := fs.String("cpuprofile", "", "write CPU profile to file")
 
 	entry, engOpts, err := parseEntryAndOpts(fs, args, compID, propsRaw)
 	if err != nil {
 		return err
 	}
+	stopProf, err := startCPUProfile(*cpuProf)
+	if err != nil {
+		return err
+	}
+	defer stopProf()
 	var frameSet, framesSet, outSet bool
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
@@ -441,7 +455,49 @@ func runStillTo(w io.Writer, args []string) error {
 	}
 
 	start := time.Now()
-	ctx, cancel := context.WithCancel(context.Background())
+	if err := renderFramesToPNGs(context.Background(), eng, frames, render.Options{
+		Renderer: parseRenderer(*renderer),
+		Workers:  *workers,
+	}, func(f int) string { return pathByFrame[f] }); err != nil {
+		return err
+	}
+
+	renderDur := time.Since(start)
+	for i, f := range frames {
+		abs, _ := filepath.Abs(outPaths[i])
+		fmt.Fprintf(w, "Rendered %s frame %d -> %s (%dx%d)\n", spec.ID, f, abs, spec.Width, spec.Height)
+	}
+	if len(frames) > 1 {
+		fmt.Fprintf(w, "Rendered %d stills (%s: %dx%d) in %v (load/setup: %v)\n",
+			len(frames), spec.ID, spec.Width, spec.Height,
+			renderDur.Round(time.Millisecond), loadDur.Round(time.Millisecond))
+	}
+	return nil
+}
+
+func startCPUProfile(path string) (func(), error) {
+	if path == "" {
+		return func() {}, nil
+	}
+	pf, err := os.Create(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := pprof.StartCPUProfile(pf); err != nil {
+		pf.Close()
+		return nil, err
+	}
+	return func() { pprof.StopCPUProfile(); pf.Close() }, nil
+}
+
+func renderFramesToPNGs(
+	ctx context.Context,
+	eng *engine.Engine,
+	frames []int,
+	opts render.Options,
+	pathFor func(frame int) string,
+) error {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	type pngJob struct {
@@ -470,24 +526,19 @@ func runStillTo(w io.Writer, args []string) error {
 		encErrMu.Unlock()
 	}
 	for range encWorkers {
-		encWG.Add(1)
-		go func() {
-			defer encWG.Done()
+		encWG.Go(func() {
 			enc := png.Encoder{CompressionLevel: png.BestSpeed}
 			for job := range jobs {
 				if err := writePNGWithEncoder(&enc, job.path, job.img); err != nil {
 					recordEncErr(err)
 				}
 			}
-		}()
+		})
 	}
 
-	renderErr := eng.RenderStills(ctx, frames, render.Options{
-		Renderer: parseRenderer(*renderer),
-		Workers:  *workers,
-	}, func(frame int, img *image.RGBA) error {
+	renderErr := eng.RenderStills(ctx, frames, opts, func(frame int, img *image.RGBA) error {
 		select {
-		case jobs <- pngJob{path: pathByFrame[frame], img: img}:
+		case jobs <- pngJob{path: pathFor(frame), img: img}:
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
@@ -495,25 +546,10 @@ func runStillTo(w io.Writer, args []string) error {
 	})
 	close(jobs)
 	encWG.Wait()
-
 	if encErr != nil {
 		return encErr
 	}
-	if renderErr != nil {
-		return renderErr
-	}
-
-	renderDur := time.Since(start)
-	for i, f := range frames {
-		abs, _ := filepath.Abs(outPaths[i])
-		fmt.Fprintf(w, "Rendered %s frame %d -> %s (%dx%d)\n", spec.ID, f, abs, spec.Width, spec.Height)
-	}
-	if len(frames) > 1 {
-		fmt.Fprintf(w, "Rendered %d stills (%s: %dx%d) in %v (load/setup: %v)\n",
-			len(frames), spec.ID, spec.Width, spec.Height,
-			renderDur.Round(time.Millisecond), loadDur.Round(time.Millisecond))
-	}
-	return nil
+	return renderErr
 }
 
 func writePNGWithEncoder(enc *png.Encoder, path string, img *image.RGBA) error {

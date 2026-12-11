@@ -758,13 +758,45 @@ func bridgeHoleIntoContour(outer [][2]float32, outerExt []bool, hole [][2]float3
 }
 
 type triScratch struct {
-	idx     []int
-	edgeExt []bool
+	pts      [][2]float32
+	edgeExt  []bool
+	prev     []int
+	next     []int
+	cr       []float32
+	earArea  []float32
+	blocked  []bool
+	reflex   []int
+	inReflex []bool
+	alive    []bool
 }
 
 var triScratchPool = adt.NewPool(func() *triScratch {
 	return &triScratch{}
 })
+
+func growSlice[T any](s []T, n int) []T {
+	if cap(s) < n {
+		return make([]T, n)
+	}
+	return s[:n]
+}
+
+func stepMonotone(delta float32, dir, first, rev *int) {
+	if delta == 0 {
+		return
+	}
+	d := 1
+	if delta < 0 {
+		d = -1
+	}
+	if *dir != 0 && *dir != d {
+		*rev++
+	}
+	if *first == 0 {
+		*first = d
+	}
+	*dir = d
+}
 
 func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col mygostyle.Color) bool {
 	return triangulateRingWithFlagsInto(dst, ring, nil, makeTriStyle(col))
@@ -801,34 +833,38 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 
 	dst.reserve(n - 2)
 	sc := triScratchPool.Get()
-	if cap(sc.idx) < n {
-		sc.idx = make([]int, n)
-	} else {
-		sc.idx = sc.idx[:n]
-	}
-	if cap(sc.edgeExt) < n {
-		sc.edgeExt = make([]bool, n)
-	} else {
-		sc.edgeExt = sc.edgeExt[:n]
-	}
-	idx := sc.idx
-	edgeExt := sc.edgeExt
+	sc.pts = growSlice(sc.pts, n)
+	sc.edgeExt = growSlice(sc.edgeExt, n)
+	sc.prev = growSlice(sc.prev, n)
+	sc.next = growSlice(sc.next, n)
+	sc.cr = growSlice(sc.cr, n)
+	sc.earArea = growSlice(sc.earArea, n)
+	sc.blocked = growSlice(sc.blocked, n)
+	sc.inReflex = growSlice(sc.inReflex, n)
+	sc.alive = growSlice(sc.alive, n)
 	defer func() {
-		if cap(sc.idx) <= 4096 && cap(sc.edgeExt) <= 4096 {
+		if cap(sc.pts) <= 4096 {
 			triScratchPool.Put(sc)
 		}
 	}()
 
-	for i := range n {
-		if area2 > 0 {
-			idx[i] = i
-			if len(initEdgeExt) == n {
-				edgeExt[i] = initEdgeExt[i]
-			} else {
+	pts, edgeExt := sc.pts, sc.edgeExt
+	prev, next := sc.prev, sc.next
+	crArr, earArea := sc.cr, sc.earArea
+	blocked, inReflex, alive := sc.blocked, sc.inReflex, sc.alive
+
+	if area2 > 0 {
+		copy(pts, ring)
+		if len(initEdgeExt) == n {
+			copy(edgeExt, initEdgeExt)
+		} else {
+			for i := range n {
 				edgeExt[i] = true
 			}
-		} else {
-			idx[i] = n - 1 - i
+		}
+	} else {
+		for i := range n {
+			pts[i] = ring[n-1-i]
 			if len(initEdgeExt) == n {
 				edgeExt[i] = initEdgeExt[(n-2-i+n)%n]
 			} else {
@@ -837,76 +873,192 @@ func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt 
 		}
 	}
 
-	m := n
-	removeVert := func(i, prev int, newPrevExt bool) {
-		copy(idx[i:], idx[i+1:m])
-		copy(edgeExt[i:], edgeExt[i+1:m])
-		if prev < i {
-			edgeExt[prev] = newPrevExt
-		} else {
-			edgeExt[m-2] = newPrevExt
+	for i := range n {
+		prev[i], next[i] = i-1, i+1
+		alive[i], inReflex[i], blocked[i] = true, false, false
+	}
+	prev[0], next[n-1] = n-1, 0
+
+	m, head := n, 0
+	reflex := sc.reflex[:0]
+	reflexDirty := false
+
+	unlink := func(v int, newPrevExt bool) {
+		p, q := prev[v], next[v]
+		next[p], prev[q], edgeExt[p] = q, p, newPrevExt
+		alive[v] = false
+		if head == v {
+			head = q
 		}
 		m--
 	}
 
-	for guard := m * 3; m > 3 && guard > 0; guard-- {
-		bestEarIdx, bestEarPrev, bestEarNext := -1, 0, 0
-		bestEarArea := float32(math.MaxFloat32)
-		bestRelaxIdx, bestRelaxCr := -1, float32(-1)
-		removedCollinear := false
-		for i := range m {
-			prev, next := (i-1+m)%m, (i+1)%m
-			pa, pb, pc := ring[idx[prev]], ring[idx[i]], ring[idx[next]]
-			cr := cross2D(pa, pb, pc)
-			if cr <= 1e-5 {
-				if cr >= -1e-5 && edgeExt[prev] && edgeExt[i] && (pb[0]-pa[0])*(pc[0]-pb[0])+(pb[1]-pa[1])*(pc[1]-pb[1]) > 0 {
-					removeVert(i, prev, true)
-					removedCollinear = true
-					break
-				}
-				continue
-			}
-			if cr > bestRelaxCr {
-				bestRelaxCr, bestRelaxIdx = cr, i
-			}
-			tb := ringBBox{min(pa[0], pb[0], pc[0]), min(pa[1], pb[1], pc[1]), max(pa[0], pb[0], pc[0]), max(pa[1], pb[1], pc[1])}
-			earArea := (tb.maxX - tb.minX + 3) * (tb.maxY - tb.minY + 3)
-			if earArea >= bestEarArea {
-				continue
-			}
-			hasInside := false
-			for j := range m {
-				if j == prev || j == i || j == next {
-					continue
-				}
-				pt := ring[idx[j]]
-				if pt != pa && pt != pb && pt != pc && tb.contains(pt) && pointInTriCCW(pt, pa, pb, pc) {
-					hasInside = true
-					break
-				}
-			}
-			if hasInside {
-				continue
-			}
-			bestEarArea = earArea
-			bestEarIdx, bestEarPrev, bestEarNext = i, prev, next
+	isCollinearExt := func(v int, cr float32) bool {
+		p, q := prev[v], next[v]
+		if cr > 1e-5 || cr < -1e-5 || !edgeExt[p] || !edgeExt[v] {
+			return false
 		}
-		if removedCollinear {
-			continue
+		pa, pb, pc := pts[p], pts[v], pts[q]
+		return (pb[0]-pa[0])*(pc[0]-pb[0])+(pb[1]-pa[1])*(pc[1]-pb[1]) > 0
+	}
+
+	updateVert := func(v int) {
+		pa, pb, pc := pts[prev[v]], pts[v], pts[next[v]]
+		cr := cross2D(pa, pb, pc)
+		crArr[v], blocked[v] = cr, false
+		if cr <= 1e-5 {
+			earArea[v] = float32(math.MaxFloat32)
+			if !inReflex[v] {
+				inReflex[v] = true
+				reflex = append(reflex, v)
+			}
+			return
 		}
-		if bestEarIdx >= 0 {
-			pa, pb, pc := ring[idx[bestEarPrev]], ring[idx[bestEarIdx]], ring[idx[bestEarNext]]
-			dst.addTriangle(pa, pb, pc, edgeExt[bestEarPrev], edgeExt[bestEarIdx], false, style)
-			removeVert(bestEarIdx, bestEarPrev, false)
-		} else {
-			i := max(0, bestRelaxIdx)
-			prev, next := (i-1+m)%m, (i+1)%m
-			dst.addTriangle(ring[idx[prev]], ring[idx[i]], ring[idx[next]], edgeExt[prev], edgeExt[i], false, style)
-			removeVert(i, prev, false)
+		if inReflex[v] {
+			inReflex[v] = false
+			reflexDirty = true
+		}
+		minX, maxX := min(pa[0], pb[0], pc[0]), max(pa[0], pb[0], pc[0])
+		minY, maxY := min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1])
+		earArea[v] = (maxX - minX + 3) * (maxY - minY + 3)
+	}
+
+	clipVert := func(v int) {
+		p, q := prev[v], next[v]
+		dst.addTriangle(pts[p], pts[v], pts[q], edgeExt[p], edgeExt[v], false, style)
+		unlink(v, false)
+		updateVert(p)
+		updateVert(q)
+		for _, nb := range [2]int{p, q} {
+			if m > 3 && alive[nb] && isCollinearExt(nb, crArr[nb]) {
+				np, nq := prev[nb], next[nb]
+				unlink(nb, true)
+				updateVert(np)
+				updateVert(nq)
+			}
 		}
 	}
+
+	// Single-pass collinear exterior vertex collapse before classification.
+	for v, steps := head, 0; m > 3 && steps < m; {
+		p, q := prev[v], next[v]
+		if isCollinearExt(v, cross2D(pts[p], pts[v], pts[q])) {
+			unlink(v, true)
+			v, steps = p, 0
+			continue
+		}
+		v, steps = q, steps+1
+	}
+
+	// Classify vertices and test strict simple convexity (all CCW + <=2 X/Y reversals).
+	xDir, yDir, firstX, firstY, xRev, yRev := 0, 0, 0, 0, 0, 0
+	allConvex := m > 3
+	for v, i := head, 0; i < m; v, i = next[v], i+1 {
+		updateVert(v)
+		if inReflex[v] {
+			allConvex = false
+		} else if allConvex {
+			pb, pc := pts[v], pts[next[v]]
+			stepMonotone(pc[0]-pb[0], &xDir, &firstX, &xRev)
+			stepMonotone(pc[1]-pb[1], &yDir, &firstY, &yRev)
+		}
+	}
+	if allConvex {
+		if xDir != 0 && firstX != 0 && xDir != firstX {
+			xRev++
+		}
+		if yDir != 0 && firstY != 0 && yDir != firstY {
+			yRev++
+		}
+	}
+	skipInsideCheck := allConvex && xRev <= 2 && yRev <= 2
+
+	// Lazy minimum-area ear clipping: pick minimum earArea among unblocked convex
+	// vertices and verify against reflex vertices only (skip check if simple convex).
+	for guard := m * 3; m > 3 && guard > 0; guard-- {
+		if reflexDirty {
+			w := 0
+			for _, rv := range reflex {
+				if alive[rv] && inReflex[rv] {
+					reflex[w] = rv
+					w++
+				}
+			}
+			reflex, reflexDirty = reflex[:w], false
+		}
+		clipped := false
+		for retry := range 2 {
+			for {
+				best, bestArea := -1, float32(math.MaxFloat32)
+				for v, i := head, 0; i < m; v, i = next[v], i+1 {
+					if !blocked[v] && earArea[v] < bestArea {
+						best, bestArea = v, earArea[v]
+					}
+				}
+				if best < 0 {
+					break
+				}
+				if !skipInsideCheck {
+					p, q := prev[best], next[best]
+					pa, pb, pc := pts[p], pts[best], pts[q]
+					tb := ringBBox{min(pa[0], pb[0], pc[0]), min(pa[1], pb[1], pc[1]), max(pa[0], pb[0], pc[0]), max(pa[1], pb[1], pc[1])}
+					hasInside := false
+					if len(reflex) > 0 {
+						for _, rv := range reflex {
+							if !alive[rv] || !inReflex[rv] || rv == p || rv == best || rv == q {
+								continue
+							}
+							if pt := pts[rv]; pt != pa && pt != pb && pt != pc && tb.contains(pt) && pointInTriCCW(pt, pa, pb, pc) {
+								hasInside = true
+								break
+							}
+						}
+					} else {
+						for u := next[q]; u != p; u = next[u] {
+							if pt := pts[u]; pt != pa && pt != pb && pt != pc && tb.contains(pt) && pointInTriCCW(pt, pa, pb, pc) {
+								hasInside = true
+								break
+							}
+						}
+					}
+					if hasInside {
+						blocked[best] = true
+						continue
+					}
+				}
+				clipVert(best)
+				clipped = true
+				break
+			}
+			if clipped || retry == 1 {
+				break
+			}
+			anyReset := false
+			for v, i := head, 0; i < m; v, i = next[v], i+1 {
+				if blocked[v] {
+					blocked[v], anyReset = false, true
+				}
+			}
+			if !anyReset {
+				break
+			}
+		}
+		if !clipped {
+			bestRelax, bestCr := head, float32(-math.MaxFloat32)
+			for v, i := head, 0; i < m; v, i = next[v], i+1 {
+				if crArr[v] > bestCr {
+					bestRelax, bestCr = v, crArr[v]
+				}
+			}
+			clipVert(bestRelax)
+		}
+	}
+	sc.reflex = reflex[:0]
 	if m == 3 {
-		dst.addTriangle(ring[idx[0]], ring[idx[1]], ring[idx[2]], edgeExt[0], edgeExt[1], edgeExt[2], style)
+		a := head
+		b := next[a]
+		c := next[b]
+		dst.addTriangle(pts[a], pts[b], pts[c], edgeExt[a], edgeExt[b], edgeExt[c], style)
 	}
 	return true
 }

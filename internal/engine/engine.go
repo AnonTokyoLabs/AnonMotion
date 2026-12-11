@@ -375,7 +375,7 @@ func (e *Engine) Composition() render.Composition {
 			}
 			mountRetainedRootShells(func(shells *rootEffectShells) {
 				_ = f.Exact()
-				e.renderFrameWithShells(f, shells)
+				e.renderFrameWithShells(f, shells, false)
 			})
 		},
 	}
@@ -417,10 +417,10 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 }
 
 func (e *Engine) renderFrame(f render.Frame) {
-	e.renderFrameWithShells(f, nil)
+	e.renderFrameWithShells(f, nil, false)
 }
 
-func (e *Engine) renderFrameWithShells(f render.Frame, shells *rootEffectShells) {
+func (e *Engine) renderFrameWithShells(f render.Frame, shells *rootEffectShells, muteAudio bool) {
 	if e.Err() != nil {
 		return
 	}
@@ -443,6 +443,11 @@ func (e *Engine) renderFrameWithShells(f render.Frame, shells *rootEffectShells)
 	}
 	vm.rootShells = shells
 	defer func() { vm.rootShells = nil }()
+	if muteAudio {
+		prevMute := vm.muteAudio
+		vm.muteAudio = true
+		defer func() { vm.muteAudio = prevMute }()
+	}
 	if ps := e.activePass.Load(); ps != nil {
 		if ps.isAudioPass() {
 			if !e.HasAudio() {
@@ -1097,11 +1102,11 @@ func (e *Engine) makeSoundHandle(r *engine.Realm, id int64) (engine.Value, error
 	if err != nil {
 		return hVal, err
 	}
-	if pcm, ok := e.assets.SoundPCM(id); ok && pcm != nil && pcm.Rate > 0 && pcm.Channels > 0 {
+	if meta, ok := e.assets.SoundMeta(id); ok && meta.Rate > 0 && meta.Channels > 0 {
 		o := hVal.AsObject()
-		_ = o.SetProp(r, engine.InternKey("sampleRate"), moejs.Int(int64(pcm.Rate)))
-		_ = o.SetProp(r, engine.InternKey("channelCount"), moejs.Int(int64(pcm.Channels)))
-		_ = o.SetProp(r, engine.InternKey("durationInSeconds"), moejs.Number(pcm.DurationSeconds()))
+		_ = o.SetProp(r, engine.InternKey("sampleRate"), moejs.Int(int64(meta.Rate)))
+		_ = o.SetProp(r, engine.InternKey("channelCount"), moejs.Int(int64(meta.Channels)))
+		_ = o.SetProp(r, engine.InternKey("durationInSeconds"), moejs.Number(meta.DurationSeconds))
 	}
 	return hVal, nil
 }

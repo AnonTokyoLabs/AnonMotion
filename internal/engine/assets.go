@@ -27,6 +27,33 @@ type GifClip = ammedia.GifClip
 
 var registeredFonts adt.SyncMap[string, struct{}]
 
+// SoundMeta holds lightweight header metadata for a registered sound asset.
+type SoundMeta struct {
+	Rate            int
+	Channels        int
+	DurationSeconds float64
+}
+
+type lazySoundEntry struct {
+	meta     SoundMeta
+	fullPath string
+	once     sync.Once
+	sound    *render.Sound
+	pcm      *amaudio.PCM
+}
+
+func (l *lazySoundEntry) load() (*render.Sound, *amaudio.PCM) {
+	l.once.Do(func() {
+		samples, rate, keep, err := decodeSoundFile(l.fullPath)
+		if err != nil {
+			return
+		}
+		l.pcm = &amaudio.PCM{Rate: rate, Channels: keep, Samples: samples}
+		l.sound = render.SoundOf(rate, keep, samples)
+	})
+	return l.sound, l.pcm
+}
+
 // AssetRegistry holds preloaded or lazily cached, immutable media assets
 // (sounds, bitmaps, custom Kage GPU shaders, and SVG paths) shared safely across
 // all render workers.
@@ -37,6 +64,7 @@ type AssetRegistry struct {
 	mu           sync.RWMutex
 	sounds       map[int64]*render.Sound
 	soundPCM     map[int64]*amaudio.PCM
+	lazySounds   map[int64]*lazySoundEntry
 	images       map[int64]*ui.Bitmap
 	imagesWarmed bool
 	gifs         map[int64]*GifClip
@@ -73,13 +101,14 @@ func (a *AssetRegistry) WarmImages() {
 
 func newAssetRegistry(rootDir string) *AssetRegistry {
 	return &AssetRegistry{
-		rootDir:  rootDir,
-		sounds:   make(map[int64]*render.Sound),
-		soundPCM: make(map[int64]*amaudio.PCM),
-		images:   make(map[int64]*ui.Bitmap),
-		gifs:     make(map[int64]*GifClip),
-		videos:   make(map[int64]*VideoClip),
-		shaders:  make(map[int64]*shader.Shader),
+		rootDir:    rootDir,
+		sounds:     make(map[int64]*render.Sound),
+		soundPCM:   make(map[int64]*amaudio.PCM),
+		lazySounds: make(map[int64]*lazySoundEntry),
+		images:     make(map[int64]*ui.Bitmap),
+		gifs:       make(map[int64]*GifClip),
+		videos:     make(map[int64]*VideoClip),
+		shaders:    make(map[int64]*shader.Shader),
 	}
 }
 
@@ -206,8 +235,9 @@ func (a *AssetRegistry) LoadCached(kind, path string, videoOpts VideoOptions) (i
 	}
 }
 
-// LoadSound decodes a WAV/MP3/etc. audio file (local path or HTTP/HTTPS URL)
-// into both a *render.Sound and raw PCM samples.
+// LoadSound registers an audio file (local path or HTTP/HTTPS URL). Formats with
+// known duration from audio.NewDecoder are header-validated immediately and
+// decoded lazily on first PCM/audio access so still renders skip decoding.
 func (a *AssetRegistry) LoadSound(path string) (int64, error) {
 	full, err := a.resolveFile(path, ".mp3")
 	if err != nil {
@@ -217,36 +247,72 @@ func (a *AssetRegistry) LoadSound(path string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("assets.sound(%q): %w", path, err)
 	}
-	defer f.Close()
-	dec, _, err := audio.NewDecoder(f)
-	if err != nil {
+	dec, _, decErr := audio.NewDecoder(f)
+	if decErr != nil {
+		f.Close()
 		samples, rate, keep, ferr := decodeAudioWithFFmpeg(full)
 		if ferr != nil {
-			return 0, fmt.Errorf("assets.sound(%q): %w (ffmpeg fallback: %v)", path, err, ferr)
+			return 0, fmt.Errorf("assets.sound(%q): %w (ffmpeg fallback: %v)", path, decErr, ferr)
 		}
 		return a.registerSound(rate, keep, samples), nil
 	}
 	ch, rate := dec.Channels(), dec.SampleRate()
 	if ch < 1 || rate <= 0 {
+		f.Close()
 		return 0, fmt.Errorf("assets.sound(%q): invalid audio format", path)
 	}
 	keep := min(ch, 2)
+	if length := dec.Len(); length > 0 {
+		f.Close()
+		return regPut(a, a.lazySounds, &lazySoundEntry{
+			meta:     SoundMeta{Rate: rate, Channels: keep, DurationSeconds: float64(length) / float64(rate)},
+			fullPath: full,
+		}), nil
+	}
+	samples := readAllDecoder(dec, ch, keep)
+	f.Close()
+	return a.registerSound(rate, keep, samples), nil
+}
+
+func decodeSoundFile(fullPath string) ([]float32, int, int, error) {
+	f, err := os.Open(fullPath)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer f.Close()
+	dec, _, err := audio.NewDecoder(f)
+	if err != nil {
+		return decodeAudioWithFFmpeg(fullPath)
+	}
+	ch, rate := dec.Channels(), dec.SampleRate()
+	if ch < 1 || rate <= 0 {
+		return nil, 0, 0, fmt.Errorf("invalid audio format")
+	}
+	keep := min(ch, 2)
+	return readAllDecoder(dec, ch, keep), rate, keep, nil
+}
+
+func readAllDecoder(dec audio.Decoder, ch, keep int) []float32 {
 	var samples []float32
 	if n := dec.Len(); n > 0 && n < 1<<26 {
 		samples = make([]float32, 0, n*int64(keep))
 	}
-	buf := make([]float32, 4096/ch*ch)
+	buf := make([]float32, max(ch, (65536/ch)*ch))
 	for {
 		n, rerr := dec.Read(buf)
 		n -= n % ch
-		for i := 0; i < n; i += ch {
-			samples = append(samples, buf[i:i+keep]...)
+		if keep == ch {
+			samples = append(samples, buf[:n]...)
+		} else {
+			for i := 0; i < n; i += ch {
+				samples = append(samples, buf[i:i+keep]...)
+			}
 		}
 		if rerr != nil {
 			break
 		}
 	}
-	return a.registerSound(rate, keep, samples), nil
+	return samples
 }
 
 func decodeAudioWithFFmpeg(fullPath string) ([]float32, int, int, error) {
@@ -301,14 +367,62 @@ func (a *AssetRegistry) LoadImage(path string) (int64, error) {
 	return regPut(a, a.images, bmp), nil
 }
 
-func (a *AssetRegistry) Sound(id int64) (*render.Sound, bool)   { return regGet(a, a.sounds, id) }
-func (a *AssetRegistry) SoundPCM(id int64) (*amaudio.PCM, bool) { return regGet(a, a.soundPCM, id) }
+func (a *AssetRegistry) Sound(id int64) (*render.Sound, bool) {
+	a.mu.RLock()
+	if s, ok := a.sounds[id]; ok {
+		a.mu.RUnlock()
+		return s, true
+	}
+	lazy, hasLazy := a.lazySounds[id]
+	a.mu.RUnlock()
+	if !hasLazy {
+		return nil, false
+	}
+	s, _ := lazy.load()
+	return s, s != nil
+}
+
+func (a *AssetRegistry) SoundPCM(id int64) (*amaudio.PCM, bool) {
+	a.mu.RLock()
+	if p, ok := a.soundPCM[id]; ok {
+		a.mu.RUnlock()
+		return p, true
+	}
+	lazy, hasLazy := a.lazySounds[id]
+	a.mu.RUnlock()
+	if !hasLazy {
+		return nil, false
+	}
+	_, p := lazy.load()
+	return p, p != nil
+}
+
+func (a *AssetRegistry) SoundMeta(id int64) (SoundMeta, bool) {
+	a.mu.RLock()
+	if lazy, ok := a.lazySounds[id]; ok {
+		a.mu.RUnlock()
+		return lazy.meta, true
+	}
+	if p, ok := a.soundPCM[id]; ok && p != nil {
+		meta := SoundMeta{Rate: p.Rate, Channels: p.Channels, DurationSeconds: p.DurationSeconds()}
+		a.mu.RUnlock()
+		return meta, true
+	}
+	a.mu.RUnlock()
+	return SoundMeta{}, false
+}
+
 func (a *AssetRegistry) Image(id int64) (*ui.Bitmap, bool)      { return regGet(a, a.images, id) }
 func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)          { return regGet(a, a.gifs, id) }
 func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)      { return regGet(a, a.videos, id) }
 func (a *AssetRegistry) Shader(id int64) (*shader.Shader, bool) { return regGet(a, a.shaders, id) }
-func (a *AssetRegistry) SoundCount() int                        { return regLen(a, a.sounds) }
-func (a *AssetRegistry) VideoCount() int                        { return regLen(a, a.videos) }
+func (a *AssetRegistry) SoundCount() int {
+	a.mu.RLock()
+	n := len(a.sounds) + len(a.lazySounds)
+	a.mu.RUnlock()
+	return n
+}
+func (a *AssetRegistry) VideoCount() int { return regLen(a, a.videos) }
 
 func (a *AssetRegistry) ImageSize(id int64) (int, int, bool) {
 	bmp, ok := a.Image(id)

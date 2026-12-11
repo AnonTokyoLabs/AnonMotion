@@ -5,10 +5,14 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
+
+	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 )
 
 func TestRemoteAssetHTTPCache(t *testing.T) {
@@ -54,5 +58,62 @@ func TestRemoteAssetHTTPCache(t *testing.T) {
 	}
 	if got := hits.Load(); got != 2 {
 		t.Fatalf("expected exactly 2 HTTP fetches (1 per URL, 2nd cached), got %d", got)
+	}
+}
+
+func TestLazyWAVLoadAndExactPCM(t *testing.T) {
+	dir := t.TempDir()
+	wavPath := filepath.Join(dir, "tone.wav")
+	wantInt16 := make([]int16, 480*2)
+	for i := range 480 {
+		v := int16(math.Round(math.Sin(float64(i)*0.1) * 16000))
+		wantInt16[i*2] = v
+		wantInt16[i*2+1] = -v
+	}
+	if err := amaudio.WriteWAV(wavPath, 48000, 2, wantInt16); err != nil {
+		t.Fatalf("WriteWAV: %v", err)
+	}
+
+	reg := newAssetRegistry(dir)
+	id, err := reg.LoadSound("tone.wav")
+	if err != nil {
+		t.Fatalf("LoadSound: %v", err)
+	}
+	if reg.SoundCount() != 1 {
+		t.Fatalf("SoundCount = %d, want 1", reg.SoundCount())
+	}
+
+	meta, ok := reg.SoundMeta(id)
+	if !ok {
+		t.Fatalf("SoundMeta(%d) not found", id)
+	}
+	if meta.Rate != 48000 || meta.Channels != 2 || math.Abs(meta.DurationSeconds-0.01) > 1e-6 {
+		t.Fatalf("unexpected SoundMeta: %+v", meta)
+	}
+
+	// Verify WAV was not eagerly decoded before Sound()/SoundPCM() access.
+	reg.mu.RLock()
+	lazy := reg.lazySounds[id]
+	eagerPCM := lazy != nil && lazy.pcm != nil
+	reg.mu.RUnlock()
+	if lazy == nil || eagerPCM {
+		t.Fatalf("expected lazy sound entry to stay undecoded until PCM access")
+	}
+
+	pcm, ok := reg.SoundPCM(id)
+	if !ok || pcm == nil {
+		t.Fatalf("SoundPCM(%d) failed", id)
+	}
+	if pcm.Rate != 48000 || pcm.Channels != 2 || len(pcm.Samples) != len(wantInt16) {
+		t.Fatalf("unexpected PCM: rate=%d ch=%d len=%d", pcm.Rate, pcm.Channels, len(pcm.Samples))
+	}
+	for i, w := range wantInt16 {
+		wantF := float32(w) / 32768.0
+		if diff := math.Abs(float64(pcm.Samples[i] - wantF)); diff > 1e-6 {
+			t.Fatalf("sample[%d] = %v, want %v", i, pcm.Samples[i], wantF)
+		}
+	}
+	if snd, ok := reg.Sound(id); !ok || snd == nil {
+		t.Fatalf("Sound(%d) failed after lazy decode", id)
 	}
 }
