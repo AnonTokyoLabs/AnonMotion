@@ -119,3 +119,70 @@ func TestBenchmarkCLIAndHelpers(t *testing.T) {
 		t.Fatalf("unexpected benchmark JSON report: %+v", report)
 	}
 }
+
+func TestStdlibCLI(t *testing.T) {
+	// List mode (default, -ls, and subdirectory)
+	for _, args := range [][]string{nil, {"-ls"}} {
+		var listBuf bytes.Buffer
+		if err := runStdlibTo(&listBuf, args); err != nil {
+			t.Fatalf("stdlib %v failed: %v", args, err)
+		}
+		out := listBuf.String()
+		for _, want := range []string{"types/effects.d.ts", "types/ui.d.ts", "src/easing.ts", "src/effects/blur.ts"} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("expected %q in list output:\n%s", want, out)
+			}
+		}
+	}
+
+	var subBuf bytes.Buffer
+	if err := runStdlibTo(&subBuf, []string{"-ls", "src/effects"}); err != nil {
+		t.Fatalf("stdlib -ls src/effects failed: %v", err)
+	}
+	if !strings.Contains(subBuf.String(), "src/effects/blur.ts") || strings.Contains(subBuf.String(), "types/") {
+		t.Fatalf("unexpected subdir list:\n%s", subBuf.String())
+	}
+
+	// Read virtual file directly + line range
+	var dtsBuf bytes.Buffer
+	if err := runStdlibTo(&dtsBuf, []string{"types/effects.d.ts"}); err != nil {
+		t.Fatalf("stdlib types/effects.d.ts failed: %v", err)
+	}
+	if !strings.Contains(dtsBuf.String(), "export const glow:") {
+		t.Fatalf("expected glow export in types/effects.d.ts")
+	}
+
+	var sliceBuf bytes.Buffer
+	if err := runStdlibTo(&sliceBuf, []string{"-lines", "1-5", "src/easing.ts"}); err != nil {
+		t.Fatalf("stdlib -lines 1-5 src/easing.ts failed: %v", err)
+	}
+	if !strings.Contains(sliceBuf.String(), "   1: ") || !strings.Contains(sliceBuf.String(), "EasingFunction") {
+		t.Fatalf("unexpected sliced output:\n%s", sliceBuf.String())
+	}
+
+	// Module short-name fallback still works
+	var modBuf bytes.Buffer
+	if err := runStdlibTo(&modBuf, []string{"effects"}); err != nil {
+		t.Fatalf("stdlib effects failed: %v", err)
+	}
+	if !strings.Contains(modBuf.String(), "export const glow:") {
+		t.Fatalf("expected glow export for module shorthand")
+	}
+
+	// Search default scope (types/) and explicit src scope
+	var searchBuf bytes.Buffer
+	if err := runStdlibTo(&searchBuf, []string{"-search", "Scene3D"}); err != nil {
+		t.Fatalf("stdlib -search failed: %v", err)
+	}
+	if !strings.Contains(searchBuf.String(), "types/3d.d.ts:") {
+		t.Fatalf("expected types/3d.d.ts hit in search output:\n%s", searchBuf.String())
+	}
+
+	var srcSearch bytes.Buffer
+	if err := runStdlibTo(&srcSearch, []string{"-search", "EasingFunction", "src"}); err != nil {
+		t.Fatalf("stdlib -search src failed: %v", err)
+	}
+	if !strings.Contains(srcSearch.String(), "src/easing.ts:") {
+		t.Fatalf("expected src/easing.ts hit in src search:\n%s", srcSearch.String())
+	}
+}

@@ -261,7 +261,7 @@ See [`examples/player-demo/main.go`](examples/player-demo/main.go) for a complet
 
 - **User Documentation ([`docs/README.md`](docs/README.md))**: [Getting started](docs/getting-started.md), [Compositions](docs/compositions.md), [Timeline & staging](docs/timeline.md), [Motion & transitions](docs/motion.md), [Audio](docs/audio.md), [Media & fonts](docs/media.md), [UI & Canvas](docs/ui/README.md), [GPU Shaders & 77 Effects](docs/shaders/README.md), [Rendering & encoding](docs/rendering.md), [Studio & Player](docs/studio-and-player.md), and [CLI reference](docs/cli.md).
 - **Developer Documentation ([`docs/dev/README.md`](docs/dev/README.md))**: Internal engineering guides for contributors — [Architecture](docs/dev/architecture.md), [Shader compiler & effects](docs/dev/shader-compiler.md), [Canvas, media & audio internals](docs/dev/canvas-and-media.md), and [Testing & stdlib workflow](docs/dev/testing-and-stdlib.md).
-- **Agent Skills ([`skills/`](skills/))**: Ready-to-use skills for AI coding agents authoring AnonMotion videos — [`anonmotion-usage`](skills/anonmotion-usage/SKILL.md), [`anonmotion-visuals`](skills/anonmotion-visuals/SKILL.md), [`anonmotion-motion`](skills/anonmotion-motion/SKILL.md), [`anonmotion-shaders`](skills/anonmotion-shaders/SKILL.md), and [`anonmotion-audio`](skills/anonmotion-audio/SKILL.md).
+- **Agent Skills ([`skills/`](skills/))**: Ready-to-use skills for AI coding agents directing and authoring AnonMotion videos — [`anonmotion-director`](skills/anonmotion-director/SKILL.md), [`anonmotion-cli`](skills/anonmotion-cli/SKILL.md) (with `visuals`, `motion`, `shaders`, and `audio` references), [`reverse-video`](skills/reverse-video/SKILL.md), and [`video-styles`](skills/video-styles/SKILL.md).
 
 ---
 

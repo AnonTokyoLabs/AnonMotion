@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"image/png"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,7 +19,6 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/studio"
-	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
 	"github.com/egoist/mygo/plugins/render"
 )
 
@@ -44,8 +44,7 @@ func main() {
 	case "list", "ls":
 		err = runList(args)
 	case "stdlib", "modules":
-		runStdlib()
-		return
+		err = runStdlib(args)
 	case "init":
 		err = runInit(args)
 	case "doctor":
@@ -75,7 +74,7 @@ Usage:
   anonmotion still   [flags] <entry.tsx>   Render a single frame to PNG
   anonmotion preview [flags] <entry.tsx>   Open native Studio preview window with hot reload
   anonmotion list      <entry.tsx>           List compositions in a single file or multi-composition entry
-  anonmotion stdlib                          List built-in AnonMotion standard library modules & aliases
+  anonmotion stdlib  [flags] [path]        Browse & search the embedded stdlib virtual FS (types/*.d.ts & src/*.ts)
   anonmotion init      <dir>                 Scaffold an engineered multi-file AnonMotion video project
   anonmotion doctor    [flags]               Check GPU/CPU renderers, FFmpeg, hardware encoders, and disk cache
   anonmotion benchmark [flags] [entry.tsx]   Benchmark renderer/encoder/worker throughput (built-in or entry file)
@@ -133,6 +132,11 @@ Clean flags:
   -cache          Clean only remote media & Google Fonts disk cache
   -temp           Clean only stray .anonmotion-* temporary files
   -json           Output structured JSON result
+
+Stdlib flags (virtual FS mounted at types/ and src/):
+  -ls             List files in the virtual stdlib FS (optional path: types, src, src/effects)
+  -search QUERY   Search lines across virtual stdlib files (default scope: types/; pass src or . as path)
+  -lines RANGE    Slice 1-based line range when reading a file (e.g. 1-60 or 40-)
 `)
 }
 
@@ -162,18 +166,93 @@ func ensureParentDir(path string) error {
 	return nil
 }
 
-func runStdlib() {
-	fmt.Println("AnonMotion Built-in Standard Library Modules:")
-	for _, m := range stdlib.Modules {
-		if m.Internal {
-			continue
-		}
-		aliases := ""
-		if len(m.Aliases) > 0 {
-			aliases = "  [aliases: " + strings.Join(m.Aliases, ", ") + "]"
-		}
-		fmt.Printf("  %-26s %s%s\n", m.Canonical, m.Summary, aliases)
+func runStdlib(args []string) error {
+	return runStdlibTo(os.Stdout, args)
+}
+
+func runStdlibTo(w io.Writer, args []string) error {
+	fsFlags := flag.NewFlagSet("stdlib", flag.ContinueOnError)
+	fsFlags.SetOutput(w)
+	listMode := fsFlags.Bool("ls", false, "list files in the virtual stdlib FS")
+	searchQuery := fsFlags.String("search", "", "search lines across virtual stdlib files")
+	lineRange := fsFlags.String("lines", "", "1-based line range to display when reading a file (e.g. 1-60)")
+	if err := fsFlags.Parse(args); err != nil {
+		return err
 	}
+
+	var vfs stdlibVFS
+
+	if q := strings.TrimSpace(*searchQuery); q != "" {
+		scope := ""
+		if fsFlags.NArg() > 1 {
+			return fmt.Errorf("stdlib -search accepts at most one path scope")
+		}
+		if fsFlags.NArg() == 1 {
+			scope = fsFlags.Arg(0)
+		}
+		hits, err := vfsSearch(vfs, q, scope)
+		if err != nil {
+			return err
+		}
+		if len(hits) == 0 {
+			fmt.Fprintf(w, "No stdlib matches for %q.\n", q)
+			return nil
+		}
+		for _, h := range hits {
+			fmt.Fprintf(w, "%s:%d: %s\n", h.Path, h.Line, h.Text)
+		}
+		return nil
+	}
+
+	if *listMode || fsFlags.NArg() == 0 {
+		target := "."
+		if fsFlags.NArg() > 1 {
+			return fmt.Errorf("stdlib -ls accepts at most one path")
+		}
+		if fsFlags.NArg() == 1 {
+			target = fsFlags.Arg(0)
+		}
+		entries, err := vfsList(vfs, target)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			fmt.Fprintf(w, "%-28s %4d lines  %8s\n", e.Path, e.Lines, formatBytes(int64(e.Bytes)))
+		}
+		return nil
+	}
+
+	if fsFlags.NArg() > 1 {
+		return fmt.Errorf("stdlib accepts at most one virtual path or module name")
+	}
+
+	resolved, content, isDir, err := vfsResolveAndRead(vfs, fsFlags.Arg(0))
+	if err != nil {
+		return err
+	}
+	if isDir {
+		entries, err := vfsList(vfs, resolved)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			fmt.Fprintf(w, "%-28s %4d lines  %8s\n", e.Path, e.Lines, formatBytes(int64(e.Bytes)))
+		}
+		return nil
+	}
+	if strings.TrimSpace(*lineRange) != "" {
+		sliced, err := sliceLines(content, *lineRange)
+		if err != nil {
+			return err
+		}
+		fmt.Fprint(w, sliced)
+		return nil
+	}
+	fmt.Fprint(w, content)
+	if !strings.HasSuffix(content, "\n") {
+		fmt.Fprintln(w)
+	}
+	return nil
 }
 
 func runList(args []string) error {

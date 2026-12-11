@@ -148,10 +148,9 @@ in TypeScript and composing built-in post-processing passes:
 ## Reference
 
 - [The anonmotion CLI](cli.md): every command, flag, and module alias.
-- [Agent skills](../skills/anonmotion-usage/SKILL.md): modular skills under
-  `skills/` (`anonmotion-usage`, `anonmotion-visuals`, `anonmotion-motion`,
-  `anonmotion-shaders`, `anonmotion-audio`) for AI coding agents authoring
-  AnonMotion videos.
+- [Agent skills](../skills/anonmotion-director/SKILL.md): modular skills under
+  `skills/` (`anonmotion-director`, `anonmotion-cli`, `reverse-video`,
+  `video-styles`) for AI coding agents authoring AnonMotion videos.
 - TypeScript definitions: [`types/anonmotion.d.ts`](../types/anonmotion.d.ts)
   provides full IDE autocompletion and type checking without `node_modules`.
 

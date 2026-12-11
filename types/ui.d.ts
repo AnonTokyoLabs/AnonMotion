@@ -97,20 +97,31 @@ declare module "@anonmotion/ui" {
     motion?: (el: MotionElementHandle) => StyleProps | void;
   }
 
+  export interface SwitchProps extends BaseElementProps { checked?: boolean; }
+  export interface SliderProps extends BaseElementProps { value?: number; min?: number; max?: number; }
+  export interface ProgressProps extends BaseElementProps { value?: number; }
+  export interface ImageProps extends BaseElementProps { src: ImageHandle | string; fit?: ObjectFit; alt?: string; }
+  export interface GifProps extends BaseElementProps { src: GifHandle | string; fit?: ObjectFit; loop?: boolean; playbackRate?: number; startFrom?: number; frame?: number; gifFrame?: number; }
+  export interface VideoProps extends BaseElementProps, AudioPlayOptions { src: VideoHandle | string; frame?: number; fit?: ObjectFit; }
+  export interface PathProps extends BaseElementProps { d: string; trim?: number | [number, number]; stroke?: string; strokeWidth?: number; fillColor?: string; pathScale?: number; }
+  export interface CanvasProps extends BaseElementProps { mode?: "2d"; draw: (ctx: any) => void; /* CanvasContext (default) or HTML5 2D context when mode="2d" */ }
+  export interface PixelCanvasProps extends BaseElementProps { pixelWidth?: number; pixelHeight?: number; pixels?: Uint8Array | Uint8ClampedArray | (() => Uint8Array | Uint8ClampedArray); shader?: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; draw?: (px: PixelContext) => void; }
+  export interface ShaderFillProps extends BaseElementProps { shader: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; images?: ImageHandle[]; backdropBlur?: number; }
+
   export { Audio };
   export const Column: FC, Row: FC, Box: FC, Text: FC, Spacer: FC, Badge: FC, Button: FC, PrimaryButton: FC;
-  export const Switch: FC<BaseElementProps & { checked?: boolean }>;
-  export const Slider: FC<BaseElementProps & { value?: number; min?: number; max?: number }>;
-  export const Progress: FC<BaseElementProps & { value?: number }>;
-  export const Image: FC<BaseElementProps & { src: ImageHandle | string; fit?: ObjectFit; alt?: string }>;
+  export const Switch: FC<SwitchProps>;
+  export const Slider: FC<SliderProps>;
+  export const Progress: FC<ProgressProps>;
+  export const Image: FC<ImageProps>;
   export const Img: typeof Image;
-  export const Gif: FC<BaseElementProps & { src: GifHandle | string; fit?: ObjectFit; loop?: boolean; playbackRate?: number; startFrom?: number; frame?: number; gifFrame?: number }>;
+  export const Gif: FC<GifProps>;
   export const AnimatedImage: typeof Gif;
-  export const Video: FC<BaseElementProps & AudioPlayOptions & { src: VideoHandle | string; frame?: number; fit?: ObjectFit }>;
-  export const Path: FC<BaseElementProps & { d: string; trim?: number | [number, number]; stroke?: string; strokeWidth?: number; fillColor?: string; pathScale?: number }>;
-  export function Canvas(props: BaseElementProps & { mode?: "2d"; draw: (ctx: any) => void }): any;
-  export function PixelCanvas(props: BaseElementProps & { pixelWidth?: number; pixelHeight?: number; pixels?: Uint8Array | Uint8ClampedArray | (() => Uint8Array | Uint8ClampedArray); shader?: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; draw?: (px: PixelContext) => void }): any;
-  export function ShaderFill(props: BaseElementProps & { shader: ShaderHandle | ShaderDescriptor; uniforms?: Record<string, any>; images?: ImageHandle[]; backdropBlur?: number }): any;
+  export const Video: FC<VideoProps>;
+  export const Path: FC<PathProps>;
+  export function Canvas(props: CanvasProps): any;
+  export function PixelCanvas(props: PixelCanvasProps): any;
+  export function ShaderFill(props: ShaderFillProps): any;
 }
 declare module "anonmotion/ui" { export * from "@anonmotion/ui"; }
 declare module "anon:ui" { export * from "@anonmotion/ui"; }
