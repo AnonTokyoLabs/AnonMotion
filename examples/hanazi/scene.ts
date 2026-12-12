@@ -1,7 +1,8 @@
 import cues from "./cues.json";
+import { simulateParticles, createWiggle, createOpacityOverLife } from "@anonmotion/particles";
 import {
-  W, H, FR, PI, DEG, FONT_CJK, PL, type HanaziImages,
-  clamp, lerp, E, springDamped, h1, rnd, hand, kick, addK, popOut,
+  W, H, FPS, FR, PI, DEG, FONT_CJK, PL, type HanaziImages,
+  clamp, lerp, E, springDamped, h1, hand, kick, addK, popOut,
   drawPlacedImage, plate3,
 } from "./helpers";
 import {
@@ -269,17 +270,26 @@ const BYE_SPEC: HZSpec = {
   })),
 };
 
-// Precomputed end-board confetti dots
-const BOARD_CONFETTI = (() => {
-  const Rb = rnd(77);
-  const cols = ["#FFE14D", "#FF7FC8", "#FFFFFF"];
-  return Array.from({ length: 26 }, (_, i) => ({
-    cx: Rb() * W,
-    cy: Rb() * H,
-    r: 5 + Rb() * 9,
-    fill: cols[i % 3],
-  }));
-})();
+// End-board confetti dot emitter powered by @anonmotion/particles
+const CONFETTI_COLORS = ["#FFE14D", "#FF7FC8", "#FFFFFF"] as const;
+const CONFETTI_SPAWNERS = [{
+  id: "hanazi-confetti",
+  rate: 0.28,
+  startFrame: 120,
+  max: 30,
+  position: [W / 2, H * 0.45] as const,
+  shape: "rect" as const,
+  area: { width: W, height: H },
+  velocity: { x: 0.2, y: 0.85, varianceX: 0.45, varianceY: 0.35 },
+  lifespan: 110,
+  lifespanVariance: 25,
+  scale: 9.5,
+  scaleVariance: 4.5,
+}];
+const CONFETTI_BEHAVIORS = [
+  createWiggle(0.05, 0.35, 0.02, { z: false }),
+  createOpacityOverLife([0, 0.85, 0.85, 0]),
+];
 
 function drawEndBoardBg(c: any, t: number): void {
   c.save();
@@ -304,12 +314,21 @@ function drawEndBoardBg(c: any, t: number): void {
   c.fillStyle = rg;
   c.fillRect(0, 0, W, H);
 
-  // Confetti dots
-  c.globalAlpha = 0.85;
-  for (const d of BOARD_CONFETTI) {
-    c.fillStyle = d.fill;
+  // Drifting confetti dots
+  const dots = simulateParticles({
+    frame: t * FPS,
+    fps: FPS,
+    spawners: CONFETTI_SPAWNERS,
+    behaviors: CONFETTI_BEHAVIORS,
+    sortBy: "none",
+  });
+  for (let i = 0; i < dots.length; i++) {
+    const d = dots[i];
+    if (d.opacity <= 0.01) continue;
+    c.globalAlpha = d.opacity;
+    c.fillStyle = CONFETTI_COLORS[d.index % 3];
     c.beginPath();
-    c.arc(d.cx, d.cy, d.r, 0, PI * 2);
+    c.arc(d.position.x, d.position.y, d.scale, 0, PI * 2);
     c.fill();
   }
   c.restore();

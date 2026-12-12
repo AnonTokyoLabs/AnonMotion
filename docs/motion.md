@@ -355,3 +355,41 @@ import { Trail, CameraMotionBlur } from "@anonmotion/motion-blur";
   <SpinningWheel />
 </CameraMotionBlur>
 ```
+
+## Deterministic particles (`@anonmotion/particles`)
+
+Build deterministic, parallel-safe particle effects (confetti, fireflies, fountains,
+3D word flythroughs, sparks) with `<Particles>`, `<Spawner>`, and `<Behavior>`
+(also re-exported from `"anonmotion"`), or drive `<Canvas>` directly with `simulateParticles`:
+
+```tsx
+import { Particles, Spawner, Behavior } from "@anonmotion/particles";
+
+<Particles startFrame={20} centered perspective={1000}>
+  <Spawner
+    burst={40}
+    rate={0.5}
+    position={[960, 540]}
+    shape="circle"
+    area={{ width: 80, height: 80 }}
+    velocity={{ angle: -90, spread: 70, speed: 12, speedVariance: 4 }}
+    lifespan={75}
+    lifespanVariance={15}
+  >
+    <Box width={12} height={8} radius={2} bg="#38bdf8" />
+    <Box width={12} height={8} radius={2} bg="#f43f5e" />
+    <Box width={12} height={8} radius={2} bg="#f59e0b" />
+  </Spawner>
+  <Behavior gravity={{ y: 0.35 }} drag={0.97} spin={{ x: 6, z: 8, varianceZ: 4 }} />
+  <Behavior opacity={[0, 1, 1, 0]} scale={[0.8, 1, 0.4]} />
+</Particles>
+```
+
+- **O(1) closed-form fast path**: constant `gravity`, `drag`, `spin`, `scale`, and
+  multi-stop `opacity` curves resolve analytically with sub-frame accuracy (`useFrame().exact`);
+  `wiggle` turbulence and custom `handler` behaviors seamlessly fall back to exact replay.
+- **Scoped or global behaviors**: `<Behavior>` directly inside `<Particles>` applies
+  globally; `<Behavior>` nested inside a `<Spawner>` applies only to that emitter.
+- **Flexible rendering**: pass one child, multiple variant children (deterministically picked
+  per particle), a `(particle) => JSX` render function, or `renderParticle` (e.g. wrapping
+  particles in `<Object3D>` inside `<Scene3D>`).

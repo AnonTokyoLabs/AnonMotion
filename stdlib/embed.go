@@ -71,6 +71,7 @@ var Modules = []ModuleInfo{
 	pubMod("media-utils", "Audio/video metadata, pure-Go FFT visualizeAudio, visualizeAudioWaveform, and createSmoothSvgPath"),
 	pubMod("captions", "SRT/VTT subtitle parsing, serialization, and word-level TikTok/karaoke caption paging"),
 	pubMod("3d", "Three.js-style 3D transforms with quaternion SLERP (Transform3D, interpolateTransform) and virtual camera stage (Scene3D, Step, Object3D, useScene3D)"),
+	pubMod("particles", "Deterministic declarative particle system (Particles, Spawner, Behavior, simulateParticles, physics & lifecycle behaviors)"),
 	fxMod("common", false),
 	fxMod("color", true),
 	fxMod("blur", true),

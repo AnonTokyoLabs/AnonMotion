@@ -16,7 +16,7 @@ writing complex scenes, animations, shaders, or soundtracks:
 | Topic | Reference |
 |---|---|
 | Visual tiers (Native UI/Glass, Canvas/Canvas 2D/SVG/Lottie, PixelCanvas), media, fonts & captions | `references/visuals.md` |
-| Timeline staging, 3 motion layers, `@anonmotion/3d`, motion blur, motion craft & causal transitions | `references/motion.md` |
+| Timeline staging, 3 motion layers, `@anonmotion/3d`, `@anonmotion/particles`, motion blur, motion craft & causal transitions | `references/motion.md` |
 | Built-in GPU effects (`@anonmotion/effects`) & custom TypeScript GPU shaders (`@anonmotion/shader`) | `references/shaders.md` |
 | Procedural 48 kHz soundtracks, sidechain ducking, Pass-1 pruning & FFT visualizers | `references/audio.md` |
 | Creative direction, story, numerical spec, visual review & genre playbooks | `../anonmotion-director/SKILL.md` |

@@ -6,6 +6,7 @@
 /// <reference path="./ui.d.ts" />
 /// <reference path="./media.d.ts" />
 /// <reference path="./3d.d.ts" />
+/// <reference path="./particles.d.ts" />
 
 declare module "anonmotion" {
   export * from "@anonmotion/core";
@@ -48,6 +49,7 @@ declare module "anonmotion" {
   export * from "@anonmotion/ui";
   export { Path2D, createVirtualCanvas, type CanvasContext, type PixelContext } from "@anonmotion/canvas";
   export { Player, type PlayerProps } from "@anonmotion/player";
+  export { Particles, Spawner, Behavior, type ParticlesProps, type SpawnerProps, type BehaviorProps, type Particle } from "@anonmotion/particles";
   export { Trail, CameraMotionBlur, type TrailProps, type CameraMotionBlurProps } from "@anonmotion/motion-blur";
   export { Lottie, getLottieDurationInFrames, type LottieAnimationData, type LottieProps } from "@anonmotion/lottie";
   export { getGifFrameIndex } from "@anonmotion/gif";

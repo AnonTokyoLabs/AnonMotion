@@ -1,6 +1,7 @@
 // 05-cel-boil — 「手作」 a matchstick, a flame spirit, and a title written by sparks.
 // 1:1 faithful port of demos/05-cel-boil/js/scene.js to AnonMotion Canvas2D.
 import type { ImageHandle } from "@anonmotion/core";
+import { simulateParticles, createDrag, createGravity, type Particle } from "@anonmotion/particles";
 import CUES from "./cues.json";
 import * as G from "./engine";
 
@@ -1797,22 +1798,30 @@ const SMOKE = (() => {
   return out;
 })();
 
-function sparkState(k: number, t: number) {
-  const a = (k / NSPARK) * Math.PI * 2 + (hs(k, 11) - 0.5) * 0.87;
-  const v0 = 1700 + 1500 * hs(k, 12);
-  const u = Math.max(0, t - 6.583);
-  const drag = 4.2;
-  const d = 110 + 90 * hs(k, 14) + (v0 / drag) * (1 - Math.exp(-drag * u));
-  const x = C0[0] + Math.cos(a) * d;
-  const y = C0[1] + Math.sin(a) * d * 0.85 + 260 * u * u;
-  const sp = v0 * Math.exp(-drag * u);
-  return {
-    x,
-    y,
-    vx: Math.cos(a) * sp,
-    vy: Math.sin(a) * sp * 0.85 + 520 * u,
-    size: [9, 15, 24][k % 3] * (0.85 + 0.3 * hs(k, 13)),
-  };
+const BURST_SPARK_SPAWNERS = [{
+  id: "cel-burst-sparks",
+  burst: NSPARK,
+  position: [C0[0], C0[1]] as const,
+  shape: "ring" as const,
+  area: { width: 290, height: 246 },
+  velocity: { radial: 102, radialVariance: 31 },
+  lifespan: 60,
+  scale: 16,
+  scaleVariance: 7,
+}];
+const BURST_SPARK_BEHAVIORS = [
+  createDrag(0.84),
+  createGravity({ y: 0.9 }),
+];
+
+function burstSparksAt(t: number): Particle[] {
+  return simulateParticles({
+    frame: Math.max(0, (t - 6.583) * FPS),
+    fps: FPS,
+    spawners: BURST_SPARK_SPAWNERS,
+    behaviors: BURST_SPARK_BEHAVIORS,
+    sortBy: "none",
+  });
 }
 
 // ------------------------------------------------------------------ light pool & hop trails
@@ -2417,15 +2426,18 @@ function drawFrame(c: any, f: number, imgs: CelImages): void {
     }
 
     if (t1 < 7.35) {
-      for (let k = 0; k < NSPARK; k++) {
-        const s = sparkState(k, t1);
-        const fade = 1 - inv(7.0, 7.35, t1);
-        if (fade <= 0) continue;
-        if (k % 4 === 3) drawTwinkle(c, s.x, s.y, s.size * 1.6 * fade, 1800 + k * 7 + f, { rot: f * 0.3 + k });
-        else {
-          const j = (hs(k, 15) - 0.5) * 0.87;
-          const cj = Math.cos(j), sj = Math.sin(j);
-          drawSpark(c, s.x, s.y, s.vx * cj - s.vy * sj, s.vx * sj + s.vy * cj, s.size * fade, 1800 + k * 7 + f, { inkOnly: k % 4 === 1 });
+      const fade = 1 - inv(7.0, 7.35, t1);
+      if (fade > 0) {
+        const sparks = burstSparksAt(t1);
+        for (let i = 0; i < sparks.length; i++) {
+          const s = sparks[i], k = s.index;
+          if (k % 4 === 3) drawTwinkle(c, s.position.x, s.position.y, s.scale * 1.6 * fade, 1800 + k * 7 + f, { rot: f * 0.3 + k });
+          else {
+            const j = (hs(k, 15) - 0.5) * 0.87;
+            const cj = Math.cos(j), sj = Math.sin(j);
+            const vx = s.velocity.x * FPS, vy = s.velocity.y * FPS;
+            drawSpark(c, s.position.x, s.position.y, vx * cj - vy * sj, vx * sj + vy * cj, s.scale * fade, 1800 + k * 7 + f, { inkOnly: k % 4 === 1 });
+          }
         }
       }
     }
@@ -2465,7 +2477,8 @@ function drawFrame(c: any, f: number, imgs: CelImages): void {
       const tA = Math.max(7.0, tS - 0.3);
       if (i === 0 || t1 < tA || t1 >= tS) return;
       const k = (i * 3 + 1) % NSPARK;
-      const p0 = sparkState(k, tA);
+      const sparksAtA = burstSparksAt(tA);
+      const p0 = (sparksAtA.find((p) => p.index === k) ?? sparksAtA[0]).position;
       const p1 = strokeWorld(S)[0];
       const u = E.io2(inv(tA, tS, t1));
       const mx = (p0.x + p1[0]) / 2 + (p1[1] - p0.y) * 0.3;

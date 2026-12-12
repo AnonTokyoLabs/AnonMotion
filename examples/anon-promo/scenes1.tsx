@@ -1,16 +1,19 @@
 // Scenes 1–5: cold open → title → render pipeline → before/after → GPU backends.
 import { Layer } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Canvas, Path } from "@anonmotion/ui";
+import { Particles, Spawner, Behavior } from "@anonmotion/particles";
 import { visualizeAudioWaveform } from "@anonmotion/media-utils";
 import { rainFall, chromaticAberration, glow, shine } from "@anonmotion/effects";
 import {
-  htext, measure, box, line, arrow, cross, check, burst, sparkle, speedLines, ellipse, marker,
+  htext, measure, box, line, arrow, cross, check, burst, speedLines, ellipse, marker,
   clamp, inv, E, hr, hs, boil, threes, twos, lerp, INK, INK2, PINK, PINK2, MINT, YEL, RED, GREY,
   type Ctx,
 } from "./sketch";
 import { drawBG, PAL } from "./bg";
 import { Char, useClock, chapter, codeCard, tag, type Res } from "./ui";
-import { W, H, FPS, beatT, barT, beatPulse, STOP1 } from "./timing";
+import { W, H, FPS, BEAT, beatT, barT, beatPulse, STOP1 } from "./timing";
+
+const SPARKLE_PATH = "M 32 0 Q 32 32 64 32 Q 32 32 32 64 Q 32 32 0 32 Q 32 32 32 0 Z";
 
 type SP = { R: Res; from: number };
 
@@ -92,16 +95,29 @@ export function OpenScene({ R, from }: SP) {
             }
             strokePts(line2(disp), 2 + s * 0.8, 1, 18);
           }
-          // hand-drawn sparkles on beats
-          for (let k = 0; k < 12; k++) {
-            const bt = beatT(k + 1);
-            const a = clamp(1 - (t - bt) / 0.45) * (t >= bt ? 1 : 0);
-            if (a > 0) sparkle(ctx, hr(200, W - 200, k, 1), hr(160, 820, k, 2), 26 * a + 6, k % 2 ? PINK2 : "#FFFFFF", a);
-          }
           // frame counter scribble in the corner (tegaki timing = 12 drawings/s)
           htext(ctx, `F ${String(absFrame).padStart(4, "0")}   162 BPM`, 60, 70, { font: R.F.mono, size: 22, color: GREY, b, jitter: 0.6 });
         }}
       />
+      {/* Beat-locked 4-point sparkles via declarative @anonmotion/particles */}
+      <Particles centered frame={t * FPS}>
+        <Spawner
+          id="open-beat-sparkles"
+          delay={beatT(1) * FPS}
+          rate={1 / (BEAT * FPS)}
+          duration={12 * BEAT * FPS}
+          lifespan={0.45 * FPS}
+          position={[W / 2, 490]}
+          shape="rect"
+          area={{ width: W - 400, height: 660 }}
+          scale={0.85}
+          scaleVariance={0.2}
+        >
+          <Path width={64} height={64} d={SPARKLE_PATH} fillColor="#FFFFFF" />
+          <Path width={64} height={64} d={SPARKLE_PATH} fillColor={PINK2} />
+        </Spawner>
+        <Behavior scale={[1, 0.2]} opacity={[1, 0]} />
+      </Particles>
       <Char src={R.I.hand} x={lerp(W + 500, W * 0.66, E.out3(threes(handIn * 1.0)))} y={H * 0.56 + Math.sin(tt * 5) * 6} h={760}
         look={handColor < 1 ? "silhouette" : "rim"} alpha={handIn > 0 ? 1 : 0} rim="#E6DEFF" />
     </Layer>

@@ -24,6 +24,7 @@ export {
 } from "./animation";
 export * from "./ui";
 export { Player } from "./player";
+export { Particles, Spawner, Behavior } from "./particles";
 export { Trail, CameraMotionBlur } from "./motion-blur";
 export { Lottie, getLottieDurationInFrames } from "./lottie";
 export { getGifFrameIndex } from "./gif";

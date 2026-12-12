@@ -39,6 +39,9 @@ func TestShortNameAndSearch(t *testing.T) {
 	if canon3d, _, err := types.Declaration("3d"); err != nil || canon3d != "@anonmotion/3d" {
 		t.Fatalf("Declaration(3d) = (%q, %v)", canon3d, err)
 	}
+	if canonP, declP, err := types.Declaration("particles"); err != nil || canonP != "@anonmotion/particles" || !strings.Contains(declP, "export function simulateParticles(") {
+		t.Fatalf("Declaration(particles) = (%q, len=%d, %v)", canonP, len(declP), err)
+	}
 
 	hits := types.Search("Scene3D")
 	if len(hits) == 0 {

@@ -25,7 +25,8 @@ from the source — never invent claims or fake dashboards.
 2. **Strict determinism across parallel worker VMs**: Derive every visual
    property from `useFrame()` (`f.exact`, `f.index`, `f.seconds`, `f.progress`),
    `props`, and seeded `random` / `randomFloat` / `randomInt` / `randomPick`
-   (`@anonmotion/core`) or `noise2D/3D/4D` (`@anonmotion/noise`). Never call
+   (`@anonmotion/core`), `noise2D/3D/4D` (`@anonmotion/noise`), or
+   `@anonmotion/particles` (`<Particles>` / `simulateParticles`). Never call
    `Math.random()`, `Date.now()`, `performance.now()`, or mutate module-level
    state across frames.
 3. **Sub-frame time for smooth motion**: Drive continuous curves from `f.exact`
@@ -52,7 +53,7 @@ from the source — never invent claims or fake dashboards.
    packages or Node built-ins. Always query exact modules, exports, and `.d.ts`
    signatures live via the CLI instead of guessing:
    - `anonmotion stdlib -ls [path]` — list files in the embedded virtual stdlib FS (`types/*.d.ts` and `src/*.ts`)
-   - `anonmotion stdlib <path-or-module>` — read a virtual file (`types/ui.d.ts`, `src/easing.ts`, `src/effects/blur.ts`) or module short name (`ui`, `effects`, `3d`); add `-lines A-B` to slice
+   - `anonmotion stdlib <path-or-module>` — read a virtual file (`types/ui.d.ts`, `src/easing.ts`, `src/effects/blur.ts`) or module short name (`ui`, `effects`, `3d`, `particles`); add `-lines A-B` to slice
    - `anonmotion stdlib -search <keyword> [scope]` — search across virtual stdlib files (default scope `types/`, pass `src` or `.` for implementation)
 10. **Cross-GPU shader portability**: Custom `@anonmotion/shader` code must
     return premultiplied RGBA, avoid Go keywords as identifiers, use constant

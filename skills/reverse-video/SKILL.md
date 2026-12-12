@@ -61,8 +61,12 @@ Choose the cleanest editable AnonMotion layer for each visual component:
   editable).
 - **Geometric diagrams, charts, hand-drawn shapes, wipes**: rebuild with
   `<Canvas>`, `<Canvas mode="2d">`, or `<Path d trim />`.
+- **Confetti, sparkles, sparks, fireflies, drifting motes**: rebuild with
+  `@anonmotion/particles` (`<Particles>`/`<Spawner>`/`<Behavior>` for UI/SVG
+  elements, or `simulateParticles()` inside lazy `<Canvas>`/`<PixelCanvas>` for
+  custom strokes/pixel sprites).
 - **Procedural backgrounds, grain, halftones, distortions, blurs**: match using
-  `@anonmotion/effects` (77 built-in GPU effects) or custom `@anonmotion/shader`.
+  `@anonmotion/effects` (79 built-in GPU effects) or custom `@anonmotion/shader`.
 - **Real photos, footage, or brand logos inside the frame**: extract or obtain
   the clean asset and mount via `<Image>` / `<Video>` — never hand-draw a real
   brand logo from memory, and never just play the reference video as a single

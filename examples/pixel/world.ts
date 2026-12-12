@@ -1,5 +1,8 @@
 import cues from "./cues.json";
 import {
+  simulateParticles, createGravity, createDrag, createWiggle, createOpacityOverLife,
+} from "@anonmotion/particles";
+import {
   W, H, F, E, M, WS, STS, WFG, FLASH, bay, hash, rng, clamp,
 } from "./palette";
 import {
@@ -230,28 +233,31 @@ function scoreAt(f: number): [number, number] {
   return [s, c];
 }
 
-const FOUNT = (() => {
+const FOUNT_COINS = (() => {
   const R = rng(99);
-  const a: any[] = [];
   const VX = [-3.2, 2.8, -2.4, 2.0, -1.6, 1.6, -2.0, 2.4, -2.8, 3.2];
-  VX.forEach((vx, i) => a.push({ kind: "coin", vx: vx + (R() - 0.5) * 0.2, vy: -6 - R() * 3, g: 0.5, ph: i, t0: 1 + i, sx: vx < 0 ? -7 : 7 }));
-  for (let i = 0; i < 14; i++) a.push({ kind: "spark", vx: (R() - 0.5) * 3.2, vy: -2.5 - R() * 3, g: 0.1, life: 12 + Math.floor(R() * 10), d: Math.floor(R() * 4) });
-  return a;
+  return VX.map((vx, i) => ({
+    vx: vx + (R() - 0.5) * 0.2,
+    vy: -6 - R() * 3,
+    g: 0.5,
+    ph: i,
+    t0: 1 + i,
+    sx: vx < 0 ? -7 : 7,
+  }));
 })();
+const FOUNT_SPARK_BEHAVIORS = [createGravity({ y: 0.1 })];
 
-function fountPos(p: any, tau: number, x0: number, y0: number): [number, number, number] {
+function fountCoinPos(p: { vx: number; vy: number; g: number }, tau: number, x0: number, y0: number): [number, number, number] {
   let x = x0 + p.vx * tau;
   let y = y0 + p.vy * tau + 0.5 * p.g * tau * tau;
   let life = 1;
-  if (p.kind === "coin") {
-    const yg = GROUND - 6;
-    const tl = (-p.vy + Math.sqrt(p.vy * p.vy + 2 * p.g * (yg - y0))) / p.g;
-    if (tau > tl) {
-      const t2 = tau - tl, v2 = -(p.vy + p.g * tl) * 0.4, t3 = (2 * v2) / p.g;
-      x = x0 + p.vx * (tl + Math.min(t2, t3) * 0.7);
-      y = t2 < t3 ? yg - (v2 * t2 - 0.5 * p.g * t2 * t2) : yg;
-      life = t2 < t3 ? 1 : t2 - t3 < 10 ? 2 : 0;
-    }
+  const yg = GROUND - 6;
+  const tl = (-p.vy + Math.sqrt(p.vy * p.vy + 2 * p.g * (yg - y0))) / p.g;
+  if (tau > tl) {
+    const t2 = tau - tl, v2 = -(p.vy + p.g * tl) * 0.4, t3 = (2 * v2) / p.g;
+    x = x0 + p.vx * (tl + Math.min(t2, t3) * 0.7);
+    y = t2 < t3 ? yg - (v2 * t2 - 0.5 * p.g * t2 * t2) : yg;
+    life = t2 < t3 ? 1 : t2 - t3 < 10 ? 2 : 0;
   }
   return [Math.round(x), Math.round(y), life];
 }
@@ -275,11 +281,22 @@ const CLOUDS = (() => {
   return a;
 })();
 const FG: [number, number][] = [[20, 9], [70, 12], [150, 8], [236, 11], [330, 10], [372, 13], [420, 9], [520, 12], [610, 10], [646, 13], [700, 8]];
-const FIREFLY = (() => {
-  const R = rng(17), a = [];
-  for (let i = 0; i < 7; i++) a.push({ x: 20 + Math.floor(R() * 280), y: 112 + Math.floor(R() * 30), p: R() * 6.28, q: R() * 6.28, o: Math.floor(R() * 20) });
-  return a;
-})();
+const FIREFLY_SPAWNERS = [{
+  id: "pixel-fireflies",
+  rate: 0.16,
+  startFrame: 60,
+  max: 8,
+  position: [160, 127] as const,
+  shape: "rect" as const,
+  area: { width: 280, height: 30 },
+  lifespan: 54,
+  lifespanVariance: 12,
+}];
+const FIREFLY_BEHAVIORS = [
+  createWiggle(0.28, 0.5, 0.08, { z: false }),
+  createDrag(0.9),
+  createOpacityOverLife([0, 1, 1, 0]),
+];
 
 const NWR = cues.night_wave_r;
 const FNW = cues.night_wave.map(F);
@@ -502,21 +519,33 @@ export function drawPixelQuestSlots(IB: Uint8Array, f: number) {
   if (f >= fShk && f < FLASH) shake = [1, -1, 0, 1, -1, 1, 0, -1, 1, -1, 1, 0][(f - fShk) % 12];
   if (f >= FLASH) {
     const tau = f - FLASH, gp = gemPos(f);
+    for (const p of FOUNT_COINS) {
+      const tt = tau - p.t0;
+      if (tt < 0) continue;
+      const [x, y, life] = fountCoinPos(p, tt, chx + 10 + p.sx, GROUND - 12);
+      if (!life || (life === 2 && (f & 1))) continue;
+      blitTo(IB, COIN[(Math.floor(f / 2) + p.ph) & 3], x - 3, y - 4);
+    }
+    const sparks = simulateParticles({
+      frame: tau,
+      fps: cues.fps,
+      spawners: [{
+        id: "chest-sparks",
+        burst: 14,
+        position: [chx + 10, GROUND - 12],
+        velocity: { x: 0, y: -4.0, varianceX: 1.6, varianceY: 1.5 },
+        lifespan: 17,
+        lifespanVariance: 5,
+      }],
+      behaviors: FOUNT_SPARK_BEHAVIORS,
+      sortBy: "none",
+    });
     let nsp = 0;
-    for (const p of FOUNT) {
-      if (p.kind === "coin") {
-        const tt = tau - p.t0;
-        if (tt < 0) continue;
-        const [x, y, life] = fountPos(p, tt, chx + 10 + p.sx, GROUND - 12);
-        if (!life || (life === 2 && (f & 1))) continue;
-        blitTo(IB, COIN[(Math.floor(f / 2) + p.ph) & 3], x - 3, y - 4);
-      } else {
-        const [x, y] = fountPos(p, tau, chx + 10, GROUND - 12);
-        if (tau > p.life) continue;
-        if (gp && Math.hypot(x - gp[0], y - gp[1]) < 20 && ++nsp > 6) continue;
-        const s = SPARK[tau < p.life * 0.3 ? 2 : tau < p.life * 0.7 ? 1 : 0];
-        blitTo(IB, s, x - (s.w >> 1), y - (s.h >> 1));
-      }
+    for (const p of sparks) {
+      const x = Math.round(p.position.x), y = Math.round(p.position.y);
+      if (gp && Math.hypot(x - gp[0], y - gp[1]) < 20 && ++nsp > 6) continue;
+      const s = SPARK[p.progress < 0.3 ? 2 : p.progress < 0.7 ? 1 : 0];
+      blitTo(IB, s, x - (s.w >> 1), y - (s.h >> 1));
     }
     const cs = f === FLASH ? CHEST_HALF : CHEST_OPEN;
     blitTo(IB, cs, chx, GROUND - cs.h + 1, false, rs < 0 ? null : RIM_DIM[Math.min(2, rs)]);
@@ -623,13 +652,20 @@ export function drawPixelQuestSlots(IB: Uint8Array, f: number) {
     tinyNum(IB, "500", SLIME_X - 6 - cx, GROUND - 19 - heroH(STOMP) - 11 - Math.floor((f - STOMP) / 2), M(8), M(0));
   }
   if (f >= fLogo + 6) {
-    for (const q of FIREFLY) {
-      if ((f + q.o) % 22 >= 15) continue;
-      const fs = Math.floor(f / 2) * 2;
-      const x = q.x + Math.round(7 * Math.sin(fs * 0.045 + q.p));
-      const y = q.y + Math.round(4 * Math.sin(fs * 0.07 + q.q));
+    const fireflies = simulateParticles({
+      frame: Math.floor(f / 2) * 2,
+      fps: cues.fps,
+      spawners: FIREFLY_SPAWNERS,
+      behaviors: FIREFLY_BEHAVIORS,
+      sortBy: "none",
+    });
+    for (const q of fireflies) {
+      if (q.opacity < 0.25) continue;
+      const x = Math.round(q.position.x), y = Math.round(q.position.y);
       px(x, y, M(15));
-      if ((f + q.o) % 22 < 9) { px(x - 1, y, M(13)); px(x + 1, y, M(13)); px(x, y - 1, M(13)); px(x, y + 1, M(13)); }
+      if (q.opacity > 0.65) {
+        px(x - 1, y, M(13)); px(x + 1, y, M(13)); px(x, y - 1, M(13)); px(x, y + 1, M(13));
+      }
     }
   }
 

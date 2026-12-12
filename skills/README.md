@@ -28,7 +28,7 @@ and the master routing table.
 |---|---|
 | [`anonmotion-cli`](./anonmotion-cli/SKILL.md) | CLI commands, virtual stdlib FS (`anonmotion stdlib -ls/-search/-lines`), render flags & headless CI |
 | └ [`references/visuals.md`](./anonmotion-cli/references/visuals.md) | Visual tiers (Native UI/Glass, Canvas/Canvas 2D/SVG/Lottie, PixelCanvas), media, fonts & captions |
-| └ [`references/motion.md`](./anonmotion-cli/references/motion.md) | Timeline staging, 3 motion layers, `@anonmotion/3d`, motion blur, motion craft & causal transitions |
+| └ [`references/motion.md`](./anonmotion-cli/references/motion.md) | Timeline staging, 3 motion layers, `@anonmotion/3d`, `@anonmotion/particles`, motion blur, motion craft & causal transitions |
 | └ [`references/shaders.md`](./anonmotion-cli/references/shaders.md) | Built-in GPU effects (`@anonmotion/effects`) & custom TypeScript GPU shaders (`@anonmotion/shader`) |
 | └ [`references/audio.md`](./anonmotion-cli/references/audio.md) | Procedural 48 kHz soundtracks, sidechain ducking, Pass-1 pruning & FFT visualizers |
 

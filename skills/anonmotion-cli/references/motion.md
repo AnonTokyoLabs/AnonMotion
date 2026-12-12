@@ -14,6 +14,7 @@ anonmotion stdlib animation    # interpolate, spring, useMotionTiming & declarat
 anonmotion stdlib easing       # Easing curves & in/out/inOut combinators
 anonmotion stdlib transitions  # TransitionSeries, timings & presentations
 anonmotion stdlib 3d           # Transform3D, Scene3D, Step, Object3D
+anonmotion stdlib particles    # Particles, Spawner, Behavior & deterministic simulator
 anonmotion stdlib motion-blur  # Trail & CameraMotionBlur
 ```
 
@@ -51,7 +52,7 @@ Choose the lowest-complexity layer that handles the motion:
 
 | Layer | Mechanism | Best for |
 |---|---|---|
-| **1 · Stateless math & declarative motion** | `interpolate`, `interpolateColor(..., { oklab: true })`, `spring`, `stepFrame`, plus declarative components (`@anonmotion/animation`) | 90% of motion graphics: deterministic entrances, staggered lists/words, rolling counters, typewriter code, gradient sweeps, stepped cel animation |
+| **1 · Stateless math & declarative motion** | `interpolate`, `interpolateColor(..., { oklab: true })`, `spring`, `stepFrame`, plus declarative components (`@anonmotion/animation`, `@anonmotion/particles`) | 90% of motion graphics: deterministic entrances, staggered lists/words, rolling counters, typewriter code, gradient sweeps, purposeful particle bursts/sparkles, stepped cel animation |
 | **2 · Declarative transitions & 3D stages** | `<TransitionSeries>`, `contentTransition`, Magic Move `transition`, `pose`, and `@anonmotion/3d` (`<Scene3D>`, `Transform3D`) | Scene-to-scene transitions, Keynote character morphing, shared-element flights, quaternion-SLERP 3D camera tours |
 | **3 · Imperative timelines** | `motion={(el) => ...}` (`el.timeline`, `el.keyframes`, `el.animateColor`) | Multi-step GSAP-like sequences with labels on a single element |
 
@@ -68,9 +69,18 @@ for full signatures):
   / `Easing.inOut` or custom `Easing.bezier(x1, y1, x2, y2)`.
 - **Declarative helpers over manual loops**: prefer `<StaggeredMotion>`,
   `<AnimatedText>`, `<TypeWriter>`, `<AnimatedCounter>`, `<GradientTransition>`,
-  and `useMotionTiming` over hand-writing repetitive stagger loops.
+  `<Particles>`/`<Spawner>`/`<Behavior>` (`@anonmotion/particles`),
+  and `useMotionTiming` over hand-writing repetitive stagger or particle loops.
 - **Stepped animation**: use `stepFrame(f.index, step)` for 10–12 fps hand-drawn
   cel boil inside a 30 fps render.
+
+### Deterministic particles (`@anonmotion/particles`)
+
+Query `anonmotion stdlib particles` for full signatures (components `<Particles>`, `<Spawner>`, `<Behavior>` are also re-exported from `"anonmotion"`):
+
+- **Declarative JSX (`<Particles>` + `<Spawner>` + `<Behavior>`)**: best for up to ~100–150 UI/SVG/3D particles (celebratory bursts, beat sparkles, confetti pills, `<Object3D>` flythroughs via `container={false}` + `renderParticle`). Supports `startFrame` pre-warming, `delay`/`duration` emission windows, 5 shapes (`point` / `rect` / `circle` / `ring` / `sphere`), polar cone (`angle`/`spread`/`speed`) and `radial` velocities, multi-child random variants, `(particle) => JSX` render functions, and scoped `<Behavior>` nested inside a specific `<Spawner>`.
+- **Programmatic Canvas / PixelCanvas (`simulateParticles`)**: for 200+ high-density clouds, hand-inked strokes, or 8-bit pixel sprites (e.g. `examples/cel-boil`, `examples/pixel`, `examples/hanazi`), call `simulateParticles({ frame: f.exact, fps: f.fps, spawners, behaviors })` inside a lazy `<Canvas draw={...}>` or `<PixelCanvas>` callback so Pass-1 audio pruning skips it and layout stays zero-cost.
+- **Fast path & determinism**: constant `gravity`, `drag`, `spin` (2D `z` + 3D `x`/`y`), `scale`, and multi-stop `opacity` curves resolve in $O(1)$ closed form with sub-frame `f.exact` accuracy; `wiggle` and custom `handler` fall back to stateless deterministic replay. Never build manual `Math.random()` particle loops or cross-frame mutable caches, and only add particles with narrative/physical cause (avoid aimless background dust).
 
 ### Layer 2: Declarative transitions & 3D stages (`@anonmotion/3d`)
 

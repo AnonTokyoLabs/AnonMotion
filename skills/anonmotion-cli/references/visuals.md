@@ -23,7 +23,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 | Material | Reached for |
 |---|---|
 | `../SKILL.md` | `anonmotion stdlib`, `still`, `preview`, and `render` commands |
-| `motion.md` | staging, animation layers, `@anonmotion/3d`, and motion craft |
+| `motion.md` | staging, animation layers, `@anonmotion/3d`, `@anonmotion/particles`, and motion craft |
 | `shaders.md` | Tier 3 custom TypeScript GPU shaders and Tier 4 built-in GPU effects |
 | `../../anonmotion-director/SKILL.md` | engine contract, DIP `scale`, determinism, director's workflow |
 
@@ -81,6 +81,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 - **Measure before overflowing**: Query `anonmotion stdlib layout` (`measureText`,
   `fitText`, `fillTextBox`, `rasterizeGlyph`) to guarantee headings, captions,
   and 1-bit CJK pixel glyphs fit cleanly inside DIP bounds.
+- **Particles across tiers (`@anonmotion/particles`)**: use declarative `<Particles>` / `<Spawner>` / `<Behavior>` for ≤ ~100 UI/SVG/3D particles (confetti, beat sparkles, `<Object3D>` flythroughs); for 200+ dense particles, pixel-art sprites, or hand-inked strokes, drive a lazy `<Canvas draw={...}>` / `<PixelCanvas>` with `simulateParticles()` (or use Tier 3/4 shaders like `snowFall` / `rainFall` for full-screen weather).
 - **Lottie**: Import `.json` directly with ES `import` and mount via `<Lottie>`
   (`anonmotion stdlib lottie`).
 

@@ -227,3 +227,45 @@ func TestScene3D(t *testing.T) {
 		t.Fatalf("frame 55 expected rose Step 1 box near center (160,72), got %v", c55)
 	}
 }
+
+func TestParticles(t *testing.T) {
+	entry := testdataPath("stdlib", "particles.tsx")
+	eng, err := LoadFile(entry, Options{})
+	if err != nil {
+		t.Fatalf("LoadFile(%s): %v", entry, err)
+	}
+
+	renderAt := func(frameIdx int) (int, int, int, int) {
+		t.Helper()
+		img, err := render.Still(eng.Composition(), frameIdx, render.Options{Renderer: render.CPU})
+		if err != nil {
+			t.Fatalf("render.Still(frame=%d): %v", frameIdx, err)
+		}
+		if jsErr := eng.Err(); jsErr != nil {
+			t.Fatalf("JS runtime error on frame %d: %v", frameIdx, jsErr)
+		}
+		// Ballistic green probe (#22c55e) starts at (40,40), vx=8, gy=0.4:
+		// x(n) = 40 + 8*n, y(n) = 40 + 0.4 * n*(n+1)/2
+		px := 40 + 8*frameIdx
+		py := 40 + int(0.4*float64(frameIdx*(frameIdx+1))/2.0)
+		c := img.RGBAAt(px, py)
+		if c.R > 60 || c.G < 180 || c.B > 110 {
+			t.Fatalf("frame %d expected green ballistic particle at (%d,%d), got %v", frameIdx, px, py, c)
+		}
+		// Amber render-fn particle (#f59e0b) stationary at (280, 40)
+		ca := img.RGBAAt(280, 40)
+		if ca.R < 220 || ca.G < 140 || ca.B > 40 {
+			t.Fatalf("frame %d expected amber render-fn particle at (280,40), got %v", frameIdx, ca)
+		}
+		// Pink custom renderParticle (#ec4899) stationary at (280, 160)
+		cp := img.RGBAAt(280, 160)
+		if cp.R < 210 || cp.G > 90 || cp.B < 130 {
+			t.Fatalf("frame %d expected pink renderParticle box at (280,160), got %v", frameIdx, cp)
+		}
+		return int(c.R), int(c.G), int(c.B), int(c.A)
+	}
+
+	renderAt(0)
+	renderAt(10)
+	renderAt(25)
+}

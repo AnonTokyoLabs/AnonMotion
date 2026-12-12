@@ -1,19 +1,22 @@
 // Scenes 9–12: chorus (performance + HW encode) → audio & captions → Studio / Player / CLI → finale.
 import { Layer } from "@anonmotion/core";
-import { Canvas, Text, Column, Box, Image } from "@anonmotion/ui";
+import { Canvas, Text, Column, Box, Image, Path } from "@anonmotion/ui";
+import { Particles, Spawner, Behavior } from "@anonmotion/particles";
 import { Player } from "@anonmotion/player";
 import { visualizeAudio } from "@anonmotion/media-utils";
 import { createTikTokStyleCaptions, getActivePage } from "@anonmotion/captions";
 import { chromaticAberration, glow, zoomBlur, shine } from "@anonmotion/effects";
 import { useFrame } from "@anonmotion/core";
 import {
-  htext, box, line, arrow, burst, sparkle, speedLines, star, marker, ellipse, check,
-  clamp, inv, E, hr, hs, boil, threes, twos, lerp, INK, INK2, PINK, PINK2, MINT, YEL, GREY,
+  htext, box, line, arrow, burst, speedLines, star, marker, ellipse, check,
+  clamp, inv, E, hs, boil, threes, twos, lerp, INK, INK2, PINK, PINK2, MINT, YEL, GREY,
   type Ctx,
 } from "./sketch";
 import { drawBG, PAL } from "./bg";
 import { Char, useClock, codeCard, tag, measureW, Flash, type Res } from "./ui";
 import { W, H, FPS, beatT, barT, beatPulse, beatPos, BEAT, STOP2, END_SEC } from "./timing";
+
+const SPARKLE_PATH = "M 32 0 Q 32 32 64 32 Q 32 32 32 64 Q 32 32 0 32 Q 32 32 32 0 Z";
 
 type SP = { R: Res; from: number };
 
@@ -264,12 +267,30 @@ export function FinaleScene({ R, from }: SP) {
             draw={(ctx: Ctx) => {
               drawBG(ctx, t, PAL.lav, { bokeh: 1, fence: 0.6, floor: 1, b, drift: 1.5, blurBig: true });
               burst(ctx, W / 2, 330, 200, 1400, 80, `rgba(255,255,255,${0.08 + 0.1 * beatPulse(t, 5)})`, 5, b);
-              for (let k = 0; k < 16; k++) {
-                const a = 0.5 + 0.5 * Math.sin(t * 3 + k);
-                sparkle(ctx, hr(120, W - 120, k, 3), hr(80, 640, k, 4), 10 + 14 * a, k % 2 ? PINK2 : "#FFFFFF", a * rise);
-              }
             }}
           />
+          <Particles centered startFrame={45} opacity={rise}>
+            <Spawner
+              id="finale-sparkles"
+              rate={0.38}
+              max={18}
+              lifespan={48}
+              lifespanVariance={12}
+              position={[W / 2, 360]}
+              shape="rect"
+              area={{ width: W - 240, height: 560 }}
+              velocity={{ y: -0.45, varianceX: 0.25, varianceY: 0.2 }}
+              scale={0.65}
+              scaleVariance={0.25}
+            >
+              <Path width={64} height={64} d={SPARKLE_PATH} fillColor="#FFFFFF" />
+              <Path width={64} height={64} d={SPARKLE_PATH} fillColor={PINK2} />
+            </Spawner>
+            <Behavior
+              scale={[0.35, 1.05, 0.3]}
+              opacity={[0, 0.95, 0.95, 0]}
+            />
+          </Particles>
           <Char src={R.I.back} x={W / 2} y={H - 300 + (1 - rise) * 260} h={600} look="rim" rim="#FFFFFF" />
           <Layer effects={[glow({ radius: 22, intensity: 0.9, threshold: 0.5 }), shine({ progress: shineP, width: 0.15, intensity: 0.9, angle: 25 })]}>
           <Canvas
