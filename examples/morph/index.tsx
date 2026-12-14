@@ -1,6 +1,7 @@
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { vignette, noise } from "@anonmotion/effects";
+
 import { C, W, H, FPS } from "./math";
 import { renderMorphFrame } from "./film";
 import { buildMorphAudio } from "./audio";

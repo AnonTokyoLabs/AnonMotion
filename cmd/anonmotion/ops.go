@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func runDoctor(args []string) error {
@@ -312,15 +312,15 @@ func buildBenchmarkCases(renderersRaw, encodersRaw, workersRaw, codecRaw, preset
 	if len(rendererTokens) == 0 {
 		rendererTokens = []string{"auto"}
 	}
-	renderers := make([]render.Renderer, 0, len(rendererTokens))
+	renderers := make([]hk.Renderer, 0, len(rendererTokens))
 	for _, tok := range rendererTokens {
 		switch strings.ToLower(tok) {
 		case "auto":
-			renderers = append(renderers, render.Auto)
+			renderers = append(renderers, hk.Auto)
 		case "gpu":
-			renderers = append(renderers, render.GPU)
+			renderers = append(renderers, hk.GPU)
 		case "cpu":
-			renderers = append(renderers, render.CPU)
+			renderers = append(renderers, hk.CPU)
 		default:
 			return nil, fmt.Errorf("invalid renderer %q (expected auto, gpu, cpu)", tok)
 		}

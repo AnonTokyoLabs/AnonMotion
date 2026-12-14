@@ -14,7 +14,7 @@ import (
 	"sync"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // VideoOptions controls how assets.video() decodes a video file into frames.
@@ -40,7 +40,7 @@ type cachedVideoFrame struct {
 }
 
 type displaySlot struct {
-	bmp      *ui.Bitmap
+	bmp      *hk.Bitmap
 	clipIdx  int
 	activePx []byte
 }
@@ -383,25 +383,25 @@ func (v *VideoClip) putCacheLocked(idx int, cf cachedVideoFrame) {
 	v.cacheOrder = append(v.cacheOrder, idx)
 }
 
-func (v *VideoClip) applyPixToBitmap(bmp *ui.Bitmap, pix []byte) {
+func (v *VideoClip) applyPixToBitmap(bmp *hk.Bitmap, pix []byte) {
 	if v.hasAlpha {
 		bmp.Update(&image.RGBA{Pix: pix, Stride: v.width * 4, Rect: image.Rect(0, 0, v.width, v.height)})
 		return
 	}
-	bmp.UpdateYUV(&ui.YUVImage{
-		Format: ui.NV12, Width: v.width, Height: v.height,
+	bmp.UpdateYUV(&hk.YUVImage{
+		Format: hk.NV12, Width: v.width, Height: v.height,
 		Planes:  [3][]byte{pix[:v.yBytes], pix[v.yBytes:]},
 		Strides: [3]int{v.width, v.width},
-		Matrix:  ui.BT709,
+		Matrix:  hk.BT709,
 	})
 }
 
-func (v *VideoClip) newFreshBitmap(pix []byte) *ui.Bitmap {
+func (v *VideoClip) newFreshBitmap(pix []byte) *hk.Bitmap {
 	owned := append([]byte(nil), pix...)
 	if v.hasAlpha {
-		return ui.NewBitmap(&image.RGBA{Pix: owned, Stride: v.width * 4, Rect: image.Rect(0, 0, v.width, v.height)})
+		return hk.NewBitmap(&image.RGBA{Pix: owned, Stride: v.width * 4, Rect: image.Rect(0, 0, v.width, v.height)})
 	}
-	bmp := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	bmp := hk.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 	v.applyPixToBitmap(bmp, owned)
 	return bmp
 }
@@ -483,11 +483,11 @@ func (v *VideoClip) acquirePixLocked(frameIdx int) ([]byte, int, error) {
 	}
 }
 
-func (v *VideoClip) FrameAt(frameIdx int) (*ui.Bitmap, error) {
+func (v *VideoClip) FrameAt(frameIdx int) (*hk.Bitmap, error) {
 	return v.FrameAtForRender(frameIdx, -1, false)
 }
 
-func (v *VideoClip) FrameAtForRender(frameIdx, renderFrame int, reuse bool) (*ui.Bitmap, error) {
+func (v *VideoClip) FrameAtForRender(frameIdx, renderFrame int, reuse bool) (*hk.Bitmap, error) {
 	frameIdx = max(0, frameIdx)
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -514,7 +514,7 @@ func (v *VideoClip) FrameAtForRender(frameIdx, renderFrame int, reuse bool) (*ui
 	}
 	slot := &v.slots[slotIdx]
 	if slot.bmp == nil {
-		slot.bmp = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
+		slot.bmp = hk.NewBitmap(image.NewRGBA(image.Rect(0, 0, 1, 1)))
 	}
 	if slot.clipIdx != resolvedIdx || !sameBackingSlice(slot.activePx, pix) {
 		prevPix := slot.activePx

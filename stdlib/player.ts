@@ -1,7 +1,6 @@
 // Pure-JS <Player> component for embedding nested composition previews
-// ("@anonmotion/player", "anonmotion/player", "anon:player").
-import { Sequence, useFrame } from "./core";
-import { Badge, Box, Column, Progress, Row, Text } from "./ui";
+// ("@anonmotion/player").
+import { Box, Column, Row, Sequence, Text, useFrame } from "./core";
 import { jsx } from "./jsx-runtime";
 
 export function Player(props: any) {
@@ -34,11 +33,18 @@ export function Player(props: any) {
   ];
 
   if (controls) {
+    const pct = span > 1 ? Math.max(0, Math.min(1, (target - inF) / (span - 1))) : 1;
     children.push(jsx(Row, {
       width: stageW, height: barH, padding: [0, 12], gap: 10, alignItems: "center", background: "#0f172a",
       children: [
-        jsx(Badge, { children: rate < 0 ? "REV" : "PLAY" }),
-        jsx(Progress, { grow: 1, value: span > 1 ? (target - inF) / (span - 1) : 1 }),
+        jsx(Box, {
+          padding: [2, 8], radius: 999, background: "rgba(244,244,245,0.12)", flexShrink: 0,
+          children: jsx(Text, { fontSize: 11, fontWeight: 600, color: "#e2e8f0", children: rate < 0 ? "REV" : "PLAY" }),
+        }),
+        jsx(Box, {
+          grow: 1, height: 6, radius: 3, background: "#334155", clip: true,
+          children: jsx(Box, { width: `${(pct * 100).toFixed(2)}%`, height: 6, radius: 3, background: "#3b82f6" }),
+        }),
         jsx(Text, { fontSize: 12, color: "#cbd5e1", children: target + " / " + total }),
       ],
     }));

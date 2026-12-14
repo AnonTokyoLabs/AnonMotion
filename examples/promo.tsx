@@ -1,8 +1,29 @@
-import { Composition, Still, createContext, useContext, useAssets, useFrame, useVideoConfig, Layer, audio, type SoundHandle } from "@anonmotion/core";
-import { Column, Row, Box, Text, Spacer, Badge, Button, PrimaryButton, Switch, Slider, Progress, Path } from "@anonmotion/ui";
-import { interpolate, interpolateColor, spring, StaggeredMotion, AnimatedText, GradientTransition } from "@anonmotion/animation";
+import {
+  Box,
+  Column,
+  Composition,
+  AbsoluteFill,
+  Row,
+  Spacer,
+  Still,
+  Text,
+  audio,
+  createContext,
+  useAssets,
+  useContext,
+  useFrame,
+  useVideoConfig,
+  type SoundHandle,
+  interpolate,
+  interpolateColors,
+  spring,
+  StaggeredMotion,
+  AnimatedText,
+  GradientTransition,
+  Easing,
+} from "anonmotion";
+import { Path } from "@anonmotion/paths";
 import { Particles, Spawner, Behavior } from "@anonmotion/particles";
-import { Easing } from "@anonmotion/easing";
 import { TransitionSeries, linearTiming, slide, fade } from "@anonmotion/transitions";
 import { glow, shine, vignette } from "@anonmotion/effects";
 
@@ -30,7 +51,7 @@ export function Promo(props: PromoProps) {
   const res = useAssets<PromoAssets>();
   return (
     <PromoTheme value={DEFAULT_THEME}>
-      <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+      <AbsoluteFill effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
         <GradientTransition
           fill
           duration={180}
@@ -67,14 +88,14 @@ export function Promo(props: PromoProps) {
             </TransitionSeries.Sequence>
           </TransitionSeries>
         </GradientTransition>
-      </Layer>
+      </AbsoluteFill>
     </PromoTheme>
   );
 }
 
 export function PromoPoster(props: PromoProps) {
   return (
-    <Layer
+    <AbsoluteFill
       effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}
       style={{ justifyContent: "center", alignItems: "center", gap: 18, backgroundColor: DEFAULT_THEME.ink }}
     >
@@ -90,7 +111,7 @@ export function PromoPoster(props: PromoProps) {
       <Text fontSize={26} color={DEFAULT_THEME.muted}>
         {props.tagline}
       </Text>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -143,7 +164,7 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
   const headline = f.index < 34 ? brand : "Native GPU Video";
 
   return (
-    <Layer>
+    <AbsoluteFill>
       <Particles centered startFrame={60}>
         <Spawner
           id="title-motes"
@@ -177,7 +198,7 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
           letterSpacing={-2.5}
           scale={0.65 + 0.35 * pop}
           opacity={Math.min(pop * 1.5, 1)}
-          color={interpolateColor(f.exact, [28, 46], ["#f8fafc", "#38bdf8"], { oklab: true })}
+          color={interpolateColors(f.exact, [28, 46], ["#f8fafc", "#38bdf8"], { oklab: true })}
           contentTransition={{ morph: true, spring: "snappy" }}
           effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.55, color: "#38bdf8" })]}
         >
@@ -199,7 +220,79 @@ function TitleScene({ brand, tagline, sound }: { brand: string; tagline: string;
           {tagline}
         </AnimatedText>
       </Column>
-    </Layer>
+    </AbsoluteFill>
+  );
+}
+
+function TogglePill({ progress, accent }: { progress: number; accent: string }) {
+  const trackColor = interpolateColors(progress, [0, 1], ["#334155", accent], { oklab: true });
+  return (
+    <Box width={40} height={22} radius={11} background={trackColor} flexShrink={0}>
+      <Box
+        absolute
+        top={3}
+        left={3 + progress * 18}
+        width={16}
+        height={16}
+        radius={8}
+        background="#ffffff"
+        shadow={{ x: 0, y: 1, blur: 3, color: "rgba(0,0,0,0.3)" }}
+      />
+    </Box>
+  );
+}
+
+function SliderBar({ value, accent }: { value: number; accent: string }) {
+  const f = Math.max(0, Math.min(1, value));
+  return (
+    <Box height={20} justify="center">
+      <Box height={6} radius={3} background="#334155" clip>
+        <Box width={`${(f * 100).toFixed(2)}%`} height={6} radius={3} background={accent} />
+      </Box>
+      <Box
+        absolute
+        top={2}
+        left={`${(f * 95).toFixed(2)}%`}
+        width={20}
+        height={16}
+        radius={8}
+        background="#f8fafc"
+        shadow={{ x: 0, y: 1.5, blur: 6, color: "rgba(0,0,0,0.35)" }}
+      />
+    </Box>
+  );
+}
+
+function ProgressBar({ value, color }: { value: number; color: string }) {
+  const f = Math.max(0, Math.min(1, value));
+  return (
+    <Box height={6} radius={3} background="#334155" clip>
+      <Box width={`${(f * 100).toFixed(2)}%`} height={6} radius={3} background={color} />
+    </Box>
+  );
+}
+
+function Pill({ children }: { children: string }) {
+  return (
+    <Box padding={[3, 10]} radius={999} background="rgba(248,250,252,0.1)" flexShrink={0}>
+      <Text fontSize={12} fontWeight={600} color="#cbd5e1">{children}</Text>
+    </Box>
+  );
+}
+
+function ActionButton({ children, primary, accent }: { children: string; primary?: boolean; accent?: string }) {
+  return (
+    <Box
+      padding={[7, 14]}
+      radius={8}
+      flexShrink={0}
+      background={primary ? (accent || "#22d3ee") : "#1f2937"}
+      border={primary ? undefined : { width: 1, color: "#374151" }}
+    >
+      <Text fontSize={13} fontWeight={600} color={primary ? "#042f2e" : "#e5e7eb"}>
+        {children}
+      </Text>
+    </Box>
   );
 }
 
@@ -212,6 +305,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
   const done = interpolate(f.exact, [18, 68], [0, 1], { easing: Easing.out(Easing.cubic) });
   const sheenProgress = interpolate(f.exact, [18, 54], [0, 1], { easing: Easing.inOut(Easing.cubic) });
   const gpuEnabled = f.index >= 28;
+  const switchProg = spring({ frame: Math.max(0, f.index - 28), fps: f.fps, config: { damping: 16, stiffness: 260 } });
   const pct = Math.round(level * 100);
 
   return (
@@ -225,7 +319,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
         background={theme.cardBg}
         shadow={{ x: 0, y: 24, blur: 60, color: "rgba(0,0,0,0.55)" }}
         effects={[shine({ progress: sheenProgress, width: 0.22, intensity: 0.22, angle: 32, color: "#bae6fd" })]}
-        // Imperative MyGo Motion escape hatch: Timeline + Oklab AnimateColor!
+        // Imperative Motion escape hatch: Timeline + Oklab AnimateColor!
         motion={(el) => {
           const tl = el.timeline("card-intro");
           const riseY = tl.tween({ from: 76, to: 0, durationMs: 420, ease: "easeOut" });
@@ -245,8 +339,7 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
         <Row align="center">
           <Text fontSize={24} bold>Hardware Render</Text>
           <Spacer />
-          {/* Real MyGo Switch — animates smoothly at frame 28 via virtual clock */}
-          <Switch key="gpu-switch" checked={gpuEnabled} />
+          <TogglePill progress={gpuEnabled ? switchProg : 0} accent={theme.accent} />
         </Row>
 
         <Row align="center" gap={8}>
@@ -262,14 +355,14 @@ function WidgetCardScene({ sound }: { sound: SoundHandle }) {
           </Text>
         </Row>
 
-        <Slider value={level} min={0} max={1} />
-        <Progress value={done} textColor={theme.accent} />
+        <SliderBar value={level} accent={theme.accent} />
+        <ProgressBar value={done} color={theme.accent} />
 
         <Row gap={10} align="center">
-          <Badge>{`frame ${f.index}`}</Badge>
+          <Pill>{`frame ${f.index}`}</Pill>
           <Spacer />
-          <Button>Cancel</Button>
-          <PrimaryButton>Export MP4</PrimaryButton>
+          <ActionButton>Cancel</ActionButton>
+          <ActionButton primary accent={theme.accent}>Export MP4</ActionButton>
         </Row>
       </Column>
     </Column>
@@ -286,7 +379,7 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
   const badges = ["Metal", "Direct3D 11", "OpenGL", "CPU", "MoeJS"];
 
   return (
-    <Layer>
+    <AbsoluteFill>
       <Particles centered perspective={800}>
         <Spawner
           id="outro-burst"
@@ -378,6 +471,6 @@ function OutroScene({ sound }: { sound: SoundHandle }) {
           github.com/egoist/mygo + github.com/MoeForge/moejs
         </AnimatedText>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }

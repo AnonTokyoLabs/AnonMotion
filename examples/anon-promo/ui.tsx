@@ -1,8 +1,9 @@
 // Shared building blocks: characters (with MV silhouette / rim-light looks), captions, chapter cards, code cards.
-import { useFrame, Layer } from "@anonmotion/core";
-import { Image, Canvas } from "@anonmotion/ui";
+import { useFrame, AbsoluteFill, Img } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { levels, outline, glow, duotone, grayscale } from "@anonmotion/effects";
 import { parseSrt, getActiveCaption } from "@anonmotion/captions";
+
 import { htext, box, clamp, E, hr, INK, INK2, PINK, MINT, YEL, GREY, type Ctx } from "./sketch";
 import { FPS, W, H } from "./timing";
 
@@ -48,7 +49,7 @@ export function Char(p: {
   if (p.extra) fx.push(...p.extra);
   const sc = p.scale ?? 1;
   return (
-    <Image
+    <Img
       key={p.key}
       src={src}
       absolute
@@ -154,9 +155,9 @@ export function Captions({ F }: { F: Fonts }) {
   const inP = clamp((ms - cap.startMs) / 420);
   const outA = clamp((cap.endMs - ms) / 160);
   const b = Math.floor((f.exact / FPS) * 12);
-  // wrapped in a Layer: compositing layers stack above plain sibling elements
+  // wrapped in a AbsoluteFill: compositing layers stack above plain sibling elements
   return (
-    <Layer>
+    <AbsoluteFill>
     <Canvas
       fill
       mode="2d"
@@ -168,7 +169,7 @@ export function Captions({ F }: { F: Fonts }) {
         });
       }}
     />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -262,5 +263,5 @@ export function measureW(ctx: Ctx, s: string, font: string, size: number) {
 /** Full-frame colour flash (white hit / black cut). */
 export function Flash({ color, alpha }: { color: string; alpha: number }) {
   if (alpha <= 0.002) return null;
-  return <Layer background={color} opacity={clamp(alpha)} />;
+  return <AbsoluteFill background={color} opacity={clamp(alpha)} />;
 }

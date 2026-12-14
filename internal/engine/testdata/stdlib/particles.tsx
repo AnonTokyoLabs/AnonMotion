@@ -1,13 +1,8 @@
+import { Composition, AbsoluteFill, Box, useCurrentFrame } from "anonmotion";
 import {
-  Composition,
-  AbsoluteFill,
-  Box,
   Particles,
   Spawner,
   Behavior,
-  useCurrentFrame,
-} from "anonmotion";
-import {
   simulateParticles,
   createGravity,
   createDrag,

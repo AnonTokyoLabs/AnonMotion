@@ -1,5 +1,5 @@
 // Faithful port of 08-morph/audio.py: 150 BPM future-bass in D + cue-locked morph sound design.
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { midiHz } from "../shared/audio";
 import cues from "./cues.json";
 

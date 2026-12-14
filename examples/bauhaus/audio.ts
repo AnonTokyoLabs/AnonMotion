@@ -1,5 +1,5 @@
 // Faithful port of 09-bauhaus/audio.py: 120 BPM minimal click-techno in A minor locked to cues.json.
-import type { AssetsLoader, TrackBuilder } from "@anonmotion/core";
+import type { AssetsLoader, TrackBuilder } from "anonmotion";
 import cues from "./cues.json";
 
 const NOTE_HZ: Record<string, number> = {

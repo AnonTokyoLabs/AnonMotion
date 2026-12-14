@@ -1,5 +1,4 @@
-import { Composition, useFrame } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, useFrame, Box } from "anonmotion";
 import {
   getAudioData,
   getVideoMetadata,

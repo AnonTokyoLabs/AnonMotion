@@ -13,9 +13,8 @@ lifted into GPU uniforms — the shader compiles **once** and only updates
 uniform values each frame:
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { ShaderFill } from "@anonmotion/ui";
-import { shader, vec3, vec4, sin, length, smoothstep } from "@anonmotion/shader";
+import { useFrame } from "anonmotion";
+import { ShaderFill, shader, vec3, vec4, sin, length, smoothstep } from "@anonmotion/shader";
 
 function GlowCard({ intensity }: { intensity: number }) {
   const f = useFrame();
@@ -44,6 +43,7 @@ Import the single `shader` namespace from `@anonmotion/shader`:
 | `shader.color(fn)` | `(pos: Vec2, color: Vec4, ctx: ShaderContext) => Vec4` | `effects={[...]}` | Per-pixel color transform; automatically fused with adjacent effects. |
 | `shader.layer(fn)` | `(pos: Vec2, layer: Sampler) => Vec4` | `effects={[...]}` | Samples any pixels of the element via `layer.sample(pos)` / `layer.at(pos)` / `layer.size`. |
 | `shader.distort(fn)` | `(pos: Vec2, ctx: ShaderContext) => Vec2` | `effects={[...]}` | Returns the source coordinate to sample for pixel `pos`. |
+| `shader.material(opts)` | `{ displace?: (v: Vertex3DContext) => Vec3, surface?: (ctx: Surface3DContext) => Vec4 }` | `<Mesh material={...} />` | Custom 3D GPU material injected into the hardware PBR/Shadow/IBL/ToneMap pipeline. |
 
 ### Padding for out-of-bounds sampling (`.padding(...)`)
 
@@ -74,7 +74,7 @@ export function outline(width = 4, color = vec4(1, 1, 1, 1)) {
 }
 ```
 
-`<Layer effects={[showOutline && outline(4), brightness({ amount: 1.2 })]}>`
+`<AbsoluteFill effects={[showOutline && outline(4), brightness({ amount: 1.2 })]}>`
 automatically ignores `null`, `false`, and `undefined` entries.
 
 ## Hybrid typing: scalar operators + vector methods
@@ -159,3 +159,81 @@ const blend = shader((pos, ctx) => {
    `const`s, or `comptime(n)`.
 4. **Raw Kage shaders**: you can still load raw Kage source strings or `.kage`
    files directly via `assets.shader(kageSource)` or `assets.shaderFile(path)`.
+
+## 3D material shaders (`shader.material` & `<ShaderMaterial>`)
+
+3D shaders use the exact same closure-capture rules and `"use gpu"` helpers as 2D shaders — no manual `uniforms` schema required. The 3D engine shell handles vertex layout, instancing, shadow maps, IBL, fog, 4x MSAA, and tone mapping automatically:
+
+```tsx
+import { useFrame } from "anonmotion";
+import { ThreeCanvas, Mesh, ShaderMaterial, RenderTexture, DoubleSide, AdditiveBlending } from "@anonmotion/three";
+import { shader, vec3, vec4, sin, dot, pow, saturate } from "@anonmotion/shader";
+
+function HologramScene({ geo, albedo }) {
+  const f = useFrame();
+  const tint = vec3(0.22, 0.85, 1.0);
+
+  // 1) Functional form (same ergonomics as 2D shader(...) / shader.color(...))
+  const holo = shader.material({
+    transparent: true,
+    depthWrite: false,
+    side: DoubleSide,
+    blending: AdditiveBlending,
+    displace: (v) => v.worldPos.add(v.worldNormal.mul(sin(v.worldPos.y * 8.0 - f.seconds * 5.0) * 0.04)),
+    surface: (ctx) => {
+      const base = albedo.sample(ctx.uv);
+      const fres = pow(1.0 - saturate(dot(ctx.worldNormal, ctx.viewDir)), 3.0);
+      return vec4(base.rgb.mul(tint).mul(0.4 + 1.8 * fres), saturate(0.25 + fres));
+    },
+  });
+
+  // 2) Declarative <ShaderMaterial> with built-in scene PBR lighting + <RenderTexture>
+  return (
+    <ThreeCanvas fill shadows="pcf" environment="room" toneMapping="aces">
+      <Mesh geometry={geo} material={holo} />
+      <Mesh geometry={geo} position={[2, 0, 0]} castShadow receiveShadow>
+        <ShaderMaterial
+          surface={(ctx) => vec4(ctx.pbr(ctx.map.sample(ctx.uv).rgb, 0.25, 0.8), 1.0)}
+        >
+          <RenderTexture attach="map" width={512} height={512}>{/* 2D UI */}</RenderTexture>
+        </ShaderMaterial>
+      </Mesh>
+    </ThreeCanvas>
+  );
+}
+```
+
+Key 3D shader conventions:
+- **Minimal built-in materials**: The 3D engine ships only two built-in material pipelines — Unlit (`MeshBasicMaterial`) and Metallic-Roughness PBR with optional Clearcoat (`MeshStandardMaterial` / `MeshPhysicalMaterial`). Stylized looks (cel/toon, anime outlines, holograms, matcaps, Phong) are written directly with `shader.material` or `<ShaderMaterial>`.
+- **`displace(v) => Vec3`** returns the displaced world-space position and runs in **both** the Forward Pass and the Shadow Pass. Omitting `surface` lets you combine custom GPU vertex displacement with the built-in PBR pixel shader (`color`, `roughness`, `metalness`, `clearcoat`).
+- **`surface(ctx) => Vec4`** returns straight-alpha **Linear HDR** `vec4(rgb, alpha)` (values `> 1.0` bloom naturally with `<AbsoluteFill effects={[glow(...)]}>`). Call `ctx.pbr(albedo, roughness, metalness, normal?)` for full scene PBR, or read `ctx.keyLightDir`, `ctx.keyLightColor`, `ctx.ambientColor`, and `ctx.shadow` for lightweight stylized / cel shading.
+- **Textures**: `tex.sample(ctx.uv)` samples normalized `[0, 1]` UVs with automatic unpremultiply + sRGB→Linear decode; use `tex.sampleRaw(uv)` for raw linear data maps (height/normal/mask).
+
+### User-land Toon + BackSide Outline recipe
+
+```tsx
+import { Group, Mesh, BackSide } from "@anonmotion/three";
+import { shader, vec3, vec4, dot, mix, pow, saturate, smoothstep } from "@anonmotion/shader";
+
+const celMat = shader.material({
+  surface: (ctx) => {
+    const ndl = dot(ctx.worldNormal, ctx.keyLightDir) * 0.5 + 0.5;
+    const band = smoothstep(0.45, 0.55, ndl * ctx.shadow);
+    const lit = mix(vec3(0.02, 0.08, 0.65), vec3(0.04, 0.49, 0.94), band)
+      .mul(ctx.keyLightColor.mul(0.55).add(ctx.ambientColor).add(0.25));
+    const rim = pow(1.0 - saturate(dot(ctx.worldNormal, ctx.viewDir)), 3.0);
+    return vec4(lit.add(vec3(0.75, 0.92, 1.0).mul(rim * 0.65)), 1.0);
+  },
+});
+
+const outlineMat = shader.material({
+  side: BackSide,
+  displace: (v) => v.worldPos.add(v.worldNormal.mul(0.025)),
+  surface: () => vec4(0.004, 0.008, 0.02, 1.0),
+});
+
+// <Group position={[0, 1, 0]}>
+//   <Mesh geometry={geo} castShadow receiveShadow material={celMat} />
+//   <Mesh geometry={geo} material={outlineMat} />
+// </Group>
+```

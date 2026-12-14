@@ -1,6 +1,6 @@
 // 05-cel-boil soundtrack — faithful port of audio.py synced 1:1 to cues.json.
 // 120 bpm swing (beat = 12 frames at 24 fps), bar lines 0.5 / 2.5 / 4.5 / 6.5 / 8.5.
-import type { AssetsLoader, TrackBuilder } from "@anonmotion/core";
+import type { AssetsLoader, TrackBuilder } from "anonmotion";
 import { hz, midi } from "../shared/audio";
 import C from "./cues.json";
 

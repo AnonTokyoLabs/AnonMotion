@@ -62,7 +62,7 @@
 - **Tier 4 · 77 种可链式组合的 GPU 特效**：通过 `effects={[...]}` 一键叠加 **色彩（Color）、模糊与阴影（Blur & Shadow）、转场揭示（Reveal）、扭曲（Distort）、风格化（Stylize）、程序化生成（Generate）、空间变换（Transform）** 七大类共 77 种 GPU 特效（如 `glow`、`shine`、`vignette`、`chromaticAberration`、`glitch`、`halftone`、`filmBurn`、`duotone`、`thermalVision`、`liquidContours`、`rainFall`、`lightning`、`pixelate`、`fisheye` 等），按需编译并全局缓存。
 
 ### 2. 三层动效系统
-1. **无状态帧数学**：`useFrame()`、`interpolate()`、感知均匀的 Oklab 色彩插值 `interpolateColor()`、物理弹簧 `spring()` / `springIn()`、抽帧动画 `stepFrame()`（模拟 12fps / 8fps 手绘赛璐璐与像素节奏）以及 `<Trail>` / `<CameraMotionBlur>` 运动模糊。
+1. **无状态帧数学**：`useFrame()`、`interpolate()`、感知均匀的 Oklab 色彩插值 `interpolateColors()`、物理弹簧 `spring()` / `springIn()`、抽帧动画 `stepFrame()`（模拟 12fps / 8fps 手绘赛璐璐与像素节奏）以及 `<Trail>` / `<CameraMotionBlur>` 运动模糊。
 2. **声明式过渡动画**：Keynote 风格逐字形变 `contentTransition={{ morph: true }}`、数字滚动计数器（`numeric: true`）、Magic Move 共享元素飞跃（`transition={{ match, fly: true }}`）以及 `<TransitionSeries>` 场景转场（`fade`、`slide`、`wipe`、`flip`、`clockWipe`）。
 3. **命令式时间轴**：通过 `motion={(el) => ...}` 编写类 GSAP 编排（`afterPreviousMs`、`withPreviousMs`、`atLabel`）、多段关键帧 `el.keyframes()` 与 Oklab 颜色动画 `el.animateColor()`。
 
@@ -114,16 +114,19 @@ anonmotion render -o out.mp4 my-film/src/index.tsx
 
 ```tsx
 import {
+  AbsoluteFill,
+  Column,
   Composition,
-  useFrame,
-  useAssets,
-  Layer,
+  Easing,
+  Text,
   audio,
+  interpolate,
+  interpolateColors,
+  spring,
+  useAssets,
+  useFrame,
   type SoundHandle,
-} from "@anonmotion/core";
-import { Column, Text } from "@anonmotion/ui";
-import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+} from "anonmotion";
 import { glow, vignette } from "@anonmotion/effects";
 
 function AnonTokyoIntro({ title }: { title: string }) {
@@ -137,13 +140,13 @@ function AnonTokyoIntro({ title }: { title: string }) {
   });
 
   return (
-    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+    <AbsoluteFill effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
       <Column fill align="center" justify="center" gap={16}>
         <Text
           fontSize={88}
           bold
           scale={0.7 + 0.3 * pop}
-          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          color={interpolateColors(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
           effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
         >
           {title}
@@ -152,7 +155,7 @@ function AnonTokyoIntro({ title }: { title: string }) {
           纯 Go · 原生 GPU · 零浏览器
         </Text>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -208,21 +211,20 @@ anonmotion clean     [flags]               清理远程资源/字体磁盘缓存
 
 | 模块名 | 功能说明 |
 |---|---|
-| `@anonmotion/core` | `Composition`、`Folder`、`useFrame`、`useCurrentFrame`、`useVideoConfig`、`useAssets`、`Sequence`、`Series`、`Loop`、`Layer`、`AbsoluteFill`、`Freeze`、`Camera`、`audio`、`Audio`、`random`、`staticFile` |
-| `@anonmotion/ui` | 原生 UI 与绘图原语（`Column`、`Row`、`Box`、`Text`、`Image`、`Img`、`Video`、`Path`、`Canvas`、`PixelCanvas`、`ShaderFill`、原生控件；另支持基础 HTML 标签 `div`、`span`、`p`、`h1`–`h6`、`img`） |
-| `@anonmotion/animation` | `interpolate`、Oklab `interpolateColor(s)`、`spring`、`springIn`、`measureSpring`、`stepFrame`、`makeTransform` |
-| `@anonmotion/easing` | 贝塞尔、三次方、弹性、回弹、弹跳曲线及 `in`/`out`/`inOut` 组合子 |
-| `@anonmotion/canvas` | HTML5 Canvas 2D 运行时、`Path2D`、`createVirtualCanvas`（基于扁平 `Float32Array` 指令缓冲） |
-| `@anonmotion/shader` | 纯 TypeScript 编写 GPU 着色器（`shader` / `shader.color` / `shader.layer` / `shader.distort`、`"use gpu"`、`comptime`），由 Go 原生编译 |
-| `@anonmotion/effects` | 77 种可组合 GPU 特效，覆盖色彩、模糊阴影、转场揭示、扭曲、风格化、程序化生成与空间变换 |
+| `anonmotion` | 核心 Remotion 风格 API：`Composition`、`Still`、`Folder`、`Sequence`、`Series`、`Loop`、`Freeze`、`AbsoluteFill`、`Camera`、`Column`、`Row`、`Box`、`Spacer`、`Text`、`Img`、`Video`、`OffthreadVideo`、`Audio`、`AnimatedImage`、`useCurrentFrame`、`useFrame`、`useVideoConfig`、`useAssets`、`audio`、`random`、`staticFile`、`Easing`、`interpolate`、`interpolateColors`、`spring`、`measureSpring`、`stepFrame`、`makeTransform`（同时原生支持带类型提示的 HTML 标签 `div`、`span`、`p`、`h1`–`h6`、`img`） |
+| `@anonmotion/canvas` | `<Canvas>`、`<PixelCanvas>`、HTML5 Canvas 2D 运行时、`Path2D`、`createVirtualCanvas`（基于扁平 `Float32Array` 指令缓冲） |
+| `@anonmotion/shader` | `<ShaderFill>` 及纯 TypeScript 编写 GPU 着色器（`shader` / `shader.color` / `shader.layer` / `shader.distort`、`"use gpu"`、`comptime`），由 Go 原生编译 |
+| `@anonmotion/effects` | 79 种可组合 GPU 特效，覆盖色彩、模糊阴影、转场揭示、扭曲、风格化、程序化生成与空间变换 |
 | `@anonmotion/transitions` | `TransitionSeries`、`linearTiming`、`springTiming`、`fade`、`slide`、`wipe`、`flip`、`clockWipe` |
-| `@anonmotion/shapes` & `@anonmotion/paths` | SVG 几何生成器（`makeStar`、`makePie` 等）与路径测量/演进（`getLength`、`evolvePath` 等） |
-| `@anonmotion/noise` & `@anonmotion/layout` | 确定性 Simplex 噪声（`noise2D/3D/4D`）、`measureText`、`fitText`、`rasterizeGlyph` |
+| `@anonmotion/shapes` & `@anonmotion/paths` | `<Path>`、SVG 几何生成器（`makeStar`、`makePie` 等）与路径测量/演进（`getLength`、`evolvePath` 等） |
+| `@anonmotion/noise` & `@anonmotion/layout-utils` | 确定性 Simplex 噪声（`noise2D/3D/4D`）、`measureText`、`fitText`、`fillTextBox`、`rasterizeGlyph` |
 | `@anonmotion/player` | 可嵌套在 TSX 合成中的 `<Player>` 预览组件 |
-| `@anonmotion/lottie` & `@anonmotion/gif` | 基于 GPU Canvas 2D 的纯 TS Lottie 矢量播放器与逐帧同步 GIF/WebP 播放 |
+| `@anonmotion/lottie` & `@anonmotion/gif` | 基于 GPU Canvas 2D 的纯 TS Lottie 矢量播放器与逐帧同步 GIF/WebP 播放（`<Gif>`） |
 | `@anonmotion/motion-blur` | 元素级运动残影 `<Trail>` 与局部快门运动模糊 `<CameraMotionBlur>` |
 | `@anonmotion/media-utils` & `@anonmotion/captions` | 纯 Go FFT 频谱分析 `visualizeAudio`、波形绘制、SRT/VTT 解析与逐词卡拉 OK 字幕 |
-| `@anonmotion/fonts` | 本地、远程 HTTP(S) 及带缓存的 Google Fonts 字体加载器（`loadFont`、`loadGoogleFont`） |
+| `@anonmotion/fonts` & `@anonmotion/google-fonts` | 本地/远程字体加载器（`loadFont`）与带缓存的 Google Fonts 加载器（`loadGoogleFont`） |
+| `@anonmotion/three` | 硬件 GPU 3D & 2.5D 引擎（`<ThreeCanvas>`、`useThree`、Three.js 数学与场景图、PBR、阴影、GLTF/HDRI） |
+| `@anonmotion/particles` | 声明式与确定性粒子系统（`<Particles>`、`simulateParticles`） |
 
 ---
 

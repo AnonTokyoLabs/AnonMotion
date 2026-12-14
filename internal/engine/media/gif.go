@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // GifClip holds a decoded, fully composited animated GIF (or animated WebP)
@@ -20,13 +20,13 @@ import (
 type GifClip struct {
 	Width      int
 	Height     int
-	Frames     []*ui.Bitmap
+	Frames     []*hk.Bitmap
 	EndsMs     []float64
 	DurationMs float64
 	LoopCount  int // 0 = infinite, -1 = once, >0 = repeat count
 }
 
-func (g *GifClip) FrameAtSeconds(sec float64, loop bool) *ui.Bitmap {
+func (g *GifClip) FrameAtSeconds(sec float64, loop bool) *hk.Bitmap {
 	if g == nil || len(g.Frames) == 0 {
 		return nil
 	}
@@ -48,7 +48,7 @@ func (g *GifClip) FrameAtSeconds(sec float64, loop bool) *ui.Bitmap {
 	return g.Frames[min(idx, len(g.Frames)-1)]
 }
 
-func (g *GifClip) FrameAtIndex(idx int, loop bool) *ui.Bitmap {
+func (g *GifClip) FrameAtIndex(idx int, loop bool) *hk.Bitmap {
 	if g == nil || len(g.Frames) == 0 {
 		return nil
 	}
@@ -91,7 +91,7 @@ func DecodePureGoGIF(data []byte) (*GifClip, error) {
 
 	rect := image.Rect(0, 0, w, h)
 	canvas, prev := image.NewRGBA(rect), image.NewRGBA(rect)
-	frames := make([]*ui.Bitmap, 0, len(g.Image))
+	frames := make([]*hk.Bitmap, 0, len(g.Image))
 	endsMs := make([]float64, 0, len(g.Image))
 	cumMs := 0.0
 
@@ -106,7 +106,7 @@ func DecodePureGoGIF(data []byte) (*GifClip, error) {
 		draw.Draw(canvas, src.Bounds(), src, src.Bounds().Min, draw.Over)
 		snap := image.NewRGBA(rect)
 		copy(snap.Pix, canvas.Pix)
-		frames = append(frames, ui.NewBitmap(snap))
+		frames = append(frames, hk.NewBitmap(snap))
 
 		delayCs := 10
 		if i < len(g.Delay) && g.Delay[i] > 1 {
@@ -146,13 +146,13 @@ func decodeAnimatedViaFFmpeg(fullPath string) (*GifClip, error) {
 		return nil, fmt.Errorf("animated image %q produced 0 frames", filepath.Base(fullPath))
 	}
 	frameMs := 1000.0 / fps
-	frames := make([]*ui.Bitmap, nFrames)
+	frames := make([]*hk.Bitmap, nFrames)
 	endsMs := make([]float64, nFrames)
 	rect := image.Rect(0, 0, w, h)
 	for i := range nFrames {
 		img := image.NewRGBA(rect)
 		copy(img.Pix, raw[i*frameBytes:(i+1)*frameBytes])
-		frames[i] = ui.NewBitmap(img)
+		frames[i] = hk.NewBitmap(img)
 		endsMs[i] = float64(i+1) * frameMs
 	}
 	return &GifClip{Width: w, Height: h, Frames: frames, EndsMs: endsMs, DurationMs: float64(nFrames) * frameMs}, nil

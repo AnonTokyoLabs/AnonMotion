@@ -1,4 +1,4 @@
-import { rasterizeGlyph } from "@anonmotion/layout";
+import { rasterizeGlyph } from "@anonmotion/layout-utils";
 import { W, H, M } from "./palette";
 
 export interface Sprite {

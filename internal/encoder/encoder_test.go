@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestProbeHWEncoder(t *testing.T) {
@@ -14,7 +14,7 @@ func TestProbeHWEncoder(t *testing.T) {
 		t.Skip("ffmpeg not installed in PATH")
 	}
 
-	name, args, err := ProbeHWEncoder(ffmpegPath, render.H264, "none", 0, false)
+	name, args, err := ProbeHWEncoder(ffmpegPath, hk.H264, "none", 0, false)
 	if err != nil {
 		t.Fatalf("ProbeHWEncoder(none): %v", err)
 	}
@@ -22,7 +22,7 @@ func TestProbeHWEncoder(t *testing.T) {
 		t.Fatalf("expected libx264 for none mode, got %q %v", name, args)
 	}
 
-	autoName, autoArgs, err := ProbeHWEncoder(ffmpegPath, render.H264, "auto", 0, false)
+	autoName, autoArgs, err := ProbeHWEncoder(ffmpegPath, hk.H264, "auto", 0, false)
 	if err != nil {
 		t.Fatalf("ProbeHWEncoder(auto): %v", err)
 	}
@@ -31,7 +31,7 @@ func TestProbeHWEncoder(t *testing.T) {
 	}
 	t.Logf("ProbeHWEncoder(auto, H264) selected: %s %v", autoName, autoArgs)
 
-	if _, _, err := ProbeHWEncoder(ffmpegPath, render.H264, "bogus-mode", 0, false); err == nil {
+	if _, _, err := ProbeHWEncoder(ffmpegPath, hk.H264, "bogus-mode", 0, false); err == nil {
 		t.Fatal("expected error for unknown -hwenc mode")
 	}
 }

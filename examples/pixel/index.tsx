@@ -1,11 +1,31 @@
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { PixelCanvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { PixelCanvas } from "@anonmotion/canvas";
 import {
   shader,
-  vec2, vec3, vec4, float, sin, cos, abs, exp, pow, floor, fract, mod,
-  min, max, clamp, mix, dot, length, smoothstep,
-  type Sampler, type Vec2, type Vec3,
+  vec2,
+  vec3,
+  vec4,
+  float,
+  sin,
+  cos,
+  abs,
+  exp,
+  pow,
+  floor,
+  fract,
+  mod,
+  min,
+  max,
+  clamp,
+  mix,
+  dot,
+  length,
+  smoothstep,
+  type Sampler,
+  type Vec2,
+  type Vec3,
 } from "@anonmotion/shader";
+
 import cues from "./cues.json";
 import {
   W, H, FPS, MP, NSLOT, PL1, PL2, SKYF, CB1, CB2, makeLUT, bay, clamp as clampNum,

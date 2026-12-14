@@ -1,5 +1,5 @@
 import type { CanvasContext } from "@anonmotion/canvas";
-import { Transform3D } from "@anonmotion/3d";
+import { Transform3D } from "@anonmotion/three";
 import { regularPolygon, type Pt } from "../shared/shapes";
 
 const RAD2DEG = 180 / Math.PI;

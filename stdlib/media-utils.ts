@@ -1,5 +1,5 @@
 // Media metadata, FFT audio spectrum, and waveform visualization utilities
-// ("@anonmotion/media-utils", "anonmotion/media-utils", "anon:media-utils").
+// ("@anonmotion/media-utils").
 declare const globalThis: any;
 
 export const getAudioData = (src: any) => globalThis.__am.getAudioData(src);

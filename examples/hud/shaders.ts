@@ -41,7 +41,7 @@ import {
   type Vec4,
   type Sampler,
 } from "@anonmotion/shader";
-import type { ImageHandle } from "@anonmotion/core";
+import type { ImageHandle } from "anonmotion";
 
 function h11(p: Float): Float {
   "use gpu";

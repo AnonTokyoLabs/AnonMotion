@@ -1,4 +1,5 @@
-// SVG path measurement & manipulation in pure JS ("@anonmotion/paths", "anonmotion/paths", "anon:paths").
+// SVG path component, measurement & manipulation in pure JS ("@anonmotion/paths").
+export const Path = "Path";
 interface Segment { x0: number; y0: number; x1: number; y1: number; len: number; cumLen: number; }
 const TOKEN_RE = /[MmLlHhVvQqCcZz]|[-+]?(?:\d*\.\d+|\d+\.?)(?:[eE][-+]?\d+)?/g;
 

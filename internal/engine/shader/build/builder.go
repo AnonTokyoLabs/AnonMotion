@@ -65,12 +65,20 @@ type builder struct {
 	tmpSeq          int
 }
 
+const (
+	stage2D     uint8 = 0
+	stage3DVert uint8 = 1
+	stage3DSurf uint8 = 2
+)
+
 type funcScope struct {
 	b            *builder
 	fn           *capture.Func
 	externals    map[string]capture.ExtVal
 	extPrefix    string
 	dstParamName string
+	ctxParamName string
+	stage        uint8
 	locals       []map[string]localSym
 	preStmts     *[]ir.Stmt
 	funcDecls    []ir.Stmt
@@ -284,14 +292,22 @@ func (b *builder) bindImageSlot(sourcePath string, span types.Span) (types.Sampl
 	if slot, exists := b.imageBySource[sourcePath]; exists {
 		return slot, nil
 	}
+	maxSlots := 4
+	if b.mod.EntryKind == "Material3D" {
+		maxSlots = 7
+	}
 	idx := len(b.imageSources)
-	if idx >= 4 {
+	if idx >= maxSlots {
+		if maxSlots == 7 {
+			return types.SamplerNone, span.Errorf("3D material shader references more than 7 textures (slots 0..6)")
+		}
 		return types.SamplerNone, span.Errorf("shader references more than 4 images (Kage supports at most image0..image3)")
 	}
 	slot := types.SamplerImage0 + types.SamplerSlot(idx)
 	b.imageBySource[sourcePath] = slot
 	b.imageSources = append(b.imageSources, sourcePath)
 	b.mod.UsesImages = true
+	b.mod.TexCount = len(b.imageSources)
 	return slot, nil
 }
 
@@ -306,6 +322,7 @@ func (b *builder) compileHelper(
 	preferredName string,
 	exts map[string]capture.ExtVal,
 	extPrefix string,
+	stage uint8,
 	specs []helperParamSpec,
 	specSig string,
 	hk helperKey,
@@ -315,6 +332,9 @@ func (b *builder) compileHelper(
 		base = preferredName
 	}
 	base = types.KageSafeIdent(base)
+	if stage != stage2D {
+		base = types.HLSLSafeIdent(base)
+	}
 	emittedName := base
 	if b.helperNames.Has(emittedName) {
 		suffix := sanitizeIdent(specSig)
@@ -328,6 +348,7 @@ func (b *builder) compileHelper(
 
 	hsc := b.newScope(hFn, exts)
 	hsc.extPrefix = extPrefix
+	hsc.stage = stage
 	var irParams []ir.Param
 	for i, p := range hFn.Params {
 		if len(p.Destructured) > 0 {
@@ -338,6 +359,9 @@ func (b *builder) compileHelper(
 		}
 		sp := specs[i]
 		safeP := types.KageSafeIdent(p.Name)
+		if stage != stage2D {
+			safeP = types.HLSLSafeIdent(safeP)
+		}
 		if sp.isSampler {
 			hsc.declare(p.Name, localSym{name: safeP, typ: types.TypeSampler, sampler: sp.sampler})
 			continue
@@ -358,13 +382,20 @@ func (b *builder) compileHelper(
 	if extSig := capture.ExternalsSignature(hFn, exts); extSig != "" {
 		sourceID += "|" + extSig
 	}
-	b.mod.Helpers = append(b.mod.Helpers, &ir.Func{
+	hf := &ir.Func{
 		Name:     emittedName,
 		Params:   irParams,
 		Return:   retTyp,
 		Body:     body,
 		SourceID: sourceID,
-	})
+	}
+	b.mod.Helpers = append(b.mod.Helpers, hf)
+	switch stage {
+	case stage3DVert:
+		b.mod.DisplaceHelpers = append(b.mod.DisplaceHelpers, hf)
+	case stage3DSurf:
+		b.mod.SurfaceHelpers = append(b.mod.SurfaceHelpers, hf)
+	}
 	return emittedName, nil
 }
 

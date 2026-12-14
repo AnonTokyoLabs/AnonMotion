@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 var (
@@ -34,24 +34,24 @@ type Status struct {
 
 // ProbeHWEncoder probes the host machine's FFmpeg installation and GPU drivers
 // to select the fastest supported encoder for the given codec and request mode.
-func ProbeHWEncoder(ffmpegPath string, codec render.Codec, requested string, bitrate int, alpha bool) (string, []string, error) {
+func ProbeHWEncoder(ffmpegPath string, codec hk.Codec, requested string, bitrate int, alpha bool) (string, []string, error) {
 	name, _, args, err := probeHWEncoderFull(ffmpegPath, codec, requested, "", bitrate, alpha, "yuv420p")
 	return name, args, err
 }
 
-func probeHWEncoderFull(ffmpegPath string, codec render.Codec, requested, preset string, bitrate int, alpha bool, rawInputPixFmt string) (string, []string, []string, error) {
+func probeHWEncoderFull(ffmpegPath string, codec hk.Codec, requested, preset string, bitrate int, alpha bool, rawInputPixFmt string) (string, []string, []string, error) {
 	switch codec {
-	case render.ProRes:
+	case hk.ProRes:
 		return "prores_ks", nil, []string{"-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"}, nil
-	case render.ProRes4444:
+	case hk.ProRes4444:
 		return "prores_ks", nil, []string{"-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", pickStr(alpha, "yuva444p10le", "yuv444p10le")}, nil
-	case render.VP9:
+	case hk.VP9:
 		args := appendRateArgs([]string{"-c:v", "libvpx-vp9", "-pix_fmt", pickStr(alpha, "yuva420p", "yuv420p"), "-row-mt", "1"}, bitrate, "-crf", "31", "-b:v", "0")
 		return "libvpx-vp9", nil, args, nil
 	}
 
 	req := cmp.Or(strings.ToLower(strings.TrimSpace(requested)), "auto")
-	isHEVC := codec == render.HEVC
+	isHEVC := codec == hk.HEVC
 	if req == "none" || req == "cpu" || req == "software" || req == "sw" {
 		enc, args := softwareEncoderArgs(ffmpegPath, isHEVC, preset, bitrate)
 		return enc, nil, args, nil
@@ -74,8 +74,8 @@ func probeHWEncoderFull(ffmpegPath string, codec render.Codec, requested, preset
 
 // ProbeCodecEncoders inspects all candidate hardware and software encoders for
 // codec and returns the selected encoder name along with per-encoder status.
-func ProbeCodecEncoders(ffmpegPath string, codec render.Codec) (selected string, statuses []Status) {
-	isHEVC := codec == render.HEVC
+func ProbeCodecEncoders(ffmpegPath string, codec hk.Codec) (selected string, statuses []Status) {
+	isHEVC := codec == hk.HEVC
 	codecLabel := pickStr(isHEVC, "hevc", "h264")
 	selected, _, _, _ = probeHWEncoderFull(ffmpegPath, codec, "auto", "", 0, false, "bgra")
 

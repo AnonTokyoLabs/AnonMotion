@@ -8,8 +8,7 @@ import (
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func guardedFunc(alive *bool, errMsg string, fn func(*engine.Realm, []engine.Value) (engine.Value, error)) any {
@@ -67,16 +66,16 @@ func argStr(r *engine.Realm, args []engine.Value, i int, def string) string {
 	return s.GoString()
 }
 
-func argColor(r *engine.Realm, args []engine.Value, i int) (style.Color, error) {
+func argColor(r *engine.Realm, args []engine.Value, i int) (hk.Color, error) {
 	cs, err := r.ToString(moejs.Arg(args, i))
 	if err != nil {
-		return style.Color{}, err
+		return hk.Color{}, err
 	}
 	return parseColor(cs.GoString())
 }
 
-func argRect(r *engine.Realm, args []engine.Value, i int) ui.Rect {
-	return ui.Rect{
+func argRect(r *engine.Realm, args []engine.Value, i int) hk.Rect {
+	return hk.Rect{
 		X: argF32(r, args, i, 0),
 		Y: argF32(r, args, i+1, 0),
 		W: argF32(r, args, i+2, 0),
@@ -150,25 +149,25 @@ func jsSlice[T any](r *engine.Realm, v engine.Value, conv func(*engine.Realm, en
 	return out, nil
 }
 
-func scaleColorAlpha(c style.Color, alpha float64) style.Color {
+func scaleColorAlpha(c hk.Color, alpha float64) hk.Color {
 	if alpha >= 0.9999 {
 		return c
 	}
 	if alpha <= 0 {
-		return style.RGBA(0, 0, 0, 0)
+		return hk.RGBA(0, 0, 0, 0)
 	}
 	s := c.SRGB()
-	return style.RGBA(s.R, s.G, s.B, (float32(s.A)/255.0)*float32(alpha))
+	return hk.RGBA(s.R, s.G, s.B, (float32(s.A)/255.0)*float32(alpha))
 }
 
-func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col style.Color, ok bool) {
+func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col hk.Color, ok bool) {
 	cs, _ := asString(m["color"])
 	if cs == "" {
-		return 0, 0, 0, style.Color{}, false
+		return 0, 0, 0, hk.Color{}, false
 	}
 	sc, err := parseColor(cs)
 	if err != nil {
-		return 0, 0, 0, style.Color{}, false
+		return 0, 0, 0, hk.Color{}, false
 	}
 	x, hasOX := asFloat(m["ox"])
 	if !hasOX {
@@ -182,12 +181,12 @@ func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col 
 	return float32(x), float32(y), float32(b), scaleColorAlpha(sc, alpha), true
 }
 
-func parseGradientStopsAlpha(raw any, alpha float64, strict bool) ([]ui.GradientStop, error) {
+func parseGradientStopsAlpha(raw any, alpha float64, strict bool) ([]hk.GradientStop, error) {
 	list, ok := raw.([]any)
 	if !ok {
 		return nil, nil
 	}
-	out := make([]ui.GradientStop, 0, len(list))
+	out := make([]hk.GradientStop, 0, len(list))
 	for _, item := range list {
 		m, ok := item.(map[string]any)
 		if !ok {
@@ -205,7 +204,7 @@ func parseGradientStopsAlpha(raw any, alpha float64, strict bool) ([]ui.Gradient
 		if _, hasPos := m["position"]; hasPos {
 			pos, _ = asFloat(m["position"])
 		}
-		out = append(out, ui.GradientStop{Color: scaleColorAlpha(col, alpha), At: float32(pos)})
+		out = append(out, hk.GradientStop{Color: scaleColorAlpha(col, alpha), At: float32(pos)})
 	}
 	return out, nil
 }

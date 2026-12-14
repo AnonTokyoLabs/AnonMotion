@@ -24,7 +24,7 @@ footage (`<Video>`).
 
 ## 2. Caption Fit, Placement & Contrast
 
-- Size every caption group dynamically with `fitText` (`@anonmotion/layout`) so
+- Size every caption group dynamically with `fitText` (`@anonmotion/layout-utils`) so
   long words never wrap unpredictably or clip at edges. If an active karaoke
   word scales up (`1.15×`), divide `maxWidth` by that scale.
 - Center captions inside a full-width absolute container (`left={0} width={W}`)
@@ -75,6 +75,6 @@ Reference coordinates for `1920×1080` and `1080×1920` (divide by `2` when
   exit frames to the video's exact `ffprobe` duration so the render never ends
   on a black tail frame.
 - **Big title behind the speaker**: stack `<Video src={footage} />` → bold
-  title `<Layer>` → transparent foreground subject matte (`<Video>` or
+  title `<AbsoluteFill>` → transparent foreground subject matte (`<Video>` or
   cutout PNG sequence). Target **`30–55%` occlusion** on big display words
   (under `15%` feels detached; over `65%` becomes unreadable).

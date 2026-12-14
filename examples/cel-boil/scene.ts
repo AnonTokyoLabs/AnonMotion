@@ -1,6 +1,6 @@
 // 05-cel-boil — 「手作」 a matchstick, a flame spirit, and a title written by sparks.
 // 1:1 faithful port of demos/05-cel-boil/js/scene.js to AnonMotion Canvas2D.
-import type { ImageHandle } from "@anonmotion/core";
+import type { ImageHandle } from "anonmotion";
 import { simulateParticles, createDrag, createGravity, type Particle } from "@anonmotion/particles";
 import CUES from "./cues.json";
 import * as G from "./engine";

@@ -7,8 +7,7 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // Flat Float32Array command buffer opcodes shared with stdlib/canvas.ts.
@@ -21,9 +20,10 @@ const (
 	c2dStrokePath  = 6
 	c2dClipPath    = 7
 	c2dPopClip     = 8
-	c2dDrawText    = 9
-	c2dDrawImage   = 10
-	c2dClipRRect   = 11
+	c2dDrawText     = 9
+	c2dDrawImage    = 10
+	c2dClipRRect    = 11
+	c2dClipRRectMat = 12
 )
 
 func parseGPUGradSpec(raw any, alpha float64) (amcanvas.GradSpec, bool) {
@@ -48,44 +48,44 @@ func parseGPUGradSpec(raw any, alpha float64) (amcanvas.GradSpec, bool) {
 	return amcanvas.GradSpec{}, false
 }
 
-func appendGradRectCmd(cmds *[]amcanvas.DrawCmd, g amcanvas.GradSpec, rect ui.Rect, rad float32) {
-	normCenter := func(cx, cy float32) ui.Point {
+func appendGradRectCmd(cmds *[]amcanvas.DrawCmd, g amcanvas.GradSpec, rect hk.Rect, rad float32) {
+	normCenter := func(cx, cy float32) hk.Point {
 		if (rect.W > 2 || rect.H > 2) && (cx < 0 || cx > 1 || cy < 0 || cy > 1) {
-			return ui.Point{X: (cx - rect.X) / max(rect.W, 1), Y: (cy - rect.Y) / max(rect.H, 1)}
+			return hk.Point{X: (cx - rect.X) / max(rect.W, 1), Y: (cy - rect.Y) / max(rect.H, 1)}
 		}
-		return ui.Point{X: cx, Y: cy}
+		return hk.Point{X: cx, Y: cy}
 	}
 	switch g.Mode {
 	case amcanvas.GradLinear:
 		ang := float32(math.Atan2(float64(g.X1-g.X0), float64(-(g.Y1-g.Y0))) * 180.0 / math.Pi)
-		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillGradRect, Rect: rect, Radius: rad, LinGrad: ui.LinearGradient{Angle: ang, Stops: g.Stops}})
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillGradRect, Rect: rect, Radius: rad, LinGrad: hk.LinearGradient{Angle: ang, Stops: g.Stops}})
 	case amcanvas.GradRadial:
 		if amcanvas.TryEmitGPURadialCircle(cmds, rect, rad, g) {
 			return
 		}
 		stops := g.Stops
 		if g.R0 > 0 && g.R1 > g.R0 {
-			remapped := make([]ui.GradientStop, 0, len(stops)+1)
-			remapped = append(remapped, ui.GradientStop{At: 0, Color: stops[0].Color})
+			remapped := make([]hk.GradientStop, 0, len(stops)+1)
+			remapped = append(remapped, hk.GradientStop{At: 0, Color: stops[0].Color})
 			for _, st := range stops {
-				remapped = append(remapped, ui.GradientStop{At: (g.R0 + st.At*(g.R1-g.R0)) / g.R1, Color: st.Color})
+				remapped = append(remapped, hk.GradientStop{At: (g.R0 + st.At*(g.R1-g.R0)) / g.R1, Color: st.Color})
 			}
 			stops = remapped
 		}
-		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRadialRect, Rect: rect, Radius: rad, RadGrad: ui.RadialGradient{Center: normCenter(g.X1, g.Y1), Radius: g.R1, Stops: stops}})
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRadialRect, Rect: rect, Radius: rad, RadGrad: hk.RadialGradient{Center: normCenter(g.X1, g.Y1), Radius: g.R1, Stops: stops}})
 	case amcanvas.GradConic:
-		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillConicRect, Rect: rect, Radius: rad, ConicGrad: ui.ConicGradient{Center: normCenter(g.X0, g.Y0), Angle: float32(float64(g.X1)*180.0/math.Pi) + 90, Stops: g.Stops}})
+		*cmds = append(*cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillConicRect, Rect: rect, Radius: rad, ConicGrad: hk.ConicGradient{Center: normCenter(g.X0, g.Y0), Angle: float32(float64(g.X1)*180.0/math.Pi) + 90, Stops: g.Stops}})
 	}
 }
 
-func normalizeRect(x, y, w, h float32) ui.Rect {
+func normalizeRect(x, y, w, h float32) hk.Rect {
 	if w < 0 {
 		x, w = x+w, -w
 	}
 	if h < 0 {
 		y, h = y+h, -h
 	}
-	return ui.Rect{X: x, Y: y, W: w, H: h}
+	return hk.Rect{X: x, Y: y, W: w, H: h}
 }
 
 // recordCanvas2DCommands invokes the user's Canvas 2D draw(ctx) callback and
@@ -96,33 +96,74 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 	defer func() { alive = false }()
 
 	commitFn := guardedVoid(&alive, "Canvas 2D context used after draw() callback returned", func(r *engine.Realm, args []engine.Value) error {
-		bufVal, objsVal := moejs.Arg(args, 0), moejs.Arg(args, 2)
-		n := int(argNum(r, args, 1, 0))
-		if n <= 0 || !bufVal.IsObject() {
-			return nil
+		decoded, err := vm.decodeCanvas2DBuffer(r, moejs.Arg(args, 0), int(argNum(r, args, 1, 0)), moejs.Arg(args, 2))
+		if err != nil {
+			return err
 		}
-		rawElems, ok := bufVal.AsObject().TypedArrayElements()
-		data, ok2 := rawElems.([]float32)
-		if !ok || !ok2 {
-			return errors.New("Canvas 2D commit expects a Float32Array")
-		}
-		n = min(n, len(data))
+		cmds = append(cmds, decoded...)
+		return nil
+	})
 
-		var objsObj *engine.Object
-		if objsVal.IsObject() {
-			objsObj = objsVal.AsObject()
+	commitVal, err := vm.rt.FromGo(commitFn)
+	if err != nil {
+		return nil, err
+	}
+	r := vm.rt.Realm()
+	wrapperKey := engine.InternKey("__amWrapCanvas2D")
+	wrapperFn, err := r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
+	if err != nil || !engine.IsCallable(wrapperFn) {
+		if loadErr := ensureCanvas2DRuntime(vm.rt); loadErr != nil {
+			return nil, loadErr
 		}
-		getObj := func(idx int) engine.Value {
-			if objsObj == nil || idx < 0 {
-				return moejs.Undefined()
-			}
-			v, err := objsObj.Get(r, engine.IndexKey(uint32(idx)), objsVal)
-			if err != nil {
+		wrapperFn, err = r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
+		if err != nil || !engine.IsCallable(wrapperFn) {
+			return nil, errors.New("anonmotion: __amWrapCanvas2D runtime helper not initialized")
+		}
+	}
+	ctx2d, err := vm.rt.CallFunction(wrapperFn, moejs.Undefined(), commitVal)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := vm.rt.CallFunction(drawFn, moejs.Undefined(), ctx2d); err != nil {
+		return nil, err
+	}
+	if flushFn, err := vm.rt.Get(ctx2d, "__flush"); err == nil && engine.IsCallable(flushFn) {
+		if _, err := vm.rt.CallFunction(flushFn, ctx2d); err != nil {
+			return nil, err
+		}
+	}
+	return cmds, nil
+}
+
+// decodeCanvas2DBuffer decodes a Canvas2D Float32Array command buffer and object
+// table into pure-Go DrawCmds (shared by <Canvas mode="2d"> and 3D VirtualCanvas textures).
+func (vm *workerVM) decodeCanvas2DBuffer(r *engine.Realm, bufVal engine.Value, n int, objsVal engine.Value) ([]amcanvas.DrawCmd, error) {
+	var cmds []amcanvas.DrawCmd
+	if n <= 0 || !bufVal.IsObject() {
+		return nil, nil
+	}
+	rawElems, ok := bufVal.AsObject().TypedArrayElements()
+	data, ok2 := rawElems.([]float32)
+	if !ok || !ok2 {
+		return nil, errors.New("Canvas 2D commit expects a Float32Array")
+	}
+	n = min(n, len(data))
+
+	var objsObj *engine.Object
+	if objsVal.IsObject() {
+		objsObj = objsVal.AsObject()
+	}
+	getObj := func(idx int) engine.Value {
+		if objsObj == nil || idx < 0 {
+			return moejs.Undefined()
+		}
+		v, err := objsObj.Get(r, engine.IndexKey(uint32(idx)), objsVal)
+		if err != nil {
 				return moejs.Undefined()
 			}
 			return v
 		}
-		appendShadow := func(shIdx int, rect ui.Rect, radius float32, alpha float64) {
+		appendShadow := func(shIdx int, rect hk.Rect, radius float32, alpha float64) {
 			shVal := getObj(shIdx)
 			if !shVal.IsObject() {
 				return
@@ -143,7 +184,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 			}
 			return data, start, end
 		}
-		decodeClipPath := func(svgIdx, pc, end int, evenOdd bool) (*ui.Path, error) {
+		decodeClipPath := func(svgIdx, pc, end int, evenOdd bool) (*hk.Path, error) {
 			if svgIdx >= 0 {
 				s, _ := r.ToString(getObj(svgIdx))
 				base, err := vm.eng.assets.CachedPath(s.GoString())
@@ -152,7 +193,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				}
 				if evenOdd {
 					p := base.Trim(0, 1)
-					p.FillRule(ui.EvenOdd)
+					p.FillRule(hk.EvenOdd)
 					return p, nil
 				}
 				return base, nil
@@ -160,7 +201,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 			if end <= pc {
 				return nil, nil
 			}
-			p := &ui.Path{}
+			p := &hk.Path{}
 			for i := pc; i < end; {
 				op := int(data[i])
 				i++
@@ -200,7 +241,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				}
 			}
 			if evenOdd {
-				p.FillRule(ui.EvenOdd)
+				p.FillRule(hk.EvenOdd)
 			}
 			return p, nil
 		}
@@ -250,7 +291,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				}
 				appendShadow(shIdx, rect, rad, alpha)
 				if styleIdx < 0 {
-					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: rect, Radius: rad, Color: hk.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -273,7 +314,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if rect.W <= 0 || rect.H <= 0 || lw <= 0 || alpha <= 0 {
 					continue
 				}
-				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdStrokeRect, Rect: rect, Radius: rad, Width: lw, Color: style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdStrokeRect, Rect: rect, Radius: rad, Width: lw, Color: hk.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))})
 
 			case c2dFillPath:
 				if !need(10) {
@@ -296,7 +337,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					appendShadow(shIdx, amcanvas.RingsBounds(rings), 0, alpha)
 				}
 				if styleIdx < 0 {
-					amcanvas.TryEmitGPUFillRings(&cmds, rings, style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)), evenOdd)
+					amcanvas.TryEmitGPUFillRings(&cmds, rings, hk.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)), evenOdd)
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -341,7 +382,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if len(polys) == 0 {
 					continue
 				}
-				emitSolidStroke := func(col style.Color) {
+				emitSolidStroke := func(col hk.Color) {
 					if col.SRGB().A == 255 && lw <= 3.5 && capCode == 1 && joinCode == 1 {
 						amcanvas.EmitGPUStrokePolys(&cmds, polys, lw, col)
 					} else {
@@ -349,7 +390,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					}
 				}
 				if styleIdx < 0 {
-					emitSolidStroke(style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)))
+					emitSolidStroke(hk.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha)))
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
 					if cs, ok := rawStyle.(string); ok {
@@ -378,7 +419,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				p, err := decodeClipPath(svgIdx, pc, pathEnd, evenOdd)
 				pc = pathEnd
 				if err != nil {
-					return err
+					return nil, err
 				}
 				if p != nil {
 					cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClipPath, Path: p})
@@ -388,8 +429,23 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if !need(5) {
 					break
 				}
-				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClip, Rect: ui.Rect{X: data[pc], Y: data[pc+1], W: data[pc+2], H: data[pc+3]}, Radius: data[pc+4]})
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushClip, Rect: hk.Rect{X: data[pc], Y: data[pc+1], W: data[pc+2], H: data[pc+3]}, Radius: data[pc+4]})
 				pc += 5
+
+			case c2dClipRRectMat:
+				if !need(11) {
+					break
+				}
+				cmds = append(cmds, amcanvas.DrawCmd{
+					Kind:   amcanvas.CmdPushClipMat,
+					Rect:   normalizeRect(data[pc], data[pc+1], data[pc+2], data[pc+3]),
+					Radius: data[pc+4],
+					Transform: amcanvas.AffineMatrixToTransform(
+						float64(data[pc+5]), float64(data[pc+6]), float64(data[pc+7]),
+						float64(data[pc+8]), float64(data[pc+9]), float64(data[pc+10]),
+					),
+				})
+				pc += 11
 
 			case c2dPopClip:
 				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPopClip})
@@ -421,11 +477,11 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					famV, _ := r.ToString(getObj(famIdx))
 					family = famV.GoString()
 				}
-				align := style.Start
+				align := hk.AlignStart
 				if alignCode == 1 {
-					align = style.Center
+					align = hk.AlignCenter
 				} else if alignCode == 2 {
-					align = style.End
+					align = hk.AlignEnd
 				}
 				textStr := strV.GoString()
 				fm := amcanvas.FontLineMetricsCached(textStr, family, fontSize, fontWeight, italic)
@@ -446,10 +502,10 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 					Kind: amcanvas.CmdText, Text: textStr, X0: x, Y0: yAdj,
 					FontSize: fontSize, FontWeight: fontWeight, Italic: italic, FontFamily: family, Align: align,
 				}
-				var textCol style.Color
+				var textCol hk.Color
 				hasCol := false
 				if styleIdx < 0 {
-					textCol = style.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))
+					textCol = hk.RGBA(uint8(cr), uint8(cg), uint8(cb), ca*float32(alpha))
 					hasCol = true
 				} else {
 					rawStyle, _ := vm.rt.ToGo(getObj(styleIdx))
@@ -512,7 +568,7 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				if !ok {
 					continue
 				}
-				var bmp *ui.Bitmap
+				var bmp *hk.Bitmap
 				if kind == "image" {
 					bmp, _ = vm.eng.assets.Image(id)
 				} else if kind == "gif" {
@@ -530,8 +586,8 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				}
 				if bmp != nil {
 					cmds = append(cmds, amcanvas.DrawCmd{
-						Kind: amcanvas.CmdImageRegion, Bmp: bmp, Rect: ui.Rect{X: dx, Y: dy, W: dw, H: dh},
-						X0: sx, Y0: sy, X1: sw, Y1: sh, Color: style.RGBA(255, 255, 255, alpha),
+						Kind: amcanvas.CmdImageRegion, Bmp: bmp, Rect: hk.Rect{X: dx, Y: dy, W: dw, H: dh},
+						X0: sx, Y0: sy, X1: sw, Y1: sh, Color: hk.RGBA(255, 255, 255, alpha),
 					})
 				}
 
@@ -539,36 +595,5 @@ func (vm *workerVM) recordCanvas2DCommands(drawFn engine.Value) ([]amcanvas.Draw
 				pc = n
 			}
 		}
-		return nil
-	})
-
-	commitVal, err := vm.rt.FromGo(commitFn)
-	if err != nil {
-		return nil, err
-	}
-	r := vm.rt.Realm()
-	wrapperKey := engine.InternKey("__amWrapCanvas2D")
-	wrapperFn, err := r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
-	if err != nil || !engine.IsCallable(wrapperFn) {
-		if loadErr := ensureCanvas2DRuntime(vm.rt); loadErr != nil {
-			return nil, loadErr
-		}
-		wrapperFn, err = r.Global.Get(r, wrapperKey, engine.ObjectValue(r.Global))
-		if err != nil || !engine.IsCallable(wrapperFn) {
-			return nil, errors.New("anonmotion: __amWrapCanvas2D runtime helper not initialized")
-		}
-	}
-	ctx2d, err := vm.rt.CallFunction(wrapperFn, moejs.Undefined(), commitVal)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := vm.rt.CallFunction(drawFn, moejs.Undefined(), ctx2d); err != nil {
-		return nil, err
-	}
-	if flushFn, err := vm.rt.Get(ctx2d, "__flush"); err == nil && engine.IsCallable(flushFn) {
-		if _, err := vm.rt.CallFunction(flushFn, ctx2d); err != nil {
-			return nil, err
-		}
-	}
-	return cmds, nil
+		return cmds, nil
 }

@@ -1,4 +1,4 @@
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { midiHz as midiToHz } from "../shared/audio";
 import { mulberry32 as makeRng } from "../shared/math";
 import cues from "./cues.json";

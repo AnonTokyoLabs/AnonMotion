@@ -12,9 +12,9 @@ stdlib FS directly:
 
 ```sh
 anonmotion stdlib -ls              # list virtual stdlib FS (types/*.d.ts & src/*.ts)
-anonmotion stdlib types/ui.d.ts    # exact UI & layout component props (.d.ts)
+anonmotion stdlib anonmotion       # core composition, layout, media, animation & easing (.d.ts)
 anonmotion stdlib canvas           # exact vector Canvas, Canvas 2D & PixelContext APIs
-anonmotion stdlib layout           # text measurement, fitting & pixel glyph rasterization
+anonmotion stdlib layout-utils     # text measurement, fitting & pixel glyph rasterization
 anonmotion stdlib -search caption  # search any symbol across all stdlib declarations
 ```
 
@@ -23,7 +23,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 | Material | Reached for |
 |---|---|
 | `../SKILL.md` | `anonmotion stdlib`, `still`, `preview`, and `render` commands |
-| `motion.md` | staging, animation layers, `@anonmotion/3d`, `@anonmotion/particles`, and motion craft |
+| `motion.md` | staging, animation layers, `@anonmotion/three`, `@anonmotion/particles`, and motion craft |
 | `shaders.md` | Tier 3 custom TypeScript GPU shaders and Tier 4 built-in GPU effects |
 | `../../anonmotion-director/SKILL.md` | engine contract, DIP `scale`, determinism, director's workflow |
 
@@ -31,7 +31,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 
 | Tier | Rendering model | Choose when | Avoid when |
 |---|---|---|---|
-| **Tier 0 · Native UI & Glass** | Flex layout, native widgets, HTML tags, Liquid Glass (`@anonmotion/ui`) | Title cards, typography, product demos, dashboards, glass cards, native controls, subtitle bars | Hundreds of free-form procedural strokes or per-pixel art |
+| **Tier 0 · Layout, Media & Glass** | Flex layout, HTML tags (`div`, `span`, `img`), Liquid Glass (`anonmotion`) | Title cards, typography, product demos, dashboards, glass cards, subtitle bars | Hundreds of free-form procedural strokes or per-pixel art |
 | **Tier 1 · Vector & Canvas 2D** | Immediate vector `<Canvas>`, HTML5 `<Canvas mode="2d">`, `<Path>`, `<Lottie>` | Motion graphics, diagrams, charts, flat-vector / line-art / cel-boil / collage / isometric scenes, trimmed SVG strokes | Crisp nearest-neighbor 8-bit pixel art (use Tier 2) or full-screen per-pixel math (use Tier 3) |
 | **Tier 2 · Pixel Art & CRT** | Integer-scaled `<PixelCanvas>` (`draw`, lazy `pixels`, or `shader` mode) | Retro 8-bit/16-bit scenes, crisp sprites, 1-bit CJK pixel text, CRT monitors | High-resolution vector typography (use Tier 0/1) |
 | **Tier 3 · GPU Shaders** | Custom `@anonmotion/shader` via `<ShaderFill>` or shader-backed `<PixelCanvas>` | Raymarching, aurora/liquid fields, procedural lighting, CRT curvature, noise fields | Simple static fills or standard blur/glow (use Tier 0/4) |
@@ -42,7 +42,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 > headers/footers, badges, and lists so layout and centering stay automatic
 > (eliminating hand-calculated coordinate collisions and top-hugging badge text).
 > Reserve **Tier 1 `<Canvas>`** for genuine vector illustrations, charts, and
-> custom motifs, and use **Tier 4** GPU effects such as `noise()` on `<Layer>`
+> custom motifs, and use **Tier 4** GPU effects such as `noise()` on `<AbsoluteFill>`
 > for paper grain and film texture instead of looping hundreds of Canvas dots
 > every frame.
 
@@ -55,7 +55,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
   hex, `rgb()`/`rgba()`, and `oklch()`. Basic HTML tags (`div`, `span`, `p`,
   `h1`–`h6`, `img`) render natively on the GPU with inherited container text
   styles.
-- **Stage stacking semantics**: Inside `<Layer>`, `<Sequence>`, `<Camera>`, or
+- **Stage stacking semantics**: Inside `<AbsoluteFill>`, `<Sequence>`, `<Camera>`, or
   the composition root (without flex props like `gap`/`padding`/`align`/`justify`):
   - Multiple direct `fill` children overlay at `(0, 0, W, H)` rather than
     splitting column height.
@@ -66,9 +66,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
   painted backgrounds, and pass `oklab: true` on `gradient` for perceptually
   smooth transitions without muddy sRGB midpoints.
 - **Transforms are paint-only**: 2D/3D style transforms do not reflow siblings.
-  For composed 3D camera tours, use `@anonmotion/3d` (`anonmotion stdlib 3d`).
-- **Native widgets animate on the video clock**: toggling/scrubbing widget
-  props drives real MyGo controls deterministically.
+  For composed 3D camera tours, use `@anonmotion/three` (`anonmotion stdlib three`).
 
 ## Tier 1 & Tier 2: Canvas, SVG Path, Lottie & PixelCanvas rules
 
@@ -78,10 +76,10 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
   them and Pass-2 prefetch workers parallelize them.
 - **Vector `<Canvas>` text coordinate pitfall**: `ctx.text(str, x, y, opts)`
   interprets `y` as the **top-left** of the text box, not the baseline.
-- **Measure before overflowing**: Query `anonmotion stdlib layout` (`measureText`,
+- **Measure before overflowing**: Query `anonmotion stdlib layout-utils` (`measureText`,
   `fitText`, `fillTextBox`, `rasterizeGlyph`) to guarantee headings, captions,
   and 1-bit CJK pixel glyphs fit cleanly inside DIP bounds.
-- **Particles across tiers (`@anonmotion/particles`)**: use declarative `<Particles>` / `<Spawner>` / `<Behavior>` for ≤ ~100 UI/SVG/3D particles (confetti, beat sparkles, `<Object3D>` flythroughs); for 200+ dense particles, pixel-art sprites, or hand-inked strokes, drive a lazy `<Canvas draw={...}>` / `<PixelCanvas>` with `simulateParticles()` (or use Tier 3/4 shaders like `snowFall` / `rainFall` for full-screen weather).
+- **Particles across tiers (`@anonmotion/particles`)**: use declarative `<Particles>` / `<Spawner>` / `<Behavior>` for ≤ ~100 UI/SVG/3D particles (confetti, beat sparkles, `<Element3D>` flythroughs); for 200+ dense particles, pixel-art sprites, or hand-inked strokes, drive a lazy `<Canvas draw={...}>` / `<PixelCanvas>` with `simulateParticles()` (or use Tier 3/4 shaders like `snowFall` / `rainFall` for full-screen weather).
 - **Lottie**: Import `.json` directly with ES `import` and mount via `<Lottie>`
   (`anonmotion stdlib lottie`).
 
@@ -89,7 +87,7 @@ anonmotion stdlib -search caption  # search any symbol across all stdlib declara
 
 - **Preload in `setup(assets)` vs. string `src`**: Preload via `assets.*` in
   `setup()` when you need load options, dimensions, or Canvas/shader sampling
-  (`anonmotion stdlib core` / `anonmotion stdlib fonts`). For simple static
+  (`anonmotion stdlib anonmotion` / `anonmotion stdlib fonts` / `anonmotion stdlib google-fonts`). For simple static
   media, image/video/gif elements also accept `src={staticFile("...")}` with
   automatic caching. Relative paths resolve from the entry file; HTTP(S) URLs
   cache on disk by SHA-256.

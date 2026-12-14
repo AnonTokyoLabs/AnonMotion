@@ -1,4 +1,4 @@
-import { Composition, AbsoluteFill, Box, useFrame, Easing, interpolate, interpolateColor, interpolateColors } from "anonmotion";
+import { Composition, AbsoluteFill, Box, useFrame, Easing, interpolate, interpolateColors } from "anonmotion";
 
 function assertClose(actual: number, expected: number, tol: number, label: string) {
   if (Math.abs(actual - expected) > tol) {
@@ -44,23 +44,23 @@ function KeyframesScene() {
   assertClose(interpolate(75, [60, 0], [0, 100], { extrapolateLeft: "identity" }), 75, 1e-6, "desc identity left");
 
   // 4. Two-endpoint span & descending & single-element color keyframes
-  const cMid = interpolateColor(45, [0, 90], ["#ff0000", "#00ff00", "#0000ff"]);
+  const cMid = interpolateColors(45, [0, 90], ["#ff0000", "#00ff00", "#0000ff"]);
   const cMidExplicit = interpolateColors(45, [0, 45, 90], ["#ff0000", "#00ff00", "#0000ff"]);
   if (cMid !== cMidExplicit) throw new Error(`span color mismatch: ${cMid} vs ${cMidExplicit}`);
 
-  const cSingle = interpolateColor(15, [0, 30], ["#22c55e"]);
+  const cSingle = interpolateColors(15, [0, 30], ["#22c55e"]);
   if (cSingle !== "#22c55eff") throw new Error(`single color mismatch: ${cSingle}`);
 
-  const cDesc = interpolateColor(30, [60, 0], ["#000000", "#ffffff"]);
-  const cAsc = interpolateColor(30, [0, 60], ["#000000", "#ffffff"]);
+  const cDesc = interpolateColors(30, [60, 0], ["#000000", "#ffffff"]);
+  const cAsc = interpolateColors(30, [0, 60], ["#000000", "#ffffff"]);
   if (cDesc !== cAsc) throw new Error(`descending color mismatch: ${cDesc} vs ${cAsc}`);
 
-  const cOklab = interpolateColor(22.5, [0, 90], ["#ff0000", "#00ff00", "#0000ff"], { oklab: true });
-  const cSrgb = interpolateColor(22.5, [0, 90], ["#ff0000", "#00ff00", "#0000ff"], { oklab: false });
+  const cOklab = interpolateColors(22.5, [0, 90], ["#ff0000", "#00ff00", "#0000ff"], { oklab: true });
+  const cSrgb = interpolateColors(22.5, [0, 90], ["#ff0000", "#00ff00", "#0000ff"], { oklab: false });
   if (cOklab === cSrgb) throw new Error("oklab span color matched sRGB");
-  assertThrows(() => interpolateColor(15, [0, 30, 60], ["#f00", "#0f0", "#00f", "#fff"]), "mismatched color length");
+  assertThrows(() => interpolateColors(15, [0, 30, 60], ["#f00", "#0f0", "#00f", "#fff"]), "mismatched color length");
 
-  const bg = interpolateColor(f.exact, [0, 30], ["#1e293b", "#22c55e", "#3b82f6"], { oklab: true });
+  const bg = interpolateColors(f.exact, [0, 30], ["#1e293b", "#22c55e", "#3b82f6"], { oklab: true });
   const size = interpolate(f.exact, [0, 30], [40, 100, 60], { easing: Easing.out(Easing.cubic) });
 
   return (

@@ -1,15 +1,15 @@
-import { Composition, Layer, Sequence, Column, Box } from "anonmotion";
+import { Composition, AbsoluteFill, Sequence, Column, Box } from "anonmotion";
 
 const Main = () => (
-  <Layer>
+  <AbsoluteFill>
     <Sequence from={0} duration={10}>
-      <Layer background="#0000ff" />
+      <AbsoluteFill background="#0000ff" />
     </Sequence>
     <Column fill align="center" justify="center">
       <Box width={80} height={60} background="#ff0000" />
     </Column>
-    <Layer background="rgba(0, 255, 0, 0.5)" />
-  </Layer>
+    <AbsoluteFill background="rgba(0, 255, 0, 0.5)" />
+  </AbsoluteFill>
 );
 
 export default () => (

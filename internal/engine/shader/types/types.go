@@ -303,6 +303,67 @@ func (t Type) KageName() string {
 
 func (t Type) String() string { return t.KageName() }
 
+// HLSLName returns the HLSL type name for local variables, parameters, and casts.
+func (t Type) HLSLName() string {
+	switch t.Kind {
+	case Void:
+		return "void"
+	case Bool:
+		return "bool"
+	case Int:
+		return "int"
+	case Uint:
+		return "uint"
+	case Float:
+		return "float"
+	case Vec2:
+		return "float2"
+	case Vec3:
+		return "float3"
+	case Vec4:
+		return "float4"
+	case IVec2:
+		return "int2"
+	case IVec3:
+		return "int3"
+	case IVec4:
+		return "int4"
+	case UVec2:
+		return "uint2"
+	case UVec3:
+		return "uint3"
+	case UVec4:
+		return "uint4"
+	case Mat2:
+		return "float2x2"
+	case Mat3:
+		return "float3x3"
+	case Mat4:
+		return "float4x4"
+	case Array:
+		if t.Elem != nil {
+			return t.Elem.HLSLName()
+		}
+	}
+	return "float"
+}
+
+// HLSLUniformDecl returns the HLSL cbuffer member declaration (using column_major for matrices).
+func (t Type) HLSLUniformDecl(name string) string {
+	switch t.Kind {
+	case Mat2, Mat3, Mat4:
+		return "column_major " + t.HLSLName() + " " + name
+	case Array:
+		if t.Elem != nil {
+			if t.Elem.IsMat() {
+				return fmt.Sprintf("column_major %s %s[%d]", t.Elem.HLSLName(), name, t.ArrayLen)
+			}
+			return fmt.Sprintf("%s %s[%d]", t.Elem.HLSLName(), name, t.ArrayLen)
+		}
+	}
+	return t.HLSLName() + " " + name
+}
+
 // CheckSwizzle validates a vector swizzle (e.g. ".xy", ".rgba") and returns its result Type.
 func CheckSwizzle(vecTyp Type, fields string, span Span) (Type, error) {
 	if len(fields) < 1 || len(fields) > 4 {
@@ -358,6 +419,9 @@ const (
 	SamplerImage1
 	SamplerImage2
 	SamplerImage3
+	SamplerImage4
+	SamplerImage5
+	SamplerImage6
 )
 
 func (s SamplerSlot) Key() string {
@@ -374,12 +438,26 @@ func (s SamplerSlot) Key() string {
 		return "image2"
 	case SamplerImage3:
 		return "image3"
+	case SamplerImage4:
+		return "image4"
+	case SamplerImage5:
+		return "image5"
+	case SamplerImage6:
+		return "image6"
 	}
 	return "none"
 }
 
-func (s SamplerSlot) SampleFn() string { return s.Key() + "Sample" }
-func (s SamplerSlot) AtFn() string     { return s.Key() + "At" }
+func (s SamplerSlot) ImageIndex() int {
+	if s >= SamplerImage0 && s <= SamplerImage6 {
+		return int(s - SamplerImage0)
+	}
+	return -1
+}
+
+func (s SamplerSlot) SampleFn() string    { return s.Key() + "Sample" }
+func (s SamplerSlot) SampleRawFn() string { return s.Key() + "SampleRaw" }
+func (s SamplerSlot) AtFn() string        { return s.Key() + "At" }
 func (s SamplerSlot) SizeFn() string {
 	if s == SamplerLayer || s == SamplerBackdrop {
 		return "rectSize"
@@ -395,10 +473,31 @@ var goReservedKeywords = adt.NewSet(
 	"continue", "for", "import", "return", "var",
 )
 
+var hlslReservedKeywords = adt.NewSet(
+	"auto", "bool", "break", "case", "cbuffer", "centroid", "char", "class",
+	"clip", "column_major", "compile", "const", "continue", "default", "discard",
+	"do", "double", "else", "enum", "extern", "false", "fixed", "float", "for",
+	"frac", "half", "if", "in", "inline", "inout", "input", "int", "interface",
+	"lerp", "line", "linear", "long", "matrix", "max", "min", "namespace",
+	"nointerpolation", "noperspective", "out", "output", "packoffset", "pass",
+	"point", "precise", "register", "return", "row_major", "sample", "sampler",
+	"saturate", "shared", "short", "signed", "sizeof", "snorm", "static", "string",
+	"struct", "switch", "tbuffer", "technique", "texture", "true", "typedef",
+	"uint", "uniform", "union", "unorm", "unsigned", "vector", "void", "volatile", "while",
+)
+
 // KageSafeIdent escapes Go/Kage reserved keywords used as JS variable names.
 func KageSafeIdent(name string) string {
 	if goReservedKeywords.Has(name) {
 		return "_k_" + name
+	}
+	return name
+}
+
+// HLSLSafeIdent escapes HLSL reserved keywords used as JS/IR variable names.
+func HLSLSafeIdent(name string) string {
+	if hlslReservedKeywords.Has(name) {
+		return "_h_" + name
 	}
 	return name
 }

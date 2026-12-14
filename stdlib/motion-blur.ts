@@ -1,15 +1,15 @@
 // Per-element motion trail & local shutter blur components
-// ("@anonmotion/motion-blur", "anonmotion/motion-blur", "anon:motion-blur").
-import { Freeze, Layer, useFrame } from "./core";
+// ("@anonmotion/motion-blur").
+import { AbsoluteFill, Freeze, useFrame } from "./core";
 import { jsx } from "./jsx-runtime";
 
 function temporalLayers(children: any, prefix: string, count: number, sample: (i: number) => [number, number] | null) {
   const out: any[] = [];
   for (let i = 0; i < count; i++) {
     const s = sample(i);
-    if (s) out.push(jsx(Layer, { opacity: s[1], children: Freeze({ frame: s[0], children }) }, `${prefix}-${i}`));
+    if (s) out.push(jsx(AbsoluteFill, { opacity: s[1], children: Freeze({ frame: s[0], children }) }, `${prefix}-${i}`));
   }
-  return jsx(Layer, { children: out });
+  return jsx(AbsoluteFill, { children: out });
 }
 
 export function Trail(props: any) {

@@ -1,4 +1,4 @@
-import { Composition, AbsoluteFill, Sequence } from "@anonmotion/core";
+import { Composition, AbsoluteFill, Sequence } from "anonmotion";
 import { HeavyVisual, VisualWrapper } from "./visual";
 import { SfxCue } from "./sfx";
 

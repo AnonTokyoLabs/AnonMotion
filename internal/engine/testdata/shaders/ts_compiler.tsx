@@ -1,9 +1,20 @@
-import { Composition, useFrame, Layer } from "@anonmotion/core";
-import { Column, Text, ShaderFill } from "@anonmotion/ui";
+import { Composition, useFrame, AbsoluteFill, Column, Text } from "anonmotion";
 import {
-  shader, comptime, vec2, vec3, vec4,
-  sin, abs, length, mix, smoothstep, max, clamp,
-  type Vec2, type Float,
+  ShaderFill,
+  shader,
+  comptime,
+  vec2,
+  vec3,
+  vec4,
+  sin,
+  abs,
+  length,
+  mix,
+  smoothstep,
+  max,
+  clamp,
+  type Vec2,
+  type Float,
 } from "@anonmotion/shader";
 import { outline, brightness, contrast, ringBlur } from "@anonmotion/effects";
 
@@ -57,7 +68,7 @@ const Main = () => {
   const blurLayer = shader.layer((pos, layer) => ringBlur(layer, pos, 2.0)).padding(3);
 
   return (
-    <Layer fill effects={[false && outline(), brightness({ amount: 1.05 }), contrast({ amount: 1.05 }), blurLayer]}>
+    <AbsoluteFill fill effects={[false && outline(), brightness({ amount: 1.05 }), contrast({ amount: 1.05 }), blurLayer]}>
       <ShaderFill fill shader={plasma}>
         <Column fill align="center" justify="center" gap={6}>
           <Text fontSize={22} bold color="#ffffff" effect={wave}>TS Shader</Text>
@@ -65,7 +76,7 @@ const Main = () => {
           <Text fontSize={12} color="#f8fafc" effect={tintFx}>Color Effect</Text>
         </Column>
       </ShaderFill>
-    </Layer>
+    </AbsoluteFill>
   );
 };
 

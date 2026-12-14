@@ -1,6 +1,5 @@
-import { Composition, useFrame, Layer } from "@anonmotion/core";
-import { ShaderFill } from "@anonmotion/ui";
-import { shader, vec4 } from "@anonmotion/shader";
+import { Composition, useFrame, AbsoluteFill } from "anonmotion";
+import { ShaderFill, shader, vec4 } from "@anonmotion/shader";
 
 let cachedRed: any = null;
 
@@ -19,10 +18,10 @@ const Main = () => {
   }
   const disabledFill = shader((_pos) => vec4(0.0, 0.0, 1.0, 1.0), { enabled: false });
   return (
-    <Layer fill effect={disabledFx}>
+    <AbsoluteFill fill effect={disabledFx}>
       <ShaderFill fill shader={cachedRed} />
       <ShaderFill fill shader={disabledFill} />
-    </Layer>
+    </AbsoluteFill>
   );
 };
 

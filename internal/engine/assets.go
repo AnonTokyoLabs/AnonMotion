@@ -15,10 +15,15 @@ import (
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
-	"github.com/egoist/mygo/audio"
-	"github.com/egoist/mygo/plugins/render"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	amthree "github.com/AnonTokyoLabs/AnonMotion/internal/engine/three"
+	"github.com/AnonTokyoLabs/haruhikage/audio"
+	_ "github.com/AnonTokyoLabs/haruhikage/audio/aac"
+	_ "github.com/AnonTokyoLabs/haruhikage/audio/flac"
+	_ "github.com/AnonTokyoLabs/haruhikage/audio/mp3"
+	_ "github.com/AnonTokyoLabs/haruhikage/audio/mp4"
+	_ "github.com/AnonTokyoLabs/haruhikage/audio/vorbis"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 type VideoOptions = ammedia.VideoOptions
@@ -38,18 +43,18 @@ type lazySoundEntry struct {
 	meta     SoundMeta
 	fullPath string
 	once     sync.Once
-	sound    *render.Sound
+	sound    *hk.Sound
 	pcm      *amaudio.PCM
 }
 
-func (l *lazySoundEntry) load() (*render.Sound, *amaudio.PCM) {
+func (l *lazySoundEntry) load() (*hk.Sound, *amaudio.PCM) {
 	l.once.Do(func() {
 		samples, rate, keep, err := decodeSoundFile(l.fullPath)
 		if err != nil {
 			return
 		}
 		l.pcm = &amaudio.PCM{Rate: rate, Channels: keep, Samples: samples}
-		l.sound = render.SoundOf(rate, keep, samples)
+		l.sound = hk.SoundOf(rate, keep, samples)
 	})
 	return l.sound, l.pcm
 }
@@ -62,20 +67,27 @@ type AssetRegistry struct {
 	nextID  atomic.Int64
 
 	mu           sync.RWMutex
-	sounds       map[int64]*render.Sound
+	sounds       map[int64]*hk.Sound
 	soundPCM     map[int64]*amaudio.PCM
 	lazySounds   map[int64]*lazySoundEntry
-	images       map[int64]*ui.Bitmap
+	images       map[int64]*hk.Bitmap
 	imagesWarmed bool
 	gifs         map[int64]*GifClip
 	videos       map[int64]*VideoClip
 	shaders      map[int64]*shader.Shader
+	meshes3D     map[int64]*hk.Mesh3D
+	mesh3DHashes map[uint64]int64
+	models3D     map[int64]*amthree.Model3D
+	hdris3D      map[int64]*hk.EnvMap3D
+	hdriSizes    map[int64][2]int
 
-	paths      adt.OnceCache[string, *ui.Path]
+	paths      adt.OnceCache[string, *hk.Path]
 	imageCache adt.OnceCache[string, int64]
 	soundCache adt.OnceCache[string, int64]
 	gifCache   adt.OnceCache[string, int64]
 	videoCache adt.OnceCache[string, int64]
+	modelCache adt.OnceCache[string, int64]
+	hdriCache  adt.OnceCache[string, int64]
 }
 
 // WarmImages pre-generates image mipmaps synchronously before multi-worker rendering.
@@ -85,7 +97,7 @@ func (a *AssetRegistry) WarmImages() {
 		a.mu.Unlock()
 		return
 	}
-	bmps := make([]*ui.Bitmap, 0, len(a.images))
+	bmps := make([]*hk.Bitmap, 0, len(a.images))
 	for _, b := range a.images {
 		if b != nil {
 			bmps = append(bmps, b)
@@ -101,14 +113,19 @@ func (a *AssetRegistry) WarmImages() {
 
 func newAssetRegistry(rootDir string) *AssetRegistry {
 	return &AssetRegistry{
-		rootDir:    rootDir,
-		sounds:     make(map[int64]*render.Sound),
-		soundPCM:   make(map[int64]*amaudio.PCM),
-		lazySounds: make(map[int64]*lazySoundEntry),
-		images:     make(map[int64]*ui.Bitmap),
-		gifs:       make(map[int64]*GifClip),
-		videos:     make(map[int64]*VideoClip),
-		shaders:    make(map[int64]*shader.Shader),
+		rootDir:      rootDir,
+		sounds:       make(map[int64]*hk.Sound),
+		soundPCM:     make(map[int64]*amaudio.PCM),
+		lazySounds:   make(map[int64]*lazySoundEntry),
+		images:       make(map[int64]*hk.Bitmap),
+		gifs:         make(map[int64]*GifClip),
+		videos:       make(map[int64]*VideoClip),
+		shaders:      make(map[int64]*shader.Shader),
+		meshes3D:     make(map[int64]*hk.Mesh3D),
+		mesh3DHashes: make(map[uint64]int64),
+		models3D:     make(map[int64]*amthree.Model3D),
+		hdris3D:      make(map[int64]*hk.EnvMap3D),
+		hdriSizes:    make(map[int64][2]int),
 	}
 }
 
@@ -137,7 +154,7 @@ func regLen[T any](a *AssetRegistry, m map[int64]T) int {
 func (a *AssetRegistry) registerSound(rate, ch int, samples []float32) int64 {
 	id := a.nextID.Add(1)
 	a.mu.Lock()
-	a.sounds[id] = render.SoundOf(rate, ch, samples)
+	a.sounds[id] = hk.SoundOf(rate, ch, samples)
 	a.soundPCM[id] = &amaudio.PCM{Rate: rate, Channels: ch, Samples: samples}
 	a.mu.Unlock()
 	return id
@@ -350,7 +367,7 @@ func (a *AssetRegistry) SynthesizePluck(freq, durationSec, gain float64) int64 {
 	return a.registerSound(rate, 1, pcm)
 }
 
-// LoadImage decodes an image file (local path or HTTP/HTTPS URL) into a reusable *ui.Bitmap.
+// LoadImage decodes an image file (local path or HTTP/HTTPS URL) into a reusable *hk.Bitmap.
 func (a *AssetRegistry) LoadImage(path string) (int64, error) {
 	full, err := a.resolveFile(path, ".png")
 	if err != nil {
@@ -360,14 +377,14 @@ func (a *AssetRegistry) LoadImage(path string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("assets.image(%q): %w", path, err)
 	}
-	bmp, err := ui.DecodeBitmap(data)
+	bmp, err := hk.DecodeBitmap(data)
 	if err != nil {
 		return 0, fmt.Errorf("assets.image(%q): %w", path, err)
 	}
 	return regPut(a, a.images, bmp), nil
 }
 
-func (a *AssetRegistry) Sound(id int64) (*render.Sound, bool) {
+func (a *AssetRegistry) Sound(id int64) (*hk.Sound, bool) {
 	a.mu.RLock()
 	if s, ok := a.sounds[id]; ok {
 		a.mu.RUnlock()
@@ -412,10 +429,94 @@ func (a *AssetRegistry) SoundMeta(id int64) (SoundMeta, bool) {
 	return SoundMeta{}, false
 }
 
-func (a *AssetRegistry) Image(id int64) (*ui.Bitmap, bool)      { return regGet(a, a.images, id) }
-func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)          { return regGet(a, a.gifs, id) }
-func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)      { return regGet(a, a.videos, id) }
-func (a *AssetRegistry) Shader(id int64) (*shader.Shader, bool) { return regGet(a, a.shaders, id) }
+func (a *AssetRegistry) Image(id int64) (*hk.Bitmap, bool)         { return regGet(a, a.images, id) }
+func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)             { return regGet(a, a.gifs, id) }
+func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)         { return regGet(a, a.videos, id) }
+func (a *AssetRegistry) Shader(id int64) (*shader.Shader, bool)    { return regGet(a, a.shaders, id) }
+func (a *AssetRegistry) Mesh3D(id int64) (*hk.Mesh3D, bool)        { return regGet(a, a.meshes3D, id) }
+func (a *AssetRegistry) Model3D(id int64) (*amthree.Model3D, bool) { return regGet(a, a.models3D, id) }
+func (a *AssetRegistry) HDRI3D(id int64) (*hk.EnvMap3D, bool)      { return regGet(a, a.hdris3D, id) }
+func (a *AssetRegistry) HDRISize(id int64) (int, int, bool) {
+	sz, ok := regGet(a, a.hdriSizes, id)
+	return sz[0], sz[1], ok
+}
+
+// RegisterMesh3D registers an immutable 3D mesh deduplicated by content hash
+// so all worker VMs share a single CPU/GPU geometry upload.
+func (a *AssetRegistry) RegisterMesh3D(hash uint64, build func() *hk.Mesh3D) int64 {
+	a.mu.RLock()
+	if id, ok := a.mesh3DHashes[hash]; ok {
+		a.mu.RUnlock()
+		return id
+	}
+	a.mu.RUnlock()
+
+	mesh := build()
+	a.mu.Lock()
+	if id, ok := a.mesh3DHashes[hash]; ok {
+		a.mu.Unlock()
+		return id
+	}
+	id := a.nextID.Add(1)
+	a.meshes3D[id] = mesh
+	a.mesh3DHashes[hash] = id
+	a.mu.Unlock()
+	return id
+}
+
+// LoadGLTF loads a static .glb or .gltf model file (local or remote URL).
+func (a *AssetRegistry) LoadGLTF(path string) (int64, *amthree.Model3D, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	id, err := a.modelCache.GetOrLoad(key, func() (int64, error) {
+		full, err := a.resolveFile(path, ".glb")
+		if err != nil {
+			return 0, fmt.Errorf("assets.gltf(%q): %w", path, err)
+		}
+		m, err := amthree.LoadGLTFFile(full)
+		if err != nil {
+			return 0, fmt.Errorf("assets.gltf(%q): %w", path, err)
+		}
+		return regPut(a, a.models3D, m), nil
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	m, _ := a.Model3D(id)
+	return id, m, nil
+}
+
+// LoadHDRI loads a Radiance .hdr equirectangular HDRI environment map.
+func (a *AssetRegistry) LoadHDRI(path string) (int64, int, int, error) {
+	key := path
+	if !ammedia.IsRemoteURL(path) {
+		key = a.resolvePath(path)
+	}
+	id, err := a.hdriCache.GetOrLoad(key, func() (int64, error) {
+		full, err := a.resolveFile(path, ".hdr")
+		if err != nil {
+			return 0, fmt.Errorf("assets.hdri(%q): %w", path, err)
+		}
+		env, w, h, err := amthree.LoadHDRIFile(full)
+		if err != nil {
+			return 0, fmt.Errorf("assets.hdri(%q): %w", path, err)
+		}
+		newID := a.nextID.Add(1)
+		a.mu.Lock()
+		a.hdris3D[newID] = env
+		a.hdriSizes[newID] = [2]int{w, h}
+		a.mu.Unlock()
+		return newID, nil
+	})
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	w, h, _ := a.HDRISize(id)
+	return id, w, h, nil
+}
+
 func (a *AssetRegistry) SoundCount() int {
 	a.mu.RLock()
 	n := len(a.sounds) + len(a.lazySounds)
@@ -514,7 +615,7 @@ func (a *AssetRegistry) LoadFont(path, family string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("assets.font(%q): %w", path, err)
 	}
-	if err := ui.RegisterFont(data, family); err != nil {
+	if err := hk.RegisterFont(data, family); err != nil {
 		return "", fmt.Errorf("assets.font(%q, %q): %w", path, family, err)
 	}
 	registeredFonts.Store(key, struct{}{})
@@ -522,9 +623,9 @@ func (a *AssetRegistry) LoadFont(path, family string) (string, error) {
 }
 
 // CachedPath parses and caches an SVG path data string across frames/workers.
-func (a *AssetRegistry) CachedPath(d string) (*ui.Path, error) {
-	return a.paths.GetOrLoad(d, func() (*ui.Path, error) {
-		return ui.ParsePath(d)
+func (a *AssetRegistry) CachedPath(d string) (*hk.Path, error) {
+	return a.paths.GetOrLoad(d, func() (*hk.Path, error) {
+		return hk.ParsePath(d)
 	})
 }
 

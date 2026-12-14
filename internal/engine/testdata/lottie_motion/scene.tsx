@@ -1,5 +1,4 @@
-import { Composition, useFrame } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, useFrame, Box } from "anonmotion";
 import { Lottie, getLottieDurationInFrames } from "@anonmotion/lottie";
 import { Trail } from "@anonmotion/motion-blur";
 import { lightLeak } from "@anonmotion/effects";

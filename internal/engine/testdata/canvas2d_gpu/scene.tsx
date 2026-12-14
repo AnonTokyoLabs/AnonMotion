@@ -1,6 +1,5 @@
-import { Composition } from "@anonmotion/core";
-import { Path2D } from "@anonmotion/canvas";
-import { Canvas } from "@anonmotion/ui";
+import { Composition } from "anonmotion";
+import { Path2D, Canvas } from "@anonmotion/canvas";
 
 const Main = () => (
   <Canvas

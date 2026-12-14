@@ -169,19 +169,29 @@ func makeTestMP4WithAudio(t *testing.T, dir string) string {
 		t.Skip("ffmpeg not found in PATH")
 	}
 	outPath := filepath.Join(dir, "sample.mp4")
-	cmd := exec.Command(
-		ffmpegPath,
-		"-y",
-		"-f", "lavfi", "-i", "color=c=0x2266cc:s=64x48:r=25:d=0.6",
-		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.6",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
-		"-c:a", "aac", "-b:a", "96k",
-		"-shortest",
-		outPath,
-	)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("ffmpeg generate sample mp4 failed: %v\n%s", err, string(out))
+	videoEncs := [][]string{
+		{"-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast"},
+		{"-c:v", "libopenh264", "-pix_fmt", "yuv420p"},
+		{"-c:v", "mpeg4", "-pix_fmt", "yuv420p"},
 	}
+	var lastErr error
+	var lastOut []byte
+	for _, enc := range videoEncs {
+		args := []string{
+			"-y",
+			"-f", "lavfi", "-i", "color=c=0x2266cc:s=64x48:r=25:d=0.6",
+			"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=44100:duration=0.6",
+		}
+		args = append(args, enc...)
+		args = append(args, "-c:a", "aac", "-b:a", "96k", "-shortest", outPath)
+		cmd := exec.Command(ffmpegPath, args...)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return outPath
+		}
+		lastErr, lastOut = err, out
+	}
+	t.Fatalf("ffmpeg generate sample mp4 failed: %v\n%s", lastErr, string(lastOut))
 	return outPath
 }
 

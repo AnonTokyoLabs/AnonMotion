@@ -1,4 +1,5 @@
-// SVG shape generators & geometry helpers ("@anonmotion/shapes", "anonmotion/shapes", "anon:shapes").
+// SVG shape generators & geometry helpers ("@anonmotion/shapes").
+export { Path } from "./paths";
 
 const fmt = (n: number) => Number(n.toFixed(3)).toString();
 const shapeRes = (path: string, width: number, height: number) => ({

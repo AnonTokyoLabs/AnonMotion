@@ -71,17 +71,17 @@ Runtime dependencies are all pure Go:
 4. **Stdlib caching**: Embedded `stdlib/*.ts` modules are transformed,
    compiled into `*moejs.Module`, and cached process-wide in
    `stdlibCache` (`sync.Map`). Bare specifiers resolve via `stdlib.Resolve`
-   (`@anonmotion/*`, `anonmotion/*`, `anon:*`). `@anonmotion/canvas` is also
+   (`anonmotion` and `@anonmotion/*`). `@anonmotion/canvas` is also
    compiled lazily as a classic IIFE script (`compileCanvasScript`) when
    `<Canvas mode="2d">` is used without an explicit import.
 5. **Static audio reachability**: Each local file is scanned for direct audio
-   usage (`audio`, `<Audio>`, `<Video>`). Reachability propagates backwards
+   usage (`audio`, `<Audio>`, `<Video>`, `<OffthreadVideo>`). Reachability propagates backwards
    through `localDeps` until fixpoint. Modules that cannot reach audio have
    `__amNoAudio` attached to their exported functions (`appendNoAudioTags`).
    During Pass 1, `canSkipAudioFreeComponent` skips calling tagged components
    whose props contain no audio-producing elements or callbacks.
 6. **Precomputation detection**: `moduleMayNeedPrecomp` checks whether any
-   loaded module touches `<Canvas>`, `<PixelCanvas>`, or `<Video>` so
+   loaded module touches `<Canvas>`, `<PixelCanvas>`, `<Video>`, or `<ThreeCanvas>` so
    `Engine.NeedsPrefetchPool()` only spawns background prefetch workers when
    needed.
 
@@ -107,7 +107,7 @@ Runtime dependencies are all pure Go:
 `useAssets()` backed by `vm.assetsVal`) and recursively walks the returned
 virtual element tree in `mountValue`, emitting immediate-mode MyGo `ui` calls:
 
-- **Stage stacking (`siblingStack`)**: Inside compositing stages (`<Layer>`,
+- **Stage stacking (`siblingStack`)**: Inside compositing stages (`<AbsoluteFill>`,
   `<Sequence>`, `<Camera>`, or the composition root when no explicit flex
   props like `gap`/`padding`/`align`/`justify` are set):
   - `shouldOverlayFill` places subsequent `fill` children as full-stage
@@ -117,7 +117,7 @@ virtual element tree in `mountValue`, emitting immediate-mode MyGo `ui` calls:
     honoring explicit `zIndex`.
 - **Effect chaining**: `collectEffectsProp` compiles each `EffectDescriptor.kage`
   lazily via `shader.GetCachedDynamic` (cached process-wide). When multiple
-  effects are attached to a single element or `<Layer>`, `mount` nests wrapper
+  effects are attached to a single element or `<AbsoluteFill>`, `mount` nests wrapper
   containers from innermost to outermost, keeping outer layout/positioning
   props on the outermost node so each pass samples the previous pass's
   rendered pixels.

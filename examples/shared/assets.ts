@@ -1,4 +1,4 @@
-import type { AssetsLoader, ImageHandle, SoundHandle } from "@anonmotion/core";
+import type { AssetsLoader, ImageHandle, SoundHandle } from "anonmotion";
 
 /** Batch-load a keyed dictionary of images from a shared base directory. */
 export function loadImages<K extends string>(

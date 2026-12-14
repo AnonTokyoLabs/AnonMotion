@@ -13,15 +13,13 @@ import {
   TypeWriter,
   AnimatedCounter,
   GradientTransition,
-} from "anonmotion";
-import {
   useMotionTiming as useMotionTimingSub,
   StaggeredMotion as StaggeredMotionSub,
   AnimatedText as AnimatedTextSub,
   TypeWriter as TypeWriterSub,
   AnimatedCounter as AnimatedCounterSub,
   GradientTransition as GradientTransitionSub,
-} from "@anonmotion/animation";
+} from "anonmotion";
 
 function assertClose(actual: number, expected: number, tol: number, label: string) {
   if (Math.abs(actual - expected) > tol) {

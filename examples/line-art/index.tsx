@@ -1,6 +1,7 @@
-import { audio, Composition, Layer, useAssets, useFrame, type SoundHandle } from "@anonmotion/core";
-import { Canvas, ShaderFill } from "@anonmotion/ui";
-import { shader, vec2, vec3, vec4, length, mix, clamp, fract, dot, max } from "@anonmotion/shader";
+import { audio, Composition, AbsoluteFill, useAssets, useFrame, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { ShaderFill, shader, vec2, vec3, vec4, length, mix, clamp, fract, dot, max } from "@anonmotion/shader";
+
 import { buildLineArtAudio } from "./audio";
 import { renderFilm } from "./film";
 import { DURATION_FRAMES, FPS } from "./paths";
@@ -37,10 +38,10 @@ function LineArtScene() {
   });
 
   return (
-    <Layer fill>
+    <AbsoluteFill fill>
       <ShaderFill absolute top={0} left={0} width={1920} height={1080} shader={bg} />
       <Canvas absolute top={0} left={0} width={1920} height={1080} mode="2d" draw={(ctx) => renderFilm(ctx, f.seconds, f.index)} />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

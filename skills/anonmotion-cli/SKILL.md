@@ -16,7 +16,7 @@ writing complex scenes, animations, shaders, or soundtracks:
 | Topic | Reference |
 |---|---|
 | Visual tiers (Native UI/Glass, Canvas/Canvas 2D/SVG/Lottie, PixelCanvas), media, fonts & captions | `references/visuals.md` |
-| Timeline staging, 3 motion layers, `@anonmotion/3d`, `@anonmotion/particles`, motion blur, motion craft & causal transitions | `references/motion.md` |
+| Timeline staging, 3 motion layers, `@anonmotion/three`, `@anonmotion/particles`, motion blur, motion craft & causal transitions | `references/motion.md` |
 | Built-in GPU effects (`@anonmotion/effects`) & custom TypeScript GPU shaders (`@anonmotion/shader`) | `references/shaders.md` |
 | Procedural 48 kHz soundtracks, sidechain ducking, Pass-1 pruning & FFT visualizers | `references/audio.md` |
 | Creative direction, story, numerical spec, visual review & genre playbooks | `../anonmotion-director/SKILL.md` |
@@ -44,7 +44,7 @@ anonmotion list examples/project.tsx
 anonmotion stdlib -ls                   # list virtual stdlib FS (types/*.d.ts & src/*.ts)
 anonmotion stdlib types/effects.d.ts    # read a .d.ts file (module shorthand like `effects` also works)
 anonmotion stdlib -lines 1-60 src/easing.ts  # read a line range from embedded .ts source
-anonmotion stdlib -search Scene3D       # search types/*.d.ts (pass `src` or `.` to include .ts)
+anonmotion stdlib -search ThreeCanvas   # search types/*.d.ts (pass `src` or `.` to include .ts)
 
 # 2. Batch-render key hero frames & cut seams in one session (avoid looping per-frame processes)
 anonmotion still -id my-comp -frames 0,45,118-122,240 -o out/stills/ src/index.tsx

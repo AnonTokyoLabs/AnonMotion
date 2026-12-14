@@ -1,5 +1,5 @@
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { W, H } from "./iso3d";
 import { PAL, renderIsometricFrame } from "./world";
 import { buildIsometricAudio } from "./audio";

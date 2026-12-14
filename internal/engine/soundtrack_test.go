@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestAudioPassPruningAndCapture(t *testing.T) {

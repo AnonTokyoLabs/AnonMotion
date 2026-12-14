@@ -1,5 +1,4 @@
-import { Composition, Sequence, Audio, audio, useAssets, type SoundHandle } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, Sequence, Audio, audio, useAssets, type SoundHandle, Box } from "anonmotion";
 
 type Props = {
   mode: "shorthand" | "options" | "carve" | "chained" | "assets_duck";

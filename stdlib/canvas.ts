@@ -1,9 +1,9 @@
 // Pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas
-// ("anonmotion/canvas", "anon:canvas").
+// ("@anonmotion/canvas").
 declare const globalThis: any;
 const __OP_PUSH_MAT = 1, __OP_POP_MAT = 2, __OP_FILL_RRECT = 3, __OP_STROKE_RRECT = 4,
   __OP_FILL_PATH = 5, __OP_STROKE_PATH = 6, __OP_CLIP_PATH = 7, __OP_POP_CLIP = 8,
-  __OP_DRAW_TEXT = 9, __OP_DRAW_IMAGE = 10, __OP_CLIP_RRECT = 11;
+  __OP_DRAW_TEXT = 9, __OP_DRAW_IMAGE = 10, __OP_CLIP_RRECT = 11, __OP_CLIP_RRECT_MAT = 12;
 const __P_M = 1, __P_L = 2, __P_Q = 3, __P_C = 4, __P_Z = 5;
 
 let __amCmdBuf = new Float32Array(32768);
@@ -326,6 +326,7 @@ const __REPLAY_SPEC: Record<number, [number, number, number[], boolean]> = {
   [__OP_DRAW_TEXT]: [18, 16, [2, 8, 11, 17], false],
   [__OP_DRAW_IMAGE]: [10, 9, [0], false],
   [__OP_CLIP_RRECT]: [5, -1, [], false],
+  [__OP_CLIP_RRECT_MAT]: [11, -1, [], false],
 };
 
 function __amMakeEncoder(shared) {
@@ -415,6 +416,13 @@ function __amMakeEncoder(shared) {
       ensure(6);
       buf[len++] = __OP_CLIP_RRECT;
       buf[len++] = x; buf[len++] = y; buf[len++] = w; buf[len++] = h; buf[len++] = r;
+    },
+    clipRRectMat(x, y, w, h, r, m) {
+      ensure(12);
+      buf[len++] = __OP_CLIP_RRECT_MAT;
+      buf[len++] = x; buf[len++] = y; buf[len++] = w; buf[len++] = h; buf[len++] = r;
+      buf[len++] = m[0]; buf[len++] = m[1]; buf[len++] = m[2];
+      buf[len++] = m[3]; buf[len++] = m[4]; buf[len++] = m[5];
     },
     popClip() { ensure(1); buf[len++] = __OP_POP_CLIP; },
     drawTextFlat(str, x, y, isStroke, strokeWidth, pf, alignCode, baselineCode, style, alpha, shadow) {
@@ -718,10 +726,15 @@ const __amCtxProto: any = {
     }
     const st = this._s;
     if (target._shape) {
-      const m = st.mat;
+      const m = st.mat, sh = target._shape;
       if (Math.abs(m[1]) < 1e-6 && Math.abs(m[2]) < 1e-6 && m[0] > 0 && Math.abs(m[0] - m[3]) < 1e-5) {
-        const s = m[0], sh = target._shape;
+        const s = m[0];
         this._enc.clipRRect(sh.x * s + m[4], sh.y * s + m[5], sh.w * s, sh.h * s, sh.r * s);
+        st.clips++; this._totalClips++;
+        return;
+      }
+      if (Math.abs(m[0] * m[3] - m[1] * m[2]) > 1e-9) {
+        this._enc.clipRRectMat(sh.x, sh.y, sh.w, sh.h, sh.r, m);
         st.clips++; this._totalClips++;
         return;
       }
@@ -882,5 +895,7 @@ export function createVirtualCanvas(width, height) {
   };
   return vc;
 }
+
+export const Canvas = "Canvas", PixelCanvas = "PixelCanvas";
 
 globalThis.__amWrapCanvas2D = __amWrapCanvas2D;

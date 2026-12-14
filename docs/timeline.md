@@ -1,8 +1,7 @@
 # Timeline and staging
 
 AnonMotion structures video time declaratively with frame hooks and
-time-shifting containers, all exported from `@anonmotion/core` (and the
-umbrella `anonmotion` module).
+time-shifting containers, all exported from `"anonmotion"`.
 
 ## Reading the current frame
 
@@ -10,7 +9,7 @@ Call `useFrame()` inside `render()` or any child component to inspect the
 active timeline frame:
 
 ```tsx
-import { useFrame, useVideoConfig } from "@anonmotion/core";
+import { useFrame, useVideoConfig } from "anonmotion";
 
 function Caption() {
   const f = useFrame();
@@ -55,7 +54,7 @@ composition, where `width` and `height` are physical output pixels and `viewport
 `useFrame()` inside its subtree so frame `0` begins at `from`.
 
 ```tsx
-import { Sequence } from "@anonmotion/core";
+import { Sequence } from "anonmotion";
 
 <Sequence from={30} durationInFrames={60}>
   <TitleCard /> {/* inside TitleCard, useFrame().index runs 0..59 */}
@@ -78,7 +77,7 @@ values are supported and start children mid-way through at frame `-from`.
 frame arithmetic:
 
 ```tsx
-import { Series } from "@anonmotion/core";
+import { Series } from "anonmotion";
 
 <Series>
   <Series.Sequence durationInFrames={60}>
@@ -104,7 +103,7 @@ want animated cross-fades, slides, wipes, or flips between adjacent scenes.
 frames so short animations repeat seamlessly:
 
 ```tsx
-import { Loop } from "@anonmotion/core";
+import { Loop } from "anonmotion";
 
 <Loop durationInFrames={30}>
   <SpinningBadge /> {/* useFrame().index repeats 0..29 */}
@@ -118,7 +117,7 @@ import { Loop } from "@anonmotion/core";
 `<Freeze>` pins `useFrame()` inside its subtree to a fixed frame number:
 
 ```tsx
-import { Freeze } from "@anonmotion/core";
+import { Freeze } from "anonmotion";
 
 <Freeze frame={42} active={f.index >= 42}>
   <AnimatedChart />
@@ -127,18 +126,18 @@ import { Freeze } from "@anonmotion/core";
 
 When `active` is `false`, children receive the normal live frame.
 
-## `<Layer>` and `<AbsoluteFill>`
+## `<AbsoluteFill>`
 
-`<Layer>` (aliased as `<AbsoluteFill>`) creates a full-stage compositing
-container filling the composition bounds `(0, 0, W, H)`. Stack multiple
-`<Layer>` elements to compose background, hero content, HUD overlays, and
-post-processing passes in painter order (later siblings draw on top):
+`<AbsoluteFill>` creates a full-stage compositing container filling the
+composition bounds `(0, 0, W, H)`. Stack multiple `<AbsoluteFill>` elements to
+compose background, hero content, HUD overlays, and post-processing passes in
+painter order (later siblings draw on top):
 
 ```tsx
-import { Layer, AbsoluteFill } from "@anonmotion/core";
+import { AbsoluteFill } from "anonmotion";
 import { vignette } from "@anonmotion/effects";
 
-<Layer effects={[vignette({ amount: 0.35 })]}>
+<AbsoluteFill effects={[vignette({ amount: 0.35 })]}>
   <AbsoluteFill>
     <BackgroundCanvas />
   </AbsoluteFill>
@@ -148,12 +147,12 @@ import { vignette } from "@anonmotion/effects";
   <AbsoluteFill>
     <Subtitles />
   </AbsoluteFill>
-</Layer>
+</AbsoluteFill>
 ```
 
 ### Stage stacking semantics
 
-Inside a compositing stage (`<Layer>`, `<Sequence>`, `<Camera>`, or the
+Inside a compositing stage (`<AbsoluteFill>`, `<Sequence>`, `<Camera>`, or the
 composition root, when no explicit flex layout props such as `gap`, `padding`,
 `align`, or `justify` are set on the stage):
 
@@ -165,7 +164,7 @@ composition root, when no explicit flex layout props such as `gap`, `padding`,
   after a `<Sequence>` render above the sequence).
 - Explicit `zIndex` values override document order within the same parent.
 
-`<Layer>` also accepts `effects={[...]}` (or `effect={...}`), `opacity`,
+`<AbsoluteFill>` also accepts `effects={[...]}` (or `effect={...}`), `opacity`,
 transforms, and style props, making it the standard way to apply whole-scene
 GPU post-processing effects.
 
@@ -175,9 +174,7 @@ GPU post-processing effects.
 zooming, and rotating over large scenes or multi-board explainers:
 
 ```tsx
-import { Camera, useFrame } from "@anonmotion/core";
-import { interpolate } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+import { Camera, Easing, interpolate, useFrame } from "anonmotion";
 
 function PanShot() {
   const f = useFrame();

@@ -1,5 +1,5 @@
-import { audio, Composition, useAssets, useFrame, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { audio, Composition, useAssets, useFrame, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { buildFlatVectorAudio } from "./audio";
 import { renderFilm } from "./film";
 import { C, DURATION_FRAMES, FPS } from "./theme";

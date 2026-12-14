@@ -11,17 +11,17 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/ir"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
-	mygoshader "github.com/egoist/mygo/ui/shader"
+	hkshader "github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
-var compiledCache adt.SyncMap[string, *mygoshader.Shader]
+var compiledCache adt.SyncMap[string, *hkshader.Shader]
 
-// Compile compiles a Kage shader source string once and caches the resulting *mygoshader.Shader.
-func Compile(kageSrc string) (*mygoshader.Shader, error) {
+// Compile compiles a Kage shader source string once and caches the resulting *hkshader.Shader.
+func Compile(kageSrc string) (*hkshader.Shader, error) {
 	if sh, ok := compiledCache.Load(kageSrc); ok {
 		return sh, nil
 	}
-	sh, err := mygoshader.Compile(kageSrc)
+	sh, err := hkshader.Compile(kageSrc)
 	if err != nil {
 		return nil, fmt.Errorf("effects: compile shader: %w", err)
 	}
@@ -172,6 +172,17 @@ func emitExpr(e ir.Expr) string {
 	case *ir.Cast:
 		return x.Target.KageName() + "(" + emitExpr(x.X) + ")"
 	case *ir.Call:
+		if x.Callee == "saturate" && len(x.Args) == 1 {
+			a := emitExpr(x.Args[0])
+			t := x.Args[0].Type()
+			if t.IsFloatVec() {
+				zeros := strings.TrimSuffix(strings.Repeat("0.0, ", t.Lanes()), ", ")
+				ones := strings.TrimSuffix(strings.Repeat("1.0, ", t.Lanes()), ", ")
+				kn := t.KageName()
+				return fmt.Sprintf("clamp(%s, %s(%s), %s(%s))", a, kn, zeros, kn, ones)
+			}
+			return fmt.Sprintf("clamp(%s, 0.0, 1.0)", a)
+		}
 		args := make([]string, len(x.Args))
 		for i, a := range x.Args {
 			args[i] = emitExpr(a)

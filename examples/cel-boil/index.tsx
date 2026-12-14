@@ -1,7 +1,8 @@
 import { loadImages } from "../shared/assets";
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { noise } from "@anonmotion/effects";
+
 import { PAL } from "./engine";
 import { renderCelFrame, drawing, W, H, FPS, type CelImages } from "./scene";
 import { buildCelBoilAudio } from "./audio";

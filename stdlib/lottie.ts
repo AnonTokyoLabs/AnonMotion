@@ -1,8 +1,8 @@
 // Pure-TS Lottie JSON vector animation player rendered on GPU Canvas 2D
-// ("@anonmotion/lottie", "anonmotion/lottie", "anon:lottie").
+// ("@anonmotion/lottie").
 import { useFrame, useVideoConfig } from "./core";
 import { Easing } from "./easing";
-import { Canvas } from "./ui";
+import { Canvas } from "./canvas";
 import { jsx } from "./jsx-runtime";
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));

@@ -1,5 +1,5 @@
 // Subtitle parsing, serialization, and word-level karaoke caption paging
-// ("@anonmotion/captions", "anonmotion/captions", "anon:captions").
+// ("@anonmotion/captions").
 
 function parseTimestampMs(raw: string): number {
   const secs = raw.trim().replace(",", ".").split(":").reduce((acc, part) => acc * 60 + (parseFloat(part) || 0), 0);

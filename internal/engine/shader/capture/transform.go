@@ -16,7 +16,9 @@ func hasShaderConstructs(src string) bool {
 		strings.Contains(src, "shader(") ||
 		strings.Contains(src, "shader.color(") ||
 		strings.Contains(src, "shader.layer(") ||
-		strings.Contains(src, "shader.distort(")
+		strings.Contains(src, "shader.distort(") ||
+		strings.Contains(src, "shader.material(") ||
+		strings.Contains(src, "ShaderMaterial")
 }
 
 func buildMetaJS(tf *Func) string {
@@ -56,6 +58,47 @@ func TransformJS(filename, jsSrc string) (string, error) {
 	consumed := adt.NewSet[*syntax.Function]()
 
 	var walk func(n syntax.Node, enclosingName string)
+	rewriteMaterial3DObject := func(obj *syntax.ObjectLit, enclosingName string) {
+		for _, prop := range obj.Props {
+			if prop == nil || prop.Computed || (prop.Kind != syntax.PropInit && prop.Kind != syntax.PropMethod) {
+				walk(prop, enclosingName)
+				continue
+			}
+			keyName := propKeyName(prop.Key)
+			if keyName == "displace" || keyName == "surface" {
+				if fnVal, isFn := prop.Value.(*syntax.Function); isFn && !consumed.Has(fnVal) {
+					consumed.Add(fnVal)
+					name := keyName
+					if enclosingName != "" {
+						name = enclosingName + "." + keyName
+					}
+					tf, err := ConvertSyntaxFunc(mod.File, fnVal, name)
+					if err != nil {
+						walkErr = err
+						return
+					}
+					Register(tf)
+					metaJS := buildMetaJS(tf)
+					if prop.Kind == syntax.PropMethod {
+						edits = append(edits, textEdit{
+							pos:  prop.Pos,
+							end:  prop.End,
+							repl: fmt.Sprintf("%s:__gpu(function(){},%s)", keyName, metaJS),
+						})
+					} else {
+						edits = append(edits, textEdit{
+							pos:  fnVal.Pos,
+							end:  fnVal.End,
+							repl: fmt.Sprintf("__gpu(%s,%s)", jsSrc[fnVal.Pos:fnVal.End], metaJS),
+						})
+					}
+					continue
+				}
+			}
+			walk(prop.Value, enclosingName)
+		}
+	}
+
 	walk = func(n syntax.Node, enclosingName string) {
 		if n == nil || walkErr != nil {
 			return
@@ -137,6 +180,21 @@ func TransformJS(filename, jsSrc string) (string, error) {
 				walk(d.Init, dName)
 			}
 
+		case *syntax.NewExpr:
+			if isShaderMaterialExpr(node.Callee) && len(node.Args) >= 1 {
+				if objLit, ok := node.Args[0].(*syntax.ObjectLit); ok {
+					rewriteMaterial3DObject(objLit, enclosingName)
+					for _, extra := range node.Args[1:] {
+						walk(extra, enclosingName)
+					}
+					return
+				}
+			}
+			walk(node.Callee, enclosingName)
+			for _, a := range node.Args {
+				walk(a, enclosingName)
+			}
+
 		case *syntax.CallExpr:
 			if sub, ok := matchShaderCall(node); ok && len(node.Args) >= 1 {
 				if fnArg, isFn := node.Args[0].(*syntax.Function); isFn {
@@ -155,6 +213,24 @@ func TransformJS(filename, jsSrc string) (string, error) {
 					repl.WriteString(buildMetaJS(tf))
 					edits = append(edits, textEdit{pos: node.Pos, end: fnArgEnd, repl: repl.String()})
 					for _, extra := range node.Args[1:] {
+						walk(extra, enclosingName)
+					}
+					return
+				}
+				if sub == ".material" {
+					if objLit, isObj := node.Args[0].(*syntax.ObjectLit); isObj {
+						rewriteMaterial3DObject(objLit, enclosingName)
+						for _, extra := range node.Args[1:] {
+							walk(extra, enclosingName)
+						}
+						return
+					}
+				}
+			}
+			if isJSXShaderMaterialCall(node) && len(node.Args) >= 2 {
+				if objLit, isObj := node.Args[1].(*syntax.ObjectLit); isObj {
+					rewriteMaterial3DObject(objLit, enclosingName)
+					for _, extra := range node.Args[2:] {
 						walk(extra, enclosingName)
 					}
 					return
@@ -202,7 +278,7 @@ func TransformJS(filename, jsSrc string) (string, error) {
 					return child == n
 				}
 				switch child.(type) {
-				case *syntax.FuncDecl, *syntax.VarDecl, *syntax.CallExpr, *syntax.Function, *syntax.ExportDecl, *syntax.ExportDefault:
+				case *syntax.FuncDecl, *syntax.VarDecl, *syntax.CallExpr, *syntax.NewExpr, *syntax.Function, *syntax.ExportDecl, *syntax.ExportDefault:
 					walk(child, enclosingName)
 					return false
 				}
@@ -247,11 +323,57 @@ func matchShaderCall(call *syntax.CallExpr) (sub string, ok bool) {
 		if obj, isObj := mem.Object.(*syntax.Ident); isObj && isShaderIdent(obj) {
 			if prop, isProp := mem.Prop.(*syntax.Ident); isProp {
 				switch prop.Name {
-				case "color", "layer", "distort":
+				case "color", "layer", "distort", "material":
 					return "." + prop.Name, true
 				}
 			}
 		}
 	}
 	return "", false
+}
+
+func propKeyName(k syntax.Expr) string {
+	switch x := k.(type) {
+	case *syntax.Ident:
+		return x.Name
+	case *syntax.StringLit:
+		return x.Value
+	}
+	return ""
+}
+
+func isShaderMaterialExpr(e syntax.Expr) bool {
+	switch x := e.(type) {
+	case *syntax.Ident:
+		return x.Name == "ShaderMaterial" && (x.Binding == nil || x.Binding.Kind == syntax.BindImport)
+	case *syntax.MemberExpr:
+		if !x.Computed {
+			if prop, ok := x.Prop.(*syntax.Ident); ok && prop.Name == "ShaderMaterial" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isJSXShaderMaterialCall(call *syntax.CallExpr) bool {
+	if len(call.Args) < 2 {
+		return false
+	}
+	calleeName := ""
+	switch c := call.Callee.(type) {
+	case *syntax.Ident:
+		calleeName = c.Name
+	case *syntax.MemberExpr:
+		if !c.Computed {
+			if prop, ok := c.Prop.(*syntax.Ident); ok {
+				calleeName = prop.Name
+			}
+		}
+	}
+	switch calleeName {
+	case "jsx", "jsxs", "jsxDEV", "createElement", "_jsx", "_jsxs":
+		return isShaderMaterialExpr(call.Args[0])
+	}
+	return false
 }

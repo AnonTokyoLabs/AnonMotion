@@ -1,7 +1,7 @@
 // AnonMotion promo — 手书 (tegaki) MV in the style of MyGO!!!!!「影色舞 / Silhouette Dance」.
 // BGM: MyGO!!!!! - 影色舞 (first 89 s, cut on the band stop at bar 60).
 // Every frame, effect, caption and sound cue in this film is rendered by AnonMotion itself.
-import { Composition, useAssets, useFrame, Layer, Sequence, audio } from "@anonmotion/core";
+import { Composition, useAssets, useFrame, AbsoluteFill, Sequence, audio } from "anonmotion";
 import { lightLeak, noise, vignette, chromaticAberration, glow } from "@anonmotion/effects";
 import { W, H, FPS, DURATION, SCENES, fr, barT, beatT, beatPulse, STOP1, STOP2, END_SEC } from "./timing";
 import { Captions, Flash, type Res } from "./ui";
@@ -43,7 +43,7 @@ export function AnonPromo() {
   const res = R as Res;
 
   return (
-    <Layer
+    <AbsoluteFill
       effects={[
         glow({ radius: 16, intensity: 0.35, threshold: 0.78 }),
         lightLeak({ time: t * 0.6, intensity: 0.2, seed: 3 }),
@@ -64,7 +64,7 @@ export function AnonPromo() {
       <Captions F={res.F} />
       <Flash color="#FFFFFF" alpha={white * 0.85} />
       <Flash color="#000000" alpha={black} />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

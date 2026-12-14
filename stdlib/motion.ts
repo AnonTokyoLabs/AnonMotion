@@ -1,8 +1,8 @@
-// Declarative motion timing & animation components re-exported by "@anonmotion/animation" and "anonmotion".
-import { random, useFrame, useVideoConfig } from "./core";
+// Declarative motion timing & animation components re-exported by "anonmotion".
+import { Box, Column, random, Row, Text, useFrame, useVideoConfig } from "./core";
 import { resolveEasing } from "./easing";
-import { interpolate, interpolateColor } from "./animation";
-import { Box, Canvas, Column, Row, Text } from "./ui";
+import { interpolate, interpolateColors } from "./animation";
+import { Canvas } from "./canvas";
 import { jsx } from "./jsx-runtime";
 
 const clamp01 = (v: number) => (v <= 0 ? 0 : v >= 1 ? 1 : v);
@@ -89,7 +89,7 @@ function evalNumKeyframes(val: any, t: number): number | undefined {
 function evalColorKeyframes(val: any, t: number, oklab: boolean): string | undefined {
   if (val === undefined || val === null) return undefined;
   if (typeof val === "string") return val;
-  if (Array.isArray(val) && val.length > 0) return interpolateColor(t, [0, 1], val, { oklab });
+  if (Array.isArray(val) && val.length > 0) return interpolateColors(t, [0, 1], val, { oklab });
   return undefined;
 }
 
@@ -494,7 +494,7 @@ function resampleStops(stops: { color: string; at: number }[], count: number, ok
   const out: { color: string; at: number }[] = new Array(count);
   for (let i = 0; i < count; i++) {
     const at = count > 1 ? i / (count - 1) : 0;
-    out[i] = { color: interpolateColor(at, positions, colors, { oklab }), at };
+    out[i] = { color: interpolateColors(at, positions, colors, { oklab }), at };
   }
   return out;
 }
@@ -530,7 +530,7 @@ export function GradientTransition(props: any) {
     const stops = new Array<{ color: string; at: number }>(count);
     for (let i = 0; i < count; i++) {
       stops[i] = {
-        color: interpolateColor(localT, [0, 1], [sA[i].color, sB[i].color], { oklab }),
+        color: interpolateColors(localT, [0, 1], [sA[i].color, sB[i].color], { oklab }),
         at: sA[i].at + (sB[i].at - sA[i].at) * localT,
       };
     }

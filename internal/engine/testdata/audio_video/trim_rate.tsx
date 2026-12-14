@@ -1,5 +1,4 @@
-import { Composition, Audio } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, Audio, Box } from "anonmotion";
 
 const Main = (_props: any, res: any) => (
   <Box fill background="#000">

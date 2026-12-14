@@ -1,5 +1,4 @@
-import { Composition, useFrame } from "@anonmotion/core";
-import { Box, Text } from "@anonmotion/ui";
+import { Composition, useFrame, Box, Text } from "anonmotion";
 
 const Main = (props: any, res: any) => {
   const f = useFrame();

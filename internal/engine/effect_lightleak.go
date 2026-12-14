@@ -5,8 +5,8 @@ import (
 	"sync"
 
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 var (
@@ -122,14 +122,14 @@ func extractLightLeakParams(r *engine.Realm, v engine.Value) (lightLeakParams, b
 	}, true
 }
 
-func (lp lightLeakParams) drawWarp(vm *workerVM, p *ui.Painter, slot, sw, sh int) (*ui.Bitmap, [2]float32) {
+func (lp lightLeakParams) drawWarp(vm *workerVM, p *hk.Painter, slot, sw, sh int) (*hk.Bitmap, [2]float32) {
 	dw := max(1, (sw+3)/4)
 	dh := max(1, (sh+3)/4)
 	cv := vm.acquireOffscreenCanvas(slot, dw, dh)
 	t0 := lp.time*0.65 + lp.seed*3.17
 	warpSh := getLightLeakWarpShader()
-	cv.Draw(p, func(cp *ui.Painter) {
-		warpSh.Draw(cp, ui.Rect{W: float32(dw), H: float32(dh)}, shader.Options{
+	cv.Draw(p, func(cp *hk.Painter) {
+		warpSh.Draw(cp, hk.Rect{W: float32(dw), H: float32(dh)}, shader.Options{
 			Uniforms: map[string]any{"T0": t0},
 		})
 	})

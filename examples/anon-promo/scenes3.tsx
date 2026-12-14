@@ -1,12 +1,13 @@
 // Scenes 9–12: chorus (performance + HW encode) → audio & captions → Studio / Player / CLI → finale.
-import { Layer } from "@anonmotion/core";
-import { Canvas, Text, Column, Box, Image, Path } from "@anonmotion/ui";
+import { AbsoluteFill, Box, Column, Img, Text, useFrame } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { Path } from "@anonmotion/paths";
 import { Particles, Spawner, Behavior } from "@anonmotion/particles";
 import { Player } from "@anonmotion/player";
 import { visualizeAudio } from "@anonmotion/media-utils";
 import { createTikTokStyleCaptions, getActivePage } from "@anonmotion/captions";
 import { chromaticAberration, glow, zoomBlur, shine } from "@anonmotion/effects";
-import { useFrame } from "@anonmotion/core";
+
 import {
   htext, box, line, arrow, burst, speedLines, star, marker, ellipse, check,
   clamp, inv, E, hs, boil, threes, twos, lerp, INK, INK2, PINK, PINK2, MINT, YEL, GREY,
@@ -34,7 +35,7 @@ export function SpeedScene({ R, from }: SP) {
   const encs = ["N 卡 · NVENC", "I 卡 · QSV", "A 卡 · AMF", "Mac 硬件加速"];
   const codecs = ["MP4", "HEVC", "ProRes", "WebM", "GIF", "WebP"];
   return (
-    <Layer effects={[chromaticAberration({ intensity: 3 + pulse * 10 })]}>
+    <AbsoluteFill effects={[chromaticAberration({ intensity: 3 + pulse * 10 })]}>
       <Canvas
         fill
         mode="2d"
@@ -85,7 +86,7 @@ export function SpeedScene({ R, from }: SP) {
       ) : (
         <Char src={R.I.play} x={1010} y={H * 0.56} h={820} look="silhouette" rim="#7FF0D8" />
       )}
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -109,7 +110,7 @@ export function AudioScene({ R, from }: SP) {
   const karaoke = t >= barT(48);
   const page = getActivePage(KARAOKE, t * 1000);
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -162,7 +163,7 @@ export function AudioScene({ R, from }: SP) {
         }}
       />
       <Char src={R.I.hand} x={430} y={850} h={480} look="rim" rim="#FFE6D6" />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -172,12 +173,12 @@ function MiniFilm({ img }: { img?: any }) {
   const t = f.exact / 30;
   const hop = Math.abs(Math.sin(Math.floor(t * 10) / 10 * 4.4)) * 40;
   return (
-    <Layer background="#1B1A63">
+    <AbsoluteFill background="#1B1A63">
       <Column fill align="center" justify="center" gap={8}>
-        {img ? <Image src={img} width={360} height={540} fit="contain" translateY={-hop} /> : null}
+        {img ? <Img src={img} width={360} height={540} fit="contain" translateY={-hop} /> : null}
         <Text fontSize={44} bold color="#FFFFFF" scale={1 + 0.06 * Math.sin(t * 6)}>{`♪ ANON TOKYO · #${f.index}`}</Text>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -189,7 +190,7 @@ export function StudioScene({ R, from }: SP) {
   const reload = beatPos(t) % 2 < 0.6;
   const win = E.out3(inv(barT(51), barT(51) + 0.4, t));
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -236,15 +237,15 @@ export function StudioScene({ R, from }: SP) {
         }}
       />
       {win > 0.6 ? (
-        <Layer>
+        <AbsoluteFill>
           <Box absolute left={120} top={270} width={860} height={540}>
             <Player component={MiniFilm} inputProps={{ img: R.I.laptop }} durationInFrames={120} fps={30} compositionWidth={1280} compositionHeight={720}
               width={860} height={540} loop controls />
           </Box>
-        </Layer>
+        </AbsoluteFill>
       ) : null}
       <Char src={R.I.lookback} x={W - 170} y={H - 255} h={490} look="rim" alpha={partB ? 1 : 0} />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -258,9 +259,9 @@ export function FinaleScene({ R, from }: SP) {
   const logoP = inv(barT(57), barT(57) + BEAT * 3, t);
   const shineP = inv(barT(58) + BEAT * 2, barT(59) + BEAT * 2, t);
   return (
-    <Layer>
+    <AbsoluteFill>
       {!stopped ? (
-        <Layer>
+        <AbsoluteFill>
           <Canvas
             fill
             mode="2d"
@@ -292,7 +293,7 @@ export function FinaleScene({ R, from }: SP) {
             />
           </Particles>
           <Char src={R.I.back} x={W / 2} y={H - 300 + (1 - rise) * 260} h={600} look="rim" rim="#FFFFFF" />
-          <Layer effects={[glow({ radius: 22, intensity: 0.9, threshold: 0.5 }), shine({ progress: shineP, width: 0.15, intensity: 0.9, angle: 25 })]}>
+          <AbsoluteFill effects={[glow({ radius: 22, intensity: 0.9, threshold: 0.5 }), shine({ progress: shineP, width: 0.15, intensity: 0.9, angle: 25 })]}>
           <Canvas
             fill
             mode="2d"
@@ -303,10 +304,10 @@ export function FinaleScene({ R, from }: SP) {
               htext(ctx, "github.com/AnonTokyoLabs/AnonMotion", W / 2, 495, { font: F.mono, size: 30, color: "#E6E2FF", align: "center", progress: inv(barT(59), barT(59) + 0.5, t), b });
             }}
           />
-          </Layer>
-        </Layer>
+          </AbsoluteFill>
+        </AbsoluteFill>
       ) : (
-        <Layer>
+        <AbsoluteFill>
           <Canvas
             fill
             mode="2d"
@@ -319,8 +320,8 @@ export function FinaleScene({ R, from }: SP) {
               htext(ctx, "BGM：MyGO!!!!!「影色舞」 · 献给每一个想把热爱变成画面的人", W / 2, H / 2 + 130, { font: F.body, size: 26, color: GREY, align: "center", alpha: clamp((t - STOP2 - 0.6) / 0.3), b, spacing: 3 });
             }}
           />
-        </Layer>
+        </AbsoluteFill>
       )}
-    </Layer>
+    </AbsoluteFill>
   );
 }

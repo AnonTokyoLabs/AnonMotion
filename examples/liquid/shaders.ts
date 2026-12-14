@@ -35,7 +35,7 @@ import {
   type Int,
   type Sampler,
 } from "@anonmotion/shader";
-import type { ImageHandle } from "@anonmotion/core";
+import type { ImageHandle } from "anonmotion";
 
 function ss(a: Float, b: Float, x: Float): Float {
   "use gpu";

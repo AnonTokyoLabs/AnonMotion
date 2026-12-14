@@ -1,4 +1,4 @@
-import { Canvas } from "@anonmotion/ui";
+import { Canvas } from "@anonmotion/canvas";
 import { clamp, prog } from "../shared/math";
 import cues from "./cues.json";
 import { expoOut2, quartOut } from "./sim";

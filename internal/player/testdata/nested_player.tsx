@@ -1,4 +1,5 @@
-import { Composition, Player, Column, Text, useCurrentFrame } from "anonmotion";
+import { Composition, Column, Text, useCurrentFrame } from "anonmotion";
+import { Player } from "@anonmotion/player";
 
 function MiniScene({ label }: { label: string }) {
   const f = useCurrentFrame();

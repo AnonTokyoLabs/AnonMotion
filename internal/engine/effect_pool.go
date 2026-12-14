@@ -7,9 +7,9 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/MoeForge/moejs/engine"
-	mygostyle "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 var rootLayerHoistBlockedProps = adt.NewSet(
@@ -101,14 +101,14 @@ func canvasHasText(cmds []amcanvas.DrawCmd) bool {
 	return false
 }
 
-func resolveImageFit(r *engine.Realm, propsObj *engine.Object) ui.Fit {
+func resolveImageFit(r *engine.Realm, propsObj *engine.Object) hk.Fit {
 	if fitStr, ok := effectivePropString(r, propsObj, keyObjectFit); ok {
 		return parseImageFit(fitStr)
 	}
 	if fitStr, ok := propString(r, propsObj, engine.InternKey("fit")); ok {
 		return parseImageFit(fitStr)
 	}
-	return ui.Contain
+	return hk.Contain
 }
 
 func hasExplicitBoxSize(r *engine.Realm, propsObj *engine.Object, overlayFill bool) bool {
@@ -127,14 +127,14 @@ func hasExplicitBoxSize(r *engine.Realm, propsObj *engine.Object, overlayFill bo
 }
 
 // paintPooledEffectChain draws drawContent through chain[0..N-1] using
-// persistent per-VM ui.Canvas instances so Vulkan reuses their textures and
-// gpu.Builder instance buffers across frames instead of reallocating them.
+// persistent per-VM hk.Canvas instances so the GPU reuses their textures and
+// instance buffers across frames instead of reallocating them.
 func (vm *workerVM) paintPooledEffectChain(
-	p *ui.Painter,
-	box ui.Rect,
-	chain []ui.ElementEffect,
+	p *hk.Painter,
+	box hk.Rect,
+	chain []hk.LayerEffect,
 	slots []int,
-	drawContent func(cp *ui.Painter, inner ui.Rect),
+	drawContent func(cp *hk.Painter, inner hk.Rect),
 ) {
 	if len(chain) == 0 {
 		drawContent(p, box)
@@ -153,37 +153,39 @@ func (vm *workerVM) paintPooledEffectChain(
 		drawContent(p, box)
 		return
 	}
-	inset := ui.Point{X: box.X - x0, Y: box.Y - y0}
+	inset := hk.Point{X: box.X - x0, Y: box.Y - y0}
 	cv := vm.acquireOffscreenCanvas(slots[idx], cw, ch)
-	cv.Draw(p, func(cp *ui.Painter) {
-		inner := ui.Rect{X: inset.X, Y: inset.Y, W: box.W, H: box.H}
+	cv.Draw(p, func(cp *hk.Painter) {
+		inner := hk.Rect{X: inset.X, Y: inset.Y, W: box.W, H: box.H}
 		vm.paintPooledEffectChain(cp, inner, chain[:idx], slots[:idx], drawContent)
 	})
 	fx.PaintEffect(p, box, cv.Bitmap(), inset)
 }
 
 func (vm *workerVM) mountCanvasWithNativeEffects(
+	parent *ui.Element,
 	r *engine.Realm,
 	propsObj *engine.Object,
 	recorded []amcanvas.DrawCmd,
-	effectsChain []ui.ElementEffect,
+	effectsChain []hk.LayerEffect,
 	overlayFill, isAbs bool,
 	userZ int,
 	hasUserZ bool,
 ) (bool, error) {
 	strokeCache := vm.strokeCache
-	mountLeaf := func(fx ui.ElementEffect, wrapped, fillW, fillH bool) error {
+	mountLeaf := func(dst *ui.Element, fx hk.LayerEffect, wrapped, fillW, fillH bool) error {
 		el := ui.Box()
-		el.Draw(func(p *ui.Painter, box ui.Rect) {
+		dst.Add(el)
+		el.Draw = func(p *hk.Painter, box hk.Rect) {
 			amcanvas.Replay(p, box, recorded, strokeCache)
-		})
+		}
 		var skip adt.Set[string]
 		if wrapped {
 			skip = wrappedOuterProps
 			applyInnerFill(el, fillW, fillH)
 		} else {
 			if overlayFill {
-				el.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
+				applyOverlayFillStyle(el)
 				skip = skipFillProp
 			}
 			vm.assignSiblingZ(el, userZ, hasUserZ, isAbs)
@@ -191,23 +193,25 @@ func (vm *workerVM) mountCanvasWithNativeEffects(
 		if err := applyPropsSkipping(vm, el, propsObj, skip); err != nil {
 			return err
 		}
-		el.Effect(fx)
+		el.Style.Effect = fx
 		return nil
 	}
 	if len(effectsChain) == 1 {
-		return true, mountLeaf(effectsChain[0], false, false, false)
+		return true, mountLeaf(parent, effectsChain[0], false, false, false)
 	}
 	fillW, fillH := outerFillsAxes(r, propsObj, overlayFill)
-	var wrapChain func(idx int) error
-	wrapChain = func(idx int) error {
+	var wrapChain func(dst *ui.Element, idx int) error
+	wrapChain = func(dst *ui.Element, idx int) error {
 		if idx == 0 {
-			return mountLeaf(effectsChain[0], true, fillW, fillH)
+			return mountLeaf(dst, effectsChain[0], true, fillW, fillH)
 		}
-		box := ui.Box().Effect(effectsChain[idx])
+		box := ui.Box()
+		box.Style.Effect = effectsChain[idx]
+		dst.Add(box)
 		if idx == len(effectsChain)-1 {
 			var outerSkip adt.Set[string]
 			if overlayFill {
-				box.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
+				applyOverlayFillStyle(box)
 				outerSkip = skipFillProp
 			}
 			if err := applyOuterProps(r, box, propsObj, wrappedOuterProps, outerSkip); err != nil {
@@ -217,19 +221,18 @@ func (vm *workerVM) mountCanvasWithNativeEffects(
 		} else {
 			applyInnerFill(box, fillW, fillH)
 		}
-		var innerErr error
-		box.Children(func() { innerErr = wrapChain(idx - 1) })
-		return innerErr
+		return wrapChain(box, idx-1)
 	}
-	return true, wrapChain(len(effectsChain) - 1)
+	return true, wrapChain(parent, len(effectsChain)-1)
 }
 
 func (vm *workerVM) tryMountPooledLeafEffects(
+	parent *ui.Element,
 	r *engine.Realm,
 	tag string,
 	propsObj *engine.Object,
 	propsVal, childrenVal engine.Value,
-	effectsChain []ui.ElementEffect,
+	effectsChain []hk.LayerEffect,
 	overlayFill, isAbs bool,
 	userZ int,
 	hasUserZ bool,
@@ -238,7 +241,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		return false, nil
 	}
 
-	var drawContent func(cp *ui.Painter, inner ui.Rect)
+	var drawContent func(cp *hk.Painter, inner hk.Rect)
 	var naturalW, naturalH float32
 
 	switch tag {
@@ -254,7 +257,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		fit := resolveImageFit(r, propsObj)
 		bw, bh := bmp.Size()
 		naturalW, naturalH = float32(bw), float32(bh)
-		drawContent = func(cp *ui.Painter, inner ui.Rect) {
+		drawContent = func(cp *hk.Painter, inner hk.Rect) {
 			cp.Image(bmp, inner, fit)
 		}
 	case "__Video", "Video":
@@ -279,7 +282,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		fit := resolveImageFit(r, propsObj)
 		bw, bh := bmp.Size()
 		naturalW, naturalH = float32(bw), float32(bh)
-		drawContent = func(cp *ui.Painter, inner ui.Rect) {
+		drawContent = func(cp *hk.Painter, inner hk.Rect) {
 			cp.Image(bmp, inner, fit)
 		}
 	case "__Gif", "Gif":
@@ -296,7 +299,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		if rate <= 0 {
 			rate = 1
 		}
-		var bmp *ui.Bitmap
+		var bmp *hk.Bitmap
 		if explicitFrame, ok := propFloat(r, propsObj, engine.InternKey("gifFrame")); ok {
 			bmp = gc.FrameAtIndex(int(math.Floor(explicitFrame)), loop)
 		} else {
@@ -317,7 +320,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		fit := resolveImageFit(r, propsObj)
 		bw, bh := bmp.Size()
 		naturalW, naturalH = float32(bw), float32(bh)
-		drawContent = func(cp *ui.Painter, inner ui.Rect) {
+		drawContent = func(cp *hk.Painter, inner hk.Rect) {
 			cp.Image(bmp, inner, fit)
 		}
 	case "Canvas":
@@ -341,12 +344,12 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 			}
 		}
 		if canvasHasText(recorded) {
-			// Fall back to native Element.Effect so MyGo sets layerOf != 0 and
-			// disables LCD subpixel text antialiasing on transparent layers.
-			return vm.mountCanvasWithNativeEffects(r, propsObj, recorded, effectsChain, overlayFill, isAbs, userZ, hasUserZ)
+			// Fall back to native LayerEffect so transparent layers disable LCD
+			// subpixel text antialiasing.
+			return vm.mountCanvasWithNativeEffects(parent, r, propsObj, recorded, effectsChain, overlayFill, isAbs, userZ, hasUserZ)
 		}
 		strokeCache := vm.strokeCache
-		drawContent = func(cp *ui.Painter, inner ui.Rect) {
+		drawContent = func(cp *hk.Painter, inner hk.Rect) {
 			amcanvas.Replay(cp, inner, recorded, strokeCache)
 		}
 	case "Path":
@@ -364,13 +367,13 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		pathToDraw := basePath
 		if tv, ok := propVal(r, propsObj, keyTrim); ok {
 			if nums, err := jsFloatSlice(r, tv); err == nil && len(nums) == 2 {
-				pathToDraw = basePath.Trim(float32(nums[0]), float32(nums[1]))
+				pathToDraw = basePath.Clone().Trim(float32(nums[0]), float32(nums[1]))
 			} else if n, err := r.ToNumber(tv); err == nil {
-				pathToDraw = basePath.Trim(0, float32(n))
+				pathToDraw = basePath.Clone().Trim(0, float32(n))
 			}
 		}
 		strokeWidth := float32(propFloatOr(r, propsObj, "strokeWidth", 2))
-		var strokeCol, fillCol mygostyle.Color
+		var strokeCol, fillCol hk.Color
 		hasStroke, hasFill := false, false
 		if sc, ok := propString(r, propsObj, keyStroke); ok && sc != "" {
 			if strokeCol, err = parseColor(sc); err != nil {
@@ -388,7 +391,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		if ps, ok := propFloat(r, propsObj, keyPathScale); ok && ps > 0 {
 			pathScale = float32(ps)
 		}
-		drawContent = func(cp *ui.Painter, inner ui.Rect) {
+		drawContent = func(cp *hk.Painter, inner hk.Rect) {
 			drawFn := func() {
 				if hasFill {
 					cp.FillPath(pathToDraw, fillCol)
@@ -398,7 +401,7 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 				}
 			}
 			if pathScale != 1 || inner.X != 0 || inner.Y != 0 {
-				cp.Transform(ui.Translation(inner.X, inner.Y).Then(ui.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
+				cp.Transform(hk.Translation(inner.X, inner.Y).Then(hk.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
 			} else {
 				drawFn()
 			}
@@ -408,12 +411,14 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 	}
 
 	el := ui.Box()
+	parent.Add(el)
 	var skip adt.Set[string]
 	if overlayFill {
-		el.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
+		applyOverlayFillStyle(el)
 		skip = skipFillProp
 	} else if naturalW > 0 && naturalH > 0 && !hasExplicitBoxSize(r, propsObj, false) {
-		el.Style(mygostyle.Width(mygostyle.Length(naturalW)), mygostyle.Height(mygostyle.Length(naturalH)))
+		el.Style.Width = ui.Px(naturalW)
+		el.Style.Height = ui.Px(naturalH)
 	}
 	vm.assignSiblingZ(el, userZ, hasUserZ, isAbs)
 	if err := applyPropsSkipping(vm, el, propsObj, skip); err != nil {
@@ -425,9 +430,9 @@ func (vm *workerVM) tryMountPooledLeafEffects(
 		slots[i] = vm.offscreenSlot
 		vm.offscreenSlot++
 	}
-	chainCopy := append([]ui.ElementEffect(nil), effectsChain...)
-	el.Draw(func(p *ui.Painter, rect ui.Rect) {
+	chainCopy := append([]hk.LayerEffect(nil), effectsChain...)
+	el.Draw = func(p *hk.Painter, rect hk.Rect) {
 		vm.paintPooledEffectChain(p, rect, chainCopy, slots, drawContent)
-	})
+	}
 	return true, nil
 }

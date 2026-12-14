@@ -1,5 +1,14 @@
-import { Composition, AbsoluteFill, Box, useCurrentFrame, Easing, interpolate, interpolateColor } from "anonmotion";
-import { resolveEasing, type EasingName } from "@anonmotion/easing";
+import {
+  Composition,
+  AbsoluteFill,
+  Box,
+  useCurrentFrame,
+  Easing,
+  interpolate,
+  interpolateColors,
+  resolveEasing,
+  type EasingName,
+} from "anonmotion";
 
 function assertClose(actual: number, expected: number, tol: number, label: string) {
   if (Math.abs(actual - expected) > tol) {
@@ -36,12 +45,12 @@ function EasingScene() {
   if (!bez || !(bez(0.5) > 0.5 && bez(0.5) < 1)) throw new Error("bezier tuple resolveEasing failed");
   if (resolveEasing("notAnEasing") !== null) throw new Error("unknown easing should return null");
 
-  // Verify interpolate and interpolateColor with named and composed easings
+  // Verify interpolate and interpolateColors with named and composed easings
   const v = interpolate(15, [0, 30], [0, 100], { easing: Easing.out(Easing.cubic) });
   assertClose(v, 87.5, 1e-4, "interpolate out(cubic) midpoint");
-  const cEaseOut = interpolateColor(15, [0, 30], ["#000000", "#ffffff"], { easing: "easeOut" });
-  const cLinear = interpolateColor(15, [0, 30], ["#000000", "#ffffff"], { easing: "linear" });
-  if (cEaseOut === cLinear) throw new Error("interpolateColor ignored named easing easeOut");
+  const cEaseOut = interpolateColors(15, [0, 30], ["#000000", "#ffffff"], { easing: "easeOut" });
+  const cLinear = interpolateColors(15, [0, 30], ["#000000", "#ffffff"], { easing: "linear" });
+  if (cEaseOut === cLinear) throw new Error("interpolateColors ignored named easing easeOut");
 
   return (
     <AbsoluteFill bg="#0f172a">

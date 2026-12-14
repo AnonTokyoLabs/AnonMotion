@@ -253,7 +253,7 @@ func vfsResolveAndRead(vfs stdlibVFS, target string) (resolved string, content s
 			return cand, strings.ReplaceAll(string(raw), "\r\n", "\n"), false, nil
 		}
 	}
-	// Module name fallback: "ui", "effects", "@anonmotion/3d", "transitions"
+	// Module name fallback: "anonmotion", "effects", "@anonmotion/three", "transitions", "layout-utils"
 	if canonical, decl, declErr := types.Declaration(target); declErr == nil {
 		return canonical, decl, false, nil
 	}

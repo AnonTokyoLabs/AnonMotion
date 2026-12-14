@@ -1,4 +1,4 @@
-// Easing library ("@anonmotion/easing", "anonmotion/easing", "anon:easing").
+// Easing library (re-exported by "anonmotion").
 export type EasingFunction = (t: number) => number;
 
 const linear: EasingFunction = (t) => t;

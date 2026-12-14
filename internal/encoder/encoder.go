@@ -17,13 +17,13 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
-// Options extends render.Options with AnonMotion's async decoupled FFmpeg
+// Options extends haruhikage.Options with AnonMotion's async decoupled FFmpeg
 // pipeline and runtime-probed hardware video encoder support.
 type Options struct {
-	render.Options
+	hk.Options
 	EncWorkers      int
 	HWEncoder       string
 	Preset          string
@@ -31,13 +31,13 @@ type Options struct {
 }
 
 // ChunkFunc prepares an independent chunk sub-composition for [from-warmup, to)
-// and returns an optional cleanup function invoked after render.Video finishes.
-type ChunkFunc func(ctx context.Context, from, to, warmup int) (subComp render.Composition, cleanup func())
+// and returns an optional cleanup function invoked after haruhikage.Video finishes.
+type ChunkFunc func(ctx context.Context, from, to, warmup int) (subComp hk.Composition, cleanup func())
 
 // Source supplies composition metadata, audio mixing, and render pass hooks to
 // the encoder without coupling encoder to engine internals.
 type Source struct {
-	Composition     render.Composition
+	Composition     hk.Composition
 	SampleRate      int
 	CanChunk        bool
 	SinglePassOnly  bool
@@ -64,20 +64,31 @@ func Render(ctx context.Context, src Source, outPath string, opts Options) error
 	if src.WarmVideos != nil {
 		src.WarmVideos()
 	}
-	if opts.Encoder == render.FFmpeg {
+	if opts.Encoder == hk.FFmpeg {
 		return renderVideoFastFFmpeg(ctx, src, outPath, opts)
 	}
 	if handled, err := tryRenderVideoChunkedSystem(ctx, src, outPath, opts); handled {
+		if errors.Is(err, errors.ErrUnsupported) {
+			if _, ffErr := ResolveFFmpegBin(opts.FFmpeg); ffErr == nil {
+				return renderVideoFastFFmpeg(ctx, src, outPath, opts)
+			}
+		}
 		return err
 	}
 	from, to := clampRange(opts.From, opts.To, src.Composition.Frames)
 	videoOpts := opts.Options
-	if src.SinglePassOnly {
+	if src.SinglePassOnly || src.HasStatefulUI {
 		videoOpts.Workers = 1
 	}
-	return src.WithPass(ctx, from, to, opts.Workers, true, func() error {
-		return render.Video(ctx, src.Composition, outPath, videoOpts)
+	err := src.WithPass(ctx, from, to, opts.Workers, true, func() error {
+		return hk.Video(ctx, src.Composition, outPath, videoOpts)
 	})
+	if errors.Is(err, errors.ErrUnsupported) {
+		if _, ffErr := ResolveFFmpegBin(opts.FFmpeg); ffErr == nil {
+			return renderVideoFastFFmpeg(ctx, src, outPath, opts)
+		}
+	}
+	return err
 }
 
 // ResolveFFmpegBin locates the FFmpeg binary in PATH (defaulting to "ffmpeg").
@@ -101,7 +112,7 @@ func renderVideoFastFFmpeg(ctx context.Context, src Source, outPath string, opts
 
 	comp := src.Composition
 	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
-	alpha := comp.Transparent && (codec == render.ProRes4444 || codec == render.VP9)
+	alpha := comp.Transparent && (codec == hk.ProRes4444 || codec == hk.VP9)
 
 	encName, preArgs, videoArgs, err := probeHWEncoderFull(ffmpegPath, codec, opts.HWEncoder, opts.Preset, opts.Bitrate, alpha, "bgra")
 	if err != nil {
@@ -116,20 +127,20 @@ func renderVideoFastFFmpeg(ctx context.Context, src Source, outPath string, opts
 		if encWorkers := chooseEncWorkers(opts.EncWorkers, totalFrames, 48); encWorkers > 1 {
 			return renderVideoChunked(ctx, src, outPath, opts, chunkPlan{
 				from: from, to: to, encWorkers: encWorkers, totalJSWorkers: defaultWorkers(opts.Workers),
-				enc: render.FFmpeg, selfExe: selfExe, ffmpegPath: ffmpegPath,
+				enc: hk.FFmpeg, selfExe: selfExe, ffmpegPath: ffmpegPath,
 				preArgs: preArgs, videoArgs: videoArgs, isWebM: isWebM, isMP4: isMP4,
 			})
 		}
 	}
 
 	videoOpts := opts.Options
-	videoOpts.Encoder, videoOpts.FFmpeg = render.FFmpeg, selfExe
-	if src.SinglePassOnly {
+	videoOpts.Encoder, videoOpts.FFmpeg = hk.FFmpeg, selfExe
+	if src.SinglePassOnly || src.HasStatefulUI {
 		videoOpts.Workers = 1
 	}
 	defer withProxyEnv(ffmpegPath, preArgs, videoArgs, false)()
 	return src.WithPass(ctx, from, to, opts.Workers, true, func() error {
-		return render.Video(ctx, comp, outPath, videoOpts)
+		return hk.Video(ctx, comp, outPath, videoOpts)
 	})
 }
 
@@ -141,7 +152,7 @@ func renderVideoAsyncFFmpeg(ctx context.Context, src Source, ffmpegPath, outPath
 	}
 
 	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
-	alpha := comp.Transparent && (codec == render.ProRes4444 || codec == render.VP9)
+	alpha := comp.Transparent && (codec == hk.ProRes4444 || codec == hk.VP9)
 	encName, preArgs, videoArgs, err := probeHWEncoderFull(ffmpegPath, codec, opts.HWEncoder, opts.Preset, opts.Bitrate, alpha, "rgba")
 	if err != nil {
 		return err
@@ -255,11 +266,11 @@ func renderFramesToFFmpeg(
 
 	frameOpts := opts.Options
 	frameOpts.From, frameOpts.To = from, to
-	if src.SinglePassOnly {
+	if src.SinglePassOnly || src.HasStatefulUI {
 		frameOpts.Workers = 1
 	}
 	renderErr := src.WithPass(renderCtx, from, to, opts.Workers, false, func() error {
-		return render.Frames(renderCtx, src.Composition, frameOpts, func(_ int, img *image.RGBA) error {
+		return hk.Frames(renderCtx, src.Composition, frameOpts, func(_ int, img *image.RGBA) error {
 			select {
 			case frameCh <- img:
 				return nil
@@ -290,19 +301,19 @@ func audioMuxArgs(soundFile string, sampleRate, bitrate int, isWebM, copyVideo b
 	return append(args, "-c:a", pickStr(isWebM, "libopus", "aac"), "-b:a", strconv.Itoa(cmp.Or(bitrate, 192000)))
 }
 
-func resolveContainerAndCodec(path string, req render.Codec, transparent bool) (codec render.Codec, isWebM, isMP4 bool) {
+func resolveContainerAndCodec(path string, req hk.Codec, transparent bool) (codec hk.Codec, isWebM, isMP4 bool) {
 	ext := strings.ToLower(filepath.Ext(path))
 	isWebM = ext == ".webm"
 	isMP4 = ext == ".mp4" || ext == ".m4v" || ext == ""
 	codec = req
-	if codec == render.DefaultCodec {
+	if codec == hk.DefaultCodec {
 		switch {
 		case isWebM:
-			codec = render.VP9
+			codec = hk.VP9
 		case transparent && ext == ".mov":
-			codec = render.ProRes4444
+			codec = hk.ProRes4444
 		default:
-			codec = render.H264
+			codec = hk.H264
 		}
 	}
 	return codec, isWebM, isMP4

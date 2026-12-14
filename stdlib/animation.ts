@@ -1,5 +1,5 @@
 // Animation, interpolation, spring physics, and transform utilities
-// ("@anonmotion/animation", "anonmotion/animation", "anon:animation").
+// Re-exported by "anonmotion".
 declare const globalThis: any;
 import { resolveEasing } from "./easing";
 
@@ -51,8 +51,8 @@ export function interpolate(input: number, inputRange: number[], outputRange: nu
   return outputRange[i] + t * (outputRange[i + 1] - outputRange[i]);
 }
 
-export function interpolateColor(value: number, inputRange: number[], outputColors: string[], options?: any): string {
-  const range = resolveInputRange(inputRange, outputColors.length, "interpolateColor");
+export function interpolateColors(value: number, inputRange: number[], outputColors: string[], options?: any): string {
+  const range = resolveInputRange(inputRange, outputColors.length, "interpolateColors");
   const n = outputColors.length;
   if (n === 1) {
     return globalThis.__am.interpolateColor(0, [0, 1], [outputColors[0], outputColors[0]], { oklab: false });
@@ -63,8 +63,6 @@ export function interpolateColor(value: number, inputRange: number[], outputColo
   const p = interpolate(value, range, indices, { easing: opt.easing ?? opt.ease, extrapolate: "clamp" });
   return globalThis.__am.interpolateColor(p, indices, outputColors, { oklab: !!opt.oklab });
 }
-
-export const interpolateColors = interpolateColor;
 
 function getCurrentFrameSafe(): any {
   try {

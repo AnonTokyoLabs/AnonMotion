@@ -31,7 +31,7 @@ anonmotion stdlib src/effects/blur.ts     # read a built-in effect's TypeScript 
    Built-in effects compile lazily on first use and cache process-wide with
    zero `setup()` boilerplate.
 2. Chain multiple passes in order via `effects={[first, second, third]}` on
-   any element or `<Layer>`. Toggle conditionally with `enabled: false` or
+   any element or `<AbsoluteFill>`. Toggle conditionally with `enabled: false` or
    falsy entries (`cond && glow(...)`).
 3. Adjacent `shader.color(...)` passes automatically fuse into a single GPU
    pass at the IR level; full-viewport effects skip unnecessary offscreen
@@ -53,9 +53,8 @@ Mark reusable standalone helper functions with `"use gpu";` as their first
 statement.
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { ShaderFill } from "@anonmotion/ui";
-import { shader, vec4, sin, abs, length, smoothstep, type Vec2, type Float } from "@anonmotion/shader";
+import { useFrame } from "anonmotion";
+import { ShaderFill, shader, vec4, sin, abs, length, smoothstep, type Vec2, type Float } from "@anonmotion/shader";
 
 function sdRing(p: Vec2, r: Float, w: Float): Float {
   "use gpu";

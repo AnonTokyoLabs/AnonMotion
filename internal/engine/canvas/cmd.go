@@ -1,9 +1,7 @@
 package canvas
 
 import (
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	// CmdKind identifies a recorded Canvas / Canvas 2D GPU draw command.
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 type CmdKind uint8
@@ -30,6 +28,7 @@ const (
 	CmdPushTransform
 	CmdPopTransform
 	CmdPushClip
+	CmdPushClipMat
 	CmdPushClipPath
 	CmdPopClip
 	CmdTriBatch
@@ -41,64 +40,73 @@ const (
 // and replayed lock-free on the MyGo GPU Painter thread.
 type DrawCmd struct {
 	Kind       CmdKind
-	Rect       ui.Rect
+	Rect       hk.Rect
 	Radius     float32
-	Color      s.Color
+	Color      hk.Color
 	Width      float32
 	X0, Y0     float32
 	X1, Y1     float32
 	Blur       float32
 	Spread     float32
-	LinGrad    ui.LinearGradient
-	RadGrad    ui.RadialGradient
-	ConicGrad  ui.ConicGradient
+	LinGrad    hk.LinearGradient
+	RadGrad    hk.RadialGradient
+	ConicGrad  hk.ConicGradient
 	Points     [][2]float32
-	Path       *ui.Path
+	Path       *hk.Path
 	Text       string
 	FontSize   float32
 	FontWeight int
 	Italic     bool
 	FontFamily string
-	Align      s.Alignment
+	Align      hk.TextAlign
 	StrokeW    float32
-	StrokeCol  s.Color
+	StrokeCol  hk.Color
 	ShadowX    float32
 	ShadowY    float32
 	ShadowBlur float32
-	ShadowCol  s.Color
+	ShadowCol  hk.Color
 	HasShadow  bool
 	HasStroke  bool
-	Transform  ui.Matrix
+	Transform  hk.Matrix
 	OX, OY     float32
-	Bmp        *ui.Bitmap
-	Fit        ui.Fit
+	Bmp        *hk.Bitmap
+	Fit        hk.Fit
 	Tris          *TriBatch
 	TriGrads      *TriGradBatch
 	RadialCircles *RadialCircleBatch
 }
 
-func (c DrawCmd) baseSpan() ui.Span {
-	return ui.Span{Text: c.Text, Style: s.Of(s.Font(c.FontFamily), s.FontSize(c.FontSize), s.FontWeight(s.Weight(c.FontWeight)), s.Italic(c.Italic), s.TextColor(c.Color))}
+func (c DrawCmd) baseSpan() hk.Span {
+	return hk.Span{
+		Text: c.Text,
+		Style: hk.TextStyle{
+			Family: c.FontFamily,
+			Size:   c.FontSize,
+			Weight: c.FontWeight,
+			Italic: c.Italic,
+			Color:  c.Color,
+		},
+	}
 }
 
-func alignOffsetX(x, tw float32, align s.Alignment) float32 {
-	if align == s.Center {
+func alignOffsetX(x, tw float32, align hk.TextAlign) float32 {
+	if align == hk.AlignCenter {
 		return x - tw/2
 	}
-	if align == s.End {
+	if align == hk.AlignEnd {
 		return x - tw
 	}
 	return x
 }
 
 // Replay replays a recorded slice of DrawCmds onto p inside box.
-func Replay(p *ui.Painter, box ui.Rect, cmds []DrawCmd, strokeCache *TextStrokeCache) {
-	p.Transform(ui.Translation(box.X, box.Y).Around(0, 0), func() {
+func Replay(p *hk.Painter, box hk.Rect, cmds []DrawCmd, strokeCache *TextStrokeCache) {
+	p.Transform(hk.Translation(box.X, box.Y).Around(0, 0), func() {
 		replaySlice(p, box, cmds, 0, strokeCache)
 	})
 }
 
-func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCache *TextStrokeCache) int {
+func replaySlice(p *hk.Painter, box hk.Rect, cmds []DrawCmd, idx int, strokeCache *TextStrokeCache) int {
 	for idx < len(cmds) {
 		c := cmds[idx]
 		idx++
@@ -109,12 +117,14 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 			p.Transform(c.Transform.Around(c.OX, c.OY), func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
 		case CmdPushClip:
 			p.Clip(c.Rect, c.Radius, func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
+		case CmdPushClipMat:
+			p.ClipTransformed(c.Transform, c.Rect, c.Radius, func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
 		case CmdPushClipPath:
 			p.ClipPath(c.Path, func() { idx = replaySlice(p, box, cmds, idx, strokeCache) })
 		case CmdFillRect:
 			r := c.Rect
 			if r.W < 0 && r.H < 0 {
-				r = ui.Rect{W: box.W, H: box.H}
+				r = hk.Rect{W: box.W, H: box.H}
 			}
 			p.Fill(r, c.Color, c.Radius)
 		case CmdStrokeRect:
@@ -136,7 +146,7 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 		case CmdImage:
 			p.Image(c.Bmp, c.Rect, c.Fit)
 		case CmdImageRegion:
-			p.ImageRegion(c.Bmp, ui.Rect{X: c.X0, Y: c.Y0, W: c.X1, H: c.Y1}, c.Rect, ui.ImageOptions{Tint: c.Color})
+			p.ImageRegion(c.Bmp, hk.Rect{X: c.X0, Y: c.Y0, W: c.X1, H: c.Y1}, c.Rect, hk.ImageOptions{Tint: c.Color})
 		case CmdPolyline:
 			p.StrokePolyline(c.Points, c.Width, c.Color)
 		case CmdFillPath:
@@ -170,20 +180,16 @@ func replaySlice(p *ui.Painter, box ui.Rect, cmds []DrawCmd, idx int, strokeCach
 			if c.HasStroke && c.StrokeW > 0 && DrawGPUTextStroke(p, strokeCache, c) {
 				continue
 			}
-			attrs := []s.Attr{s.Font(c.FontFamily), s.FontSize(c.FontSize), s.FontWeight(s.Weight(c.FontWeight)), s.Italic(c.Italic), s.TextColor(c.Color)}
-			if c.HasStroke {
-				attrs = append(attrs, ui.TextStroke(c.StrokeW, c.StrokeCol))
-			}
+			span := c.baseSpan()
+			layout := p.ShapeRichText([]hk.Span{span}, hk.TextStyle{}, hk.TextShape{Width: 10000})
+			tx := alignOffsetX(c.X0, layout.Width(), c.Align)
 			if c.HasShadow {
-				attrs = append(attrs, ui.TextShadow(c.ShadowX, c.ShadowY, c.ShadowBlur, c.ShadowCol))
+				p.TextShadow(layout, tx, c.Y0, c.ShadowX, c.ShadowY, c.ShadowBlur, c.Color, c.ShadowCol)
 			}
-			span := ui.Span{Text: c.Text, Style: s.Of(attrs...)}
-			tx := c.X0
-			if c.Align == s.Center || c.Align == s.End {
-				tw := ui.ShapeRichText([]ui.Span{span}, s.Attr{}, 10000).Width
-				tx = alignOffsetX(tx, tw, c.Align)
+			if c.HasStroke {
+				p.TextStroke(layout, tx, c.Y0, c.StrokeW, c.Color, c.StrokeCol)
 			}
-			p.RichText(tx, c.Y0, 10000, span)
+			p.Text(layout, tx, c.Y0, c.Color)
 		}
 	}
 	return idx

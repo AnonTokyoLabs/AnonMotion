@@ -56,7 +56,7 @@ colors, and layer order in `SPEC.md` and `cues.json`.
 ## Step 3: Reconstruct Layer by Layer in AnonMotion
 
 Choose the cleanest editable AnonMotion layer for each visual component:
-- **Typography, cards, bars, captions**: rebuild natively with `@anonmotion/ui`
+- **Typography, cards, bars, captions**: rebuild natively with `anonmotion`
   (`Text`, `Box`, `Row`, `Column`, `defaultProps` so copy & brand colors stay
   editable).
 - **Geometric diagrams, charts, hand-drawn shapes, wipes**: rebuild with
@@ -68,7 +68,7 @@ Choose the cleanest editable AnonMotion layer for each visual component:
 - **Procedural backgrounds, grain, halftones, distortions, blurs**: match using
   `@anonmotion/effects` (79 built-in GPU effects) or custom `@anonmotion/shader`.
 - **Real photos, footage, or brand logos inside the frame**: extract or obtain
-  the clean asset and mount via `<Image>` / `<Video>` — never hand-draw a real
+  the clean asset and mount via `<Img>` / `<Video>` — never hand-draw a real
   brand logo from memory, and never just play the reference video as a single
   full-frame `<Video>` clip.
 - **Audio**: if replicating an owned video verbatim, reference its audio track

@@ -8,7 +8,8 @@ import (
 	"time"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
-	"github.com/egoist/mygo/audio"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/audio"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -146,6 +147,13 @@ type Player struct {
 	audioPlayer *audio.Player
 	audioGen    uint64
 
+	hkMu      sync.Mutex
+	hkEng     *engine.Engine
+	hkPlayer  *hk.Player
+	frameBmp  *ui.Bitmap
+	frameW    int
+	frameH    int
+
 	stageW         float32
 	stageH         float32
 	stageMeasured  bool
@@ -179,6 +187,7 @@ func New(eng *engine.Engine, opts Options) *Player {
 	p.rateLabel = formatRateLabel(p.playbackRate)
 
 	if eng != nil {
+		eng.SetCaptureTexts(true)
 		if len(opts.InputProps) > 0 {
 			_ = eng.SetProps(opts.InputProps)
 		}
@@ -231,6 +240,7 @@ func (p *Player) SetEngine(eng *engine.Engine, preservePosition bool) {
 	p.lastRenderErr, p.lastEmittedErr, p.hasTick = nil, nil, false
 
 	if eng != nil {
+		eng.SetCaptureTexts(true)
 		p.applyInOutLocked(p.inFrame, p.outFrame)
 		f := p.clampFrameLocked(p.currentFrame)
 		if !preservePosition {
@@ -240,6 +250,7 @@ func (p *Player) SetEngine(eng *engine.Engine, preservePosition bool) {
 		p.startSoundtrackLoadLocked(eng)
 	}
 	p.mu.Unlock()
+	p.closeHKPlayer()
 	if prevAudio != nil {
 		prevAudio.Close()
 	}
@@ -508,6 +519,55 @@ func (p *Player) AddEventListener(event EventType, fn func(Event)) (off func()) 
 	}
 }
 
+func (p *Player) closeHKPlayer() {
+	p.hkMu.Lock()
+	hp := p.hkPlayer
+	p.hkPlayer, p.hkEng = nil, nil
+	p.hkMu.Unlock()
+	if hp != nil {
+		_ = hp.Close()
+	}
+}
+
+func (p *Player) renderStageFrame(eng *engine.Engine, frame int) (*ui.Bitmap, []string, error) {
+	if eng == nil {
+		return nil, nil, nil
+	}
+	p.hkMu.Lock()
+	defer p.hkMu.Unlock()
+	if p.hkPlayer == nil || p.hkEng != eng {
+		if p.hkPlayer != nil {
+			_ = p.hkPlayer.Close()
+			p.hkPlayer = nil
+		}
+		hp, err := hk.NewPlayer(eng.Composition())
+		if err != nil {
+			return nil, nil, err
+		}
+		p.hkPlayer, p.hkEng = hp, eng
+	}
+	spec := eng.Spec()
+	frame = max(0, frame)
+	if spec.Frames > 0 && frame >= spec.Frames {
+		frame = spec.Frames - 1
+	}
+	img, err := p.hkPlayer.RenderFrame(frame)
+	if err != nil {
+		return nil, nil, err
+	}
+	if jsErr := eng.Err(); jsErr != nil {
+		return nil, nil, jsErr
+	}
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	if p.frameBmp == nil || p.frameW != w || p.frameH != h {
+		p.frameBmp = ui.NewBitmap(img)
+		p.frameW, p.frameH = w, h
+	} else {
+		p.frameBmp.Update(img)
+	}
+	return p.frameBmp, eng.LastFrameTexts(), nil
+}
+
 func (p *Player) Close() {
 	p.mu.Lock()
 	p.playing = false
@@ -515,6 +575,7 @@ func (p *Player) Close() {
 	ap := p.audioPlayer
 	p.audioPlayer, p.sound = nil, nil
 	p.mu.Unlock()
+	p.closeHKPlayer()
 	if ap != nil {
 		ap.Close()
 	}

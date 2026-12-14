@@ -100,7 +100,7 @@ func (sc *funcScope) compileStmt(s syntax.Stmt, out *[]ir.Stmt) error {
 			if !ok {
 				return sc.nodeSpan(d).Errorf("destructuring variable declarations are not supported inside GPU functions")
 			}
-			safeName := types.KageSafeIdent(id.Name)
+			safeName := sc.safeIdent(id.Name)
 			if d.Init == nil {
 				sc.declare(id.Name, localSym{name: safeName, typ: types.TypeFloat})
 				*out = append(*out, &ir.VarStmt{Name: safeName, Type: types.TypeFloat})
@@ -169,7 +169,7 @@ func (sc *funcScope) compileStmt(s syntax.Stmt, out *[]ir.Stmt) error {
 					if !ok {
 						return sc.nodeSpan(d).Errorf("unsupported for-loop initializer")
 					}
-					safeName := types.KageSafeIdent(id.Name)
+					safeName := sc.safeIdent(id.Name)
 					var initVal ir.Expr = &ir.LitInt{Val: 0}
 					if d.Init != nil {
 						var err error

@@ -1,4 +1,5 @@
-import { Composition, useFrame, Canvas, Path2D, createVirtualCanvas } from "anonmotion";
+import { Composition, useFrame } from "anonmotion";
+import { Canvas, Path2D, createVirtualCanvas } from "@anonmotion/canvas";
 
 const Main = () => {
   const f = useFrame();

@@ -1,4 +1,4 @@
-import type { ImageHandle } from "@anonmotion/core";
+import type { ImageHandle } from "anonmotion";
 import { PI, DEG, clamp, lerp } from "./layout";
 
 export interface CollageImages {

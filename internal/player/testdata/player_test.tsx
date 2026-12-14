@@ -1,4 +1,14 @@
-import { Composition, Column, Text, Sequence, audio, useAssets, useCurrentFrame, useFrame, interpolate } from "anonmotion";
+import {
+  Composition,
+  Column,
+  Text,
+  Sequence,
+  audio,
+  useAssets,
+  useCurrentFrame,
+  useFrame,
+  interpolate,
+} from "anonmotion";
 
 const PlayerTestScene = (props: { title: string }) => {
   const frame = useCurrentFrame();

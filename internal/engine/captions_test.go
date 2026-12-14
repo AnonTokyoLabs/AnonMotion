@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestCaptionsSRTVTTAndTikTokPages(t *testing.T) {

@@ -8,8 +8,8 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
-	"github.com/egoist/mygo/audio"
-	"github.com/egoist/mygo/plugins/render"
+	"github.com/AnonTokyoLabs/haruhikage/audio"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 const playerSampleRate = 48000
@@ -115,7 +115,7 @@ func (e *Engine) mixSoundtrackFloat32(from, to int) ([]float32, error) {
 	for idx := range frameCount {
 		i := from + idx
 		collector.reset()
-		if err := vm.render(render.FrameAt(i, e.spec.Frames, fps)); err != nil {
+		if err := vm.render(hk.FrameAt(i, e.spec.Frames, fps)); err != nil {
 			return nil, fmt.Errorf("anonmotion: mix soundtrack frame %d: %w", i, err)
 		}
 		if len(collector.cues) > 0 {

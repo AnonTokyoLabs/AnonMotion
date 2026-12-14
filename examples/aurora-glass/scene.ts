@@ -1,6 +1,6 @@
 // 12-aurora-glass — Faithful 1:1 choreography & math (camera, aurora blobs, 3D cards, Liquid Glass lens, wordmark).
 import { vec2, vec3, vec4, type Vec2, type Vec3, type Vec4 } from "@anonmotion/shader";
-import { Transform3D } from "@anonmotion/3d";
+import { Transform3D } from "@anonmotion/three";
 import cues from "./cues.json";
 import envData from "./out/env.json";
 
@@ -81,7 +81,7 @@ function keysS(list: [number, number][], ease = eSine) {
 }
 
 function rotM(rx: number, ry: number, rz: number) {
-  return Transform3D.from({ rotation: [rx, ry, rz] }).basis();
+  return Transform3D.identity().rotateZ(rz).rotateY(ry).rotateX(rx).basis();
 }
 
 // Camera dolly (exact match to main.js)

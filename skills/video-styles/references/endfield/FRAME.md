@@ -147,7 +147,7 @@ Load `Saira` (`600, 700, 800`) + `Noto Sans SC` (`400, 700`) + `JetBrains Mono`
 
 ## Motion & Sound (Mechanical, Zero Bounce)
 
-- **Three curves (`@anonmotion/easing`)**:
+- **Three curves (`Easing` from `"anonmotion"`)**:
   - `snap`: `Easing.bezier(0.16, 1, 0.3, 1)` — entrances, rows, dial segments.
   - `mech`: `Easing.bezier(0.7, 0, 0.2, 1)` — shutters, wipes, fills, tabs, power-on, **all exits** (`60–70%` of enter duration).
   - `ease`: `Easing.bezier(0.2, 0.7, 0.1, 1)` — tri-strip sweep (`600ms`).

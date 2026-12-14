@@ -1,10 +1,9 @@
 // Deterministic declarative particle system
-// ("@anonmotion/particles", "anonmotion/particles", "anon:particles").
-import { Fragment, useFrame, useVideoConfig } from "./core";
+// ("@anonmotion/particles").
+import { Box, Fragment, useFrame, useVideoConfig } from "./core";
 import { interpolate } from "./animation";
 import { StaggeredMotion } from "./motion";
 import { resolveEasing } from "./easing";
-import { Box } from "./ui";
 import { jsx } from "./jsx-runtime";
 
 const DEG2RAD = Math.PI / 180;

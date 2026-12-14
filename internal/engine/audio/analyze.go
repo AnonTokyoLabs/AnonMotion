@@ -1,54 +1,10 @@
 package audio
 
-import "math"
+import (
+	"math"
 
-func fftRadix2(re, im []float64) {
-	n := len(re)
-	if n <= 1 {
-		return
-	}
-	for i, j := 1, 0; i < n; i++ {
-		bit := n >> 1
-		for ; j&bit != 0; bit >>= 1 {
-			j ^= bit
-		}
-		j ^= bit
-		if i < j {
-			re[i], re[j] = re[j], re[i]
-			im[i], im[j] = im[j], im[i]
-		}
-	}
-	for size := 2; size <= n; size <<= 1 {
-		half := size >> 1
-		ang := -2.0 * math.Pi / float64(size)
-		wStepRe, wStepIm := math.Cos(ang), math.Sin(ang)
-		for start := 0; start < n; start += size {
-			wRe, wIm := 1.0, 0.0
-			for k := range half {
-				i0, i1 := start+k, start+k+half
-				uRe, uIm := re[i0], im[i0]
-				vRe, vIm := re[i1]*wRe-im[i1]*wIm, re[i1]*wIm+im[i1]*wRe
-				re[i0], im[i0] = uRe+vRe, uIm+vIm
-				re[i1], im[i1] = uRe-vRe, uIm-vIm
-				wRe, wIm = wRe*wStepRe-wIm*wStepIm, wRe*wStepIm+wIm*wStepRe
-			}
-		}
-	}
-}
-
-func nextPowerOfTwoClamped(n, lo, hi int) int {
-	if n <= lo {
-		return lo
-	}
-	if n >= hi {
-		return hi
-	}
-	p := lo
-	for p < n && p < hi {
-		p <<= 1
-	}
-	return p
-}
+	"github.com/AnonTokyoLabs/haruhikage/math/dsp"
+)
 
 func monoSampleAt(pcm *PCM, frameIdx int) float64 {
 	ch := pcm.Channels
@@ -69,11 +25,10 @@ func computeSpectrumFrame(pcm *PCM, frame, fps float64, numSamples int, minDb, m
 	fftN := numSamples * 2
 	re, im := make([]float64, fftN), make([]float64, fftN)
 	start := int(math.Round((frame/fps)*float64(pcm.Rate))) - fftN/2
-	invDenom := 1.0 / float64(max(fftN-1, 1))
 	for i := range fftN {
-		re[i] = monoSampleAt(pcm, start+i) * 0.5 * (1.0 - math.Cos(2.0*math.Pi*float64(i)*invDenom))
+		re[i] = monoSampleAt(pcm, start+i) * dsp.Hann(i, fftN)
 	}
-	fftRadix2(re, im)
+	dsp.FFT(re, im)
 
 	scale, dbSpan := 2.0/float64(fftN), maxDb-minDb
 	if dbSpan <= 1e-6 {
@@ -88,7 +43,7 @@ func computeSpectrumFrame(pcm *PCM, frame, fps float64, numSamples int, minDb, m
 
 // ComputeSpectrum computes a Hann-windowed FFT frequency spectrum normalized into [0, 1].
 func ComputeSpectrum(pcm *PCM, frame, fps float64, numSamples int, smoothing bool, minDb, maxDb float64) []float64 {
-	numSamples = nextPowerOfTwoClamped(numSamples, 16, 2048)
+	numSamples = dsp.NextPow2Clamped(numSamples, 16, 2048)
 	curr := computeSpectrumFrame(pcm, frame, fps, numSamples, minDb, maxDb)
 	if smoothing && frame >= 1 {
 		prev := computeSpectrumFrame(pcm, frame-1, fps, numSamples, minDb, maxDb)

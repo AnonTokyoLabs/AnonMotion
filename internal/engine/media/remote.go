@@ -45,8 +45,7 @@ func httpGet(rawURL, ua string) (*http.Response, error) {
 	return resp, nil
 }
 
-// CacheRootDir returns the base directory AnonMotion uses for disk caches
-// without creating it on disk.
+// CacheRootDir returns the base directory used for disk caches without creating it.
 func CacheRootDir() string {
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {

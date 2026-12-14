@@ -1,8 +1,8 @@
-import { Composition, Layer, Box } from "anonmotion";
+import { Composition, AbsoluteFill, Box } from "anonmotion";
 import { brightness, contrast } from "@anonmotion/effects";
 
 const Main = () => (
-  <Layer>
+  <AbsoluteFill>
     <Box
       absolute
       left={120}
@@ -12,7 +12,7 @@ const Main = () => (
       background="#ff0000"
       effects={[brightness({ amount: 1 }), contrast({ amount: 1 })]}
     />
-  </Layer>
+  </AbsoluteFill>
 );
 
 export default () => (

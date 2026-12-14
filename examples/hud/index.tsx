@@ -1,5 +1,7 @@
-import { Composition, useAssets, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
-import { Canvas, ShaderFill } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, AbsoluteFill, audio, type ImageHandle, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { ShaderFill } from "@anonmotion/shader";
+
 import K from "./cues.json";
 import { W, H, FPS, LOCK, prog, E, frameOf } from "./util";
 import { updateHolo, drawHoloExtras } from "./holo";
@@ -78,7 +80,7 @@ function CyberpunkHudFilm({ earthTex }: { earthTex: ImageHandle }) {
   const coastGrow = E.inOutC(prog(t, 1.35, 1.25));
 
   return (
-    <Layer
+    <AbsoluteFill
       fill
       effect={hudPostEffect({
         time: t,
@@ -131,7 +133,7 @@ function CyberpunkHudFilm({ earthTex }: { earthTex: ImageHandle }) {
           drawHUD(ctx, t, S);
         }}
       />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

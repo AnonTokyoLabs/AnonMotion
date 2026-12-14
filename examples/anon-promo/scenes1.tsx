@@ -1,9 +1,11 @@
 // Scenes 1–5: cold open → title → render pipeline → before/after → GPU backends.
-import { Layer } from "@anonmotion/core";
-import { Canvas, Path } from "@anonmotion/ui";
+import { AbsoluteFill } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { Path } from "@anonmotion/paths";
 import { Particles, Spawner, Behavior } from "@anonmotion/particles";
 import { visualizeAudioWaveform } from "@anonmotion/media-utils";
 import { rainFall, chromaticAberration, glow, shine } from "@anonmotion/effects";
+
 import {
   htext, measure, box, line, arrow, cross, check, burst, speedLines, ellipse, marker,
   clamp, inv, E, hr, hs, boil, threes, twos, lerp, INK, INK2, PINK, PINK2, MINT, YEL, RED, GREY,
@@ -36,7 +38,7 @@ export function OpenScene({ R, from }: SP) {
   const handColor = inv(barT(3), barT(3) + 0.25, t);
   const tt = threes(t);
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -120,7 +122,7 @@ export function OpenScene({ R, from }: SP) {
       </Particles>
       <Char src={R.I.hand} x={lerp(W + 500, W * 0.66, E.out3(threes(handIn * 1.0)))} y={H * 0.56 + Math.sin(tt * 5) * 6} h={760}
         look={handColor < 1 ? "silhouette" : "rim"} alpha={handIn > 0 ? 1 : 0} rim="#E6DEFF" />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -133,7 +135,7 @@ export function TitleScene({ R, from }: SP) {
   const shineP = inv(barT(6), barT(6) + 0.9, t);
   const sway = Math.sin(threes(t) * 3) * 0.012;
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -145,7 +147,7 @@ export function TitleScene({ R, from }: SP) {
       {/* her own shadow on the fence: silhouette copy, offset & skewed */}
       <Char src={R.I.hero} x={W * 0.74 + 90} y={H * 0.47 - 10} h={1000 * (0.9 + 0.1 * pop)} look="silhouette" alpha={0.55} rim="#7F74F4" />
       <Char src={R.I.hero} x={W * 0.71} y={H * 0.5} h={1000 * (0.9 + 0.1 * pop)} rot={sway} look="rim" />
-      <Layer effects={[glow({ radius: 18, intensity: 0.7, threshold: 0.55 }), shine({ progress: shineP, width: 0.16, intensity: 0.8, angle: 20 })]}>
+      <AbsoluteFill effects={[glow({ radius: 18, intensity: 0.7, threshold: 0.55 }), shine({ progress: shineP, width: 0.16, intensity: 0.8, angle: 20 })]}>
       <Canvas
         fill
         mode="2d"
@@ -157,7 +159,7 @@ export function TitleScene({ R, from }: SP) {
           htext(ctx, "Native GPU Motion Engine", 140, 560, { font: F.sub, size: 52, color: "#D6D0FF", progress: inv(barT(5), barT(5) + 0.6, t), b, seed: 5, spacing: 4 });
         }}
       />
-      </Layer>
+      </AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -182,7 +184,7 @@ export function TitleScene({ R, from }: SP) {
           }
         }}
       />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 const BEAT_S = 60 / 162;
@@ -195,7 +197,7 @@ export function PipelineScene({ R, from }: SP) {
   const frozen = t >= STOP1;
   const tf = frozen ? STOP1 : t;
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -245,7 +247,7 @@ export function PipelineScene({ R, from }: SP) {
       />
       <Char src={R.I.lookback} x={W - 170} y={H - 245 + (frozen ? 0 : Math.sin(threes(t) * 3) * 5)} h={470} look={frozen ? "silhouette" : "rim"}
         alpha={inv(beatT(42), beatT(42) + 0.2, t)} />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -260,7 +262,7 @@ export function CompareScene({ R, from }: SP) {
   const junk = ["装 Node.js", "下浏览器 300MB+", "node_modules 爆炸", "配环境配到自闭", "无尽依赖报错", "渲染慢到想睡觉", "等 npm install…", "动辄 2GB 安装包"];
   const pros = ["免装浏览器 · 零环境依赖", "秒开即用 · 灵感不等加载", "显卡原生渲染 · 丝滑直出", "单个文件 · 拷贝就能跑"];
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -297,7 +299,7 @@ export function CompareScene({ R, from }: SP) {
       ) : (
         <Char src={R.I.laptop} x={500} y={620 + Math.sin(threes(t) * 4) * 6} h={800 * (0.94 + 0.06 * E.outBack(ap))} look="rim" rim="#FFE6D6" />
       )}
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -318,7 +320,7 @@ export function GpuScene({ R, from }: SP) {
   const pulse = beatPulse(t, 7);
   const cur = words[k];
   return (
-    <Layer effects={[chromaticAberration({ intensity: 4 + pulse * 14 })]}>
+    <AbsoluteFill effects={[chromaticAberration({ intensity: 4 + pulse * 14 })]}>
       <Canvas
         fill
         mode="2d"
@@ -341,6 +343,6 @@ export function GpuScene({ R, from }: SP) {
         }}
       />
       <Char src={R.I.play} x={k % 2 ? 260 : W - 260} y={H * 0.62} h={700} look="silhouette" rim={cur.c} flip={k % 2 === 1} />
-    </Layer>
+    </AbsoluteFill>
   );
 }

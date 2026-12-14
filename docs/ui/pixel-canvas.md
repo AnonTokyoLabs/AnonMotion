@@ -7,7 +7,7 @@ effects.
 
 ## Three ways to drive `<PixelCanvas>`
 
-`<PixelCanvas>` (exported from `@anonmotion/ui`) supports three mutually
+`<PixelCanvas>` (exported from `@anonmotion/canvas`) supports three mutually
 exclusive content sources:
 
 ### 1. `PixelContext` drawing callback (`draw`)
@@ -16,8 +16,8 @@ The simplest way to draw pixel art sprites, dithering, and pixel text at a
 low logical resolution (for example, `320×180` scaled 6× to `1920×1080`):
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { PixelCanvas } from "@anonmotion/ui";
+import { useFrame } from "anonmotion";
+import { PixelCanvas } from "@anonmotion/canvas";
 
 const HEART = [
   ".RR.RR.",
@@ -100,12 +100,12 @@ sampling:
 ## 1-bit CJK and Unicode pixel typography (`rasterizeGlyph`)
 
 `rasterizeGlyph(ch, size?, font?, threshold?)` (exported from
-`@anonmotion/layout` and `anonmotion`) rasterizes any Unicode character —
+`@anonmotion/layout-utils`) rasterizes any Unicode character —
 including CJK ideographs, kana, and symbols — using Go's font engine into a
 crisp 1-bit pixel bitmap mask:
 
 ```tsx
-import { rasterizeGlyph } from "@anonmotion/layout";
+import { rasterizeGlyph } from "@anonmotion/layout-utils";
 
 const g = rasterizeGlyph("愛", 16, res.pixelFont, 128);
 // g = { w, h, adv, minY, maxY, m: Uint8Array }
@@ -119,7 +119,7 @@ massive bitmap font atlases.
 ## Combining with CRT and retro effects
 
 Chain `@anonmotion/effects` or a custom CRT curvature / phosphor bloom shader
-onto `<PixelCanvas>` or its enclosing `<Layer>`:
+onto `<PixelCanvas>` or its enclosing `<AbsoluteFill>`:
 
 ```tsx
 import { scanlines, chromaticAberration, vignette } from "@anonmotion/effects";

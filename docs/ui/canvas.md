@@ -9,8 +9,8 @@ procedural diagrams, and trimmed SVG strokes directly on the GPU.
 API backed by MyGo's GPU painter:
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { useFrame } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 
 function RadialGauge() {
   const f = useFrame();
@@ -64,8 +64,7 @@ running in pure Go on the GPU (`@anonmotion/canvas` is loaded automatically
 when `mode="2d"` is used):
 
 ```tsx
-import { Canvas } from "@anonmotion/ui";
-import { Path2D, createVirtualCanvas } from "@anonmotion/canvas";
+import { Canvas, Path2D, createVirtualCanvas } from "@anonmotion/canvas";
 
 <Canvas
   mode="2d"
@@ -117,7 +116,7 @@ Render and trim an SVG path string directly as a UI element (cached in Go so
 the path is parsed only once):
 
 ```tsx
-import { Path } from "@anonmotion/ui";
+import { Path } from "@anonmotion/paths";
 
 <Path
   width={320}
@@ -176,13 +175,13 @@ const drift = noise3D("cloud", x * 0.01, y * 0.01, f.seconds * 0.5);
 All three functions return values in `[-1, 1]` and are strictly deterministic
 across worker VMs.
 
-## Text measurement and layout (`@anonmotion/layout`)
+## Text measurement and layout (`@anonmotion/layout-utils`)
 
 Measure shaped text accurately using Go's font metrics before laying out
 kinetic typography or word-wrapped boxes:
 
 ```tsx
-import { measureText, fitText, fillTextBox, framesFromSeconds } from "@anonmotion/layout";
+import { measureText, fitText, fillTextBox, framesFromSeconds } from "@anonmotion/layout-utils";
 
 const size = measureText({ text: "ANON TOKYO", fontSize: 64, fontFamily: res.display });
 const fitted = fitText({

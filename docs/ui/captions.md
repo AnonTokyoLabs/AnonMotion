@@ -67,8 +67,7 @@ output), group consecutive words into compact screen pages with
 `getActivePage`:
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { Row, Box, Text } from "@anonmotion/ui";
+import { Box, Row, Text, useFrame } from "anonmotion";
 import {
   createTikTokStyleCaptions,
   getActivePage,

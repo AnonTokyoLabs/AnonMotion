@@ -263,7 +263,7 @@ var shaderReservedBuiltins = adt.NewSet(
 	"sin", "cos", "tan", "asin", "acos", "atan", "atan2",
 	"pow", "exp", "exp2", "log", "log2", "sqrt", "inversesqrt",
 	"abs", "sign", "floor", "ceil", "trunc", "fract", "mod",
-	"min", "max", "clamp", "mix", "step", "smoothstep",
+	"min", "max", "clamp", "saturate", "mix", "step", "smoothstep",
 	"length", "distance", "dot", "cross", "normalize",
 	"reflect", "refract", "dfdx", "dfdy", "fwidth", "discard",
 	"add", "sub", "mul", "div", "scale", "neg",

@@ -152,20 +152,34 @@ func (p *Player) View() ui.Element {
 					style.Scale(fit),
 				}
 				if !spec.Transparent {
-					bg := spec.Background
-					if bg == (style.Color{}) {
-						if spec.Dark {
-							bg = style.Hex("#09090b")
-						} else {
-							bg = style.RGB(255, 255, 255)
-						}
+					var bg style.Color
+					if spec.Background.IsSet() {
+						bg = style.RGBA(spec.Background.R, spec.Background.G, spec.Background.B, float32(spec.Background.A)/255)
+					} else if spec.Dark {
+						bg = style.Hex("#09090b")
+					} else {
+						bg = style.RGB(255, 255, 255)
 					}
 					boxAttrs = append(boxAttrs, style.Background(bg))
 				}
 				canvasBox := ui.Box().Style(boxAttrs...)
 
-				var renderErr error
-				canvasBox.Children(func() { renderErr = s.eng.RenderFrame(s.curFrame) })
+				bmp, frameTexts, renderErr := p.renderStageFrame(s.eng, s.curFrame)
+				canvasBox.Children(func() {
+					if bmp != nil && renderErr == nil {
+						ui.Image(bmp).Fit(ui.FillBox).Style(style.Width(style.Fill), style.Height(style.Fill))
+					}
+					if len(frameTexts) > 0 && renderErr == nil {
+						ui.Box().Style(
+							style.Position(style.Absolute), style.Width(0), style.Height(0),
+							style.Overflow(style.Clip), style.Opacity(0),
+						).Children(func() {
+							for _, txt := range frameTexts {
+								ui.Text(txt)
+							}
+						})
+					}
+				})
 				if renderErr != nil {
 					p.recordRenderErr(renderErr)
 					if s.opts.ErrorFallback != nil {

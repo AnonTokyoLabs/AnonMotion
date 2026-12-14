@@ -1,9 +1,20 @@
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import {
-  shader, vec2, vec3, vec4, fract, floor, dot, mix, length, clamp,
-  type Vec2, type Float,
+  shader,
+  vec2,
+  vec3,
+  vec4,
+  fract,
+  floor,
+  dot,
+  mix,
+  length,
+  clamp,
+  type Vec2,
+  type Float,
 } from "@anonmotion/shader";
+
 import { W, H, FPS, PAPER, registration, renderBauhausFrame } from "./plates";
 import { buildBauhausAudio } from "./audio";
 

@@ -2,8 +2,8 @@
 
 AnonMotion provides three complementary layers of motion:
 
-1. **Stateless frame math** (`@anonmotion/animation`, `@anonmotion/easing`):
-   pure functions of frame time (`interpolate`, Oklab `interpolateColor`,
+1. **Stateless frame math** (`anonmotion`):
+   pure functions of frame time (`interpolate`, Oklab `interpolateColors`,
    `spring`, `springIn`, `stepFrame`, `Easing`).
 2. **Declarative transitions** (`@anonmotion/transitions`, `transition`,
    `contentTransition`, `pose`): scene-to-scene transitions, Keynote-style
@@ -23,9 +23,7 @@ descending ranges like `[60, 0]`), as well as a two-endpoint span `[start, end]`
 that distributes a multi-keyframe `outputRange` evenly across `[start, end]`:
 
 ```tsx
-import { useFrame } from "@anonmotion/core";
-import { interpolate } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+import { Easing, interpolate, useFrame } from "anonmotion";
 
 const f = useFrame();
 const opacity = interpolate(f.exact, [0, 15, 75, 90], [0, 1, 1, 0]);
@@ -44,23 +42,23 @@ const pulse = interpolate(f.exact, [0, 90], [0.9, 1.15, 1.0]);
 | `extrapolate` | `"clamp" \| "extend" \| "identity"` | `"clamp"` |
 | `extrapolateLeft` / `extrapolateRight` | `"clamp" \| "extend" \| "identity"` | `extrapolate` |
 
-### `interpolateColor` / `interpolateColors`
+### `interpolateColors`
 
 Interpolates across hex or RGB colors using either explicit `inputRange` stops or
 a two-endpoint span `[start, end]` that distributes colors evenly. Pass
 `{ oklab: true }` for perceptually uniform transitions without muddy sRGB midpoints:
 
 ```tsx
-import { interpolateColor } from "@anonmotion/animation";
+import { interpolateColors } from "anonmotion";
 
-const tint = interpolateColor(f.exact, [0, 45, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], {
+const tint = interpolateColors(f.exact, [0, 45, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], {
   oklab: true,
 });
 // Two-endpoint span evenly distributes colors across [0, 90]
-const cycle = interpolateColor(f.exact, [0, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], { oklab: true });
+const cycle = interpolateColors(f.exact, [0, 90], ["#0ea5e9", "#f472b6", "#f59e0b"], { oklab: true });
 ```
 
-### Easing curves (`@anonmotion/easing`)
+### Easing curves (`Easing`)
 
 `Easing` mirrors Remotion's composable easing API — combine any curve with
 `Easing.in`, `Easing.out`, or `Easing.inOut` (e.g. `Easing.out(Easing.cubic)`):
@@ -74,7 +72,7 @@ const cycle = interpolateColor(f.exact, [0, 90], ["#0ea5e9", "#f472b6", "#f59e0b
 ### Springs (`spring`, `springIn`, `measureSpring`)
 
 ```tsx
-import { spring, springIn, measureSpring } from "@anonmotion/animation";
+import { spring, springIn, measureSpring } from "anonmotion";
 
 // Perceptual preset (uses current useFrame().exact automatically)
 const pop = spring({ preset: "bouncy" }); // "smooth" | "snappy" | "bouncy"
@@ -101,14 +99,14 @@ Quantizes a frame number to create authentic 12 fps or 8 fps hand-drawn
 timing inside a 24/30/60 fps video:
 
 ```tsx
-import { stepFrame } from "@anonmotion/animation";
+import { stepFrame } from "anonmotion";
 
 const celFrame = stepFrame(f.index, 3); // holds each drawing for 3 frames
 ```
 
 ### Transform string helpers
 
-`@anonmotion/animation` also exports `makeTransform` and string builders
+`"anonmotion"` also exports `makeTransform` and string builders
 (`translate`, `translateX`, `translateY`, `scale`, `scaleX`, `scaleY`,
 `rotate`, `skew`, `skewX`, `skewY`) for compatibility with CSS-style
 transform pipelines. On native UI elements, prefer direct style props
@@ -116,7 +114,7 @@ transform pipelines. On native UI elements, prefer direct style props
 
 ### Declarative frame-driven components
 
-`@anonmotion/animation` (and the umbrella `anonmotion` module) also exports
+`"anonmotion"` also exports
 stateless, parallel-safe motion building blocks built directly on `useFrame()`
 and `interpolate`:
 
@@ -127,23 +125,24 @@ and `interpolate`:
 - **`<AnimatedCounter values={[0, 1280]} />`**: interpolates numeric keyframes with `toFixed`, thousands `separator`, custom `format`, `prefix`, and `postfix`.
 - **`<GradientTransition gradients={[...]} />`**: GPU-accelerated multi-stop linear, radial, and conic gradient morphing in Oklab space (rendered lazily via `<Canvas>` so Pass-1 audio pruning skips it).
 
-### 3D transforms and virtual camera stage (`@anonmotion/3d`)
+### Unified 2.5D & Hardware 3D engine (`@anonmotion/three`)
 
-`@anonmotion/3d` provides a compact Three.js-style 3D transform API (quaternion
-SLERP, no gimbal lock) and a virtual camera stage:
+`@anonmotion/three` unifies a lightweight 2.5D virtual camera stage with a zero-CGO
+Three.js-compatible hardware 3D PBR & custom-shader renderer:
 
 - **`Transform3D`**: immutable transform with `Transform3D.identity()`,
-  `Transform3D.from({ position, rotation, scale, lookAt })`, `.translate()`,
-  `.rotateX/Y/Z()`, `.scale()`, `.lookAt(target, up?)`, `.multiply()`,
+  `Transform3D.from({ position, rotation, scale, lookAt })` (`rotation` in radians),
+  `Transform3D.fromMatrix4(m)`, `Transform3D.fromObject3D(obj)`, `.translate()`,
+  `.rotateX/Y/Z(deg)`, `.scale()`, `.lookAt(target, up?)`, `.multiply()`,
   `.invert()`, `.lerp(target, alpha)`, `.apply(point)`, `.applyDirection(v)`,
-  `.basis()`, `.toEuler()`, and `.toProps(opts?)`.
+  `.basis()`, `.toEuler()`, `.toMatrix4()`, and `.toProps(opts?)`.
 - **`interpolateTransform(value, inputRange, transforms, opts?)`**: mirrors
-  `interpolate` / `interpolateColor` (supports explicit stops, two-endpoint
-  `[start, end]` spans, holds, and descending ranges) using quaternion SLERP.
-- **`<Scene3D>` / `<Step>` / `<Object3D>`** and **`useScene3D()`**: position
-  slides and 3D objects using Three.js-style `position={[x, y, z]}`,
-  `rotation={[rx, ry, rz]}`, `scale`, and `lookAt` props; `<Scene3D>` smoothly
-  glides its virtual camera between steps and exposes `{ camera, activeStep, steps, perspective, transitionProgress, frame }` via `useScene3D()`.
+  `interpolate` / `interpolateColors` using quaternion SLERP.
+- **`<ThreeCanvas>` / `<Step>` / `<Element3D>`** and **`useThree()`**: automatically
+  routes pure 2D/2.5D trees to zero-offscreen projection and routes scenes with
+  `<Mesh>`, `<InstancedMesh>`, `<Model>`, lights, or `render` to the hardware GPU
+  3D pipeline (where `<Element3D>` renders live 2D UI into the 3D Z-buffer). `<Step>`
+  orchestrates camera fly-throughs across both modes and exposes `{ camera, cameraTransform, activeStep, activeStepIndex, steps, perspective, transitionProgress, frame, projectToScreen }` via `useThree()`.
 
 ## Layer 2: Declarative transitions
 
@@ -359,8 +358,8 @@ import { Trail, CameraMotionBlur } from "@anonmotion/motion-blur";
 ## Deterministic particles (`@anonmotion/particles`)
 
 Build deterministic, parallel-safe particle effects (confetti, fireflies, fountains,
-3D word flythroughs, sparks) with `<Particles>`, `<Spawner>`, and `<Behavior>`
-(also re-exported from `"anonmotion"`), or drive `<Canvas>` directly with `simulateParticles`:
+3D word flythroughs, sparks) with `<Particles>`, `<Spawner>`, and `<Behavior>`,
+or drive `<Canvas>` directly with `simulateParticles`:
 
 ```tsx
 import { Particles, Spawner, Behavior } from "@anonmotion/particles";
@@ -392,4 +391,4 @@ import { Particles, Spawner, Behavior } from "@anonmotion/particles";
   globally; `<Behavior>` nested inside a `<Spawner>` applies only to that emitter.
 - **Flexible rendering**: pass one child, multiple variant children (deterministically picked
   per particle), a `(particle) => JSX` render function, or `renderParticle` (e.g. wrapping
-  particles in `<Object3D>` inside `<Scene3D>`).
+  particles in `<Element3D>` inside `<ThreeCanvas>`).

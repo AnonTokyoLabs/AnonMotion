@@ -8,26 +8,26 @@ import (
 	"time"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 // parseColor safely parses CSS-like color strings (#rgb, #rgba, #rrggbb,
 // #rrggbbaa, rgb(...), rgba(...), oklch(...), transparent) without panicking.
-func parseColor(s string) (style.Color, error) {
+func parseColor(s string) (hk.Color, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return style.Color{}, nil
+		return hk.Color{}, nil
 	}
 	if strings.EqualFold(s, "transparent") {
-		return style.Transparent, nil
+		return hk.Transparent, nil
 	}
 	if s[0] == '#' {
 		hex := s[1:]
 		n := len(hex)
 		if n != 3 && n != 4 && n != 6 && n != 8 {
-			return style.Color{}, fmt.Errorf("invalid hex color %q", s)
+			return hk.Color{}, fmt.Errorf("invalid hex color %q", s)
 		}
 		short := n <= 4
 		ch := [4]uint8{0, 0, 0, 255}
@@ -42,14 +42,14 @@ func parseColor(s string) (style.Color, error) {
 			}
 			v, err := strconv.ParseUint(part, 16, 8)
 			if err != nil {
-				return style.Color{}, fmt.Errorf("invalid hex color %q", s)
+				return hk.Color{}, fmt.Errorf("invalid hex color %q", s)
 			}
 			ch[i] = uint8(v)
 		}
 		if n == 3 || n == 6 {
-			return style.RGB(ch[0], ch[1], ch[2]), nil
+			return hk.RGB(ch[0], ch[1], ch[2]), nil
 		}
-		return style.RGBA(ch[0], ch[1], ch[2], float32(ch[3])/255.0), nil
+		return hk.RGBA(ch[0], ch[1], ch[2], float32(ch[3])/255.0), nil
 	}
 
 	lower := strings.ToLower(s)
@@ -78,9 +78,9 @@ func parseColor(s string) (style.Color, error) {
 				}
 				if ok {
 					if hasA {
-						return style.RGBA(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2]), float32(vals[3])), nil
+						return hk.RGBA(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2]), float32(vals[3])), nil
 					}
-					return style.RGB(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2])), nil
+					return hk.RGB(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2])), nil
 				}
 			}
 		} else if strings.HasPrefix(lower, "oklch(") {
@@ -101,7 +101,7 @@ func parseColor(s string) (style.Color, error) {
 				c, e2 := strconv.ParseFloat(fields[1], 64)
 				h, e3 := strconv.ParseFloat(strings.TrimSuffix(fields[2], "deg"), 64)
 				if e1 == nil && e2 == nil && e3 == nil {
-					col := style.Oklch(float32(l), float32(c), float32(h))
+					col := hk.Oklch(float32(l), float32(c), float32(h))
 					if alpha < 1 {
 						col = col.Alpha(alpha)
 					}
@@ -113,7 +113,7 @@ func parseColor(s string) (style.Color, error) {
 	if c, ok := cssNamedColors[lower]; ok {
 		return c, nil
 	}
-	return style.Color{}, fmt.Errorf("unsupported color format %q", s)
+	return hk.Color{}, fmt.Errorf("unsupported color format %q", s)
 }
 
 // userZIndexStride separates explicit user zIndex values so that implicit
@@ -182,7 +182,7 @@ func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
 	return nil
 }
 
-func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allowed, extraSkip adt.Set[string]) error {
+func applyOuterObjProps(r *engine.Realm, el *ui.Element, obj *engine.Object, allowed, extraSkip adt.Set[string]) error {
 	if obj == nil {
 		return nil
 	}
@@ -196,12 +196,8 @@ func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allo
 			return err
 		}
 		if !v.IsNullish() {
-			var attrs []style.Attr
-			if err := applySingleProp(r, &attrs, name, v); err != nil {
+			if err := applySingleProp(r, &el.Style, name, v); err != nil {
 				return err
-			}
-			if len(attrs) > 0 {
-				el.Style(attrs...)
 			}
 		}
 	}
@@ -210,7 +206,7 @@ func applyOuterObjProps(r *engine.Realm, el ui.Element, obj *engine.Object, allo
 
 // applyOuterProps applies the subset of props in allowed (minus extraSkip) onto
 // the outermost wrapper element of a multi-effect chain.
-func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, allowed, extraSkip adt.Set[string]) error {
+func applyOuterProps(r *engine.Realm, el *ui.Element, propsObj *engine.Object, allowed, extraSkip adt.Set[string]) error {
 	if propsObj == nil {
 		return nil
 	}
@@ -235,7 +231,7 @@ func applyOuterProps(r *engine.Realm, el ui.Element, propsObj *engine.Object, al
 	return nil
 }
 
-func formatColor(c style.Color) string {
+func formatColor(c hk.Color) string {
 	s := c.SRGB()
 	return fmt.Sprintf("#%02x%02x%02x%02x", s.R, s.G, s.B, s.A)
 }
@@ -250,46 +246,67 @@ func clampU8(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func parseImageFit(s string) ui.Fit {
+func parseImageFit(s string) hk.Fit {
 	switch strings.ToLower(s) {
 	case "contain":
-		return ui.Contain
+		return hk.Contain
 	case "fill", "stretch":
-		return ui.FillBox
+		return hk.FillBox
 	case "none", "natural":
-		return ui.NaturalSize
+		return hk.NaturalSize
 	default:
-		return ui.Cover
+		return hk.Cover
 	}
 }
 
-var alignTable = map[string]style.Alignment{
-	"start": style.Start, "flex-start": style.Start, "left": style.Start, "top": style.Start,
-	"center": style.Center,
-	"end":    style.End, "flex-end": style.End, "right": style.End, "bottom": style.End,
-	"stretch": style.Stretch,
-	"between": style.SpaceBetween, "space-between": style.SpaceBetween,
-	"around": style.SpaceAround, "space-around": style.SpaceAround,
-	"evenly": style.SpaceEvenly, "space-evenly": style.SpaceEvenly,
+var alignTable = map[string]ui.Align{
+	"start": ui.AlignStart, "flex-start": ui.AlignStart, "left": ui.AlignStart, "top": ui.AlignStart,
+	"center": ui.AlignCenter,
+	"end":    ui.AlignEnd, "flex-end": ui.AlignEnd, "right": ui.AlignEnd, "bottom": ui.AlignEnd,
+	"stretch": ui.AlignStretch,
+	"between": ui.AlignBetween, "space-between": ui.AlignBetween,
+	"around": ui.AlignAround, "space-around": ui.AlignAround,
+	"evenly": ui.AlignEvenly, "space-evenly": ui.AlignEvenly,
 }
 
-func parseAlign(s string) (style.Alignment, bool) {
+func parseAlign(s string) (ui.Align, bool) {
 	a, ok := alignTable[strings.ToLower(s)]
 	return a, ok
 }
 
-func presetSpring(name string) ui.SpringOptions {
-	switch strings.ToLower(name) {
-	case "smooth":
-		return ui.Smooth.Spring
-	case "bouncy":
-		return ui.Bouncy.Spring
+func alignToTextAlign(a ui.Align) (hk.TextAlign, bool) {
+	switch a {
+	case ui.AlignStart:
+		return hk.AlignStart, true
+	case ui.AlignCenter:
+		return hk.AlignCenter, true
+	case ui.AlignEnd:
+		return hk.AlignEnd, true
 	default:
-		return ui.Snappy.Spring
+		return hk.AlignStart, false
 	}
 }
 
-func parseSpringObj(r *engine.Realm, o *engine.Object, fallback ui.SpringOptions) ui.SpringOptions {
+func parseTextAlign(s string) (hk.TextAlign, bool) {
+	a, ok := parseAlign(s)
+	if !ok {
+		return hk.AlignStart, false
+	}
+	return alignToTextAlign(a)
+}
+
+func presetSpring(name string) hk.SpringOptions {
+	switch strings.ToLower(name) {
+	case "smooth":
+		return hk.Smooth
+	case "bouncy":
+		return hk.Bouncy
+	default:
+		return hk.Snappy
+	}
+}
+
+func parseSpringObj(r *engine.Realm, o *engine.Object, fallback hk.SpringOptions) hk.SpringOptions {
 	sp := fallback
 	if preset, ok := propString(r, o, keyPreset); ok {
 		sp = presetSpring(preset)
@@ -327,24 +344,24 @@ func parseSpringObj(r *engine.Realm, o *engine.Object, fallback ui.SpringOptions
 	return sp
 }
 
-func parseEasingName(name string) ui.Easing {
+func parseEasingName(name string) hk.Easing {
 	switch strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "") {
 	case "linear":
-		return ui.Linear
+		return hk.Linear
 	case "ease", "easein":
-		return ui.EaseIn
+		return hk.EaseIn
 	case "easeout":
-		return ui.EaseOut
+		return hk.EaseOut
 	case "easeinout":
-		return ui.EaseInOut
+		return hk.EaseInOut
 	case "bounce":
-		return ui.Bounce(ui.EaseOut)
+		return hk.Bounce(hk.EaseOut)
 	default:
 		return nil
 	}
 }
 
-func parseEasingVal(r *engine.Realm, v engine.Value) (ui.Easing, error) {
+func parseEasingVal(r *engine.Realm, v engine.Value) (hk.Easing, error) {
 	if v.IsNullish() {
 		return nil, nil
 	}
@@ -353,24 +370,24 @@ func parseEasingVal(r *engine.Realm, v engine.Value) (ui.Easing, error) {
 	}
 	if v.IsObject() {
 		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 4 {
-			return ui.CubicBezier(float32(nums[0]), float32(nums[1]), float32(nums[2]), float32(nums[3])), nil
+			return hk.CubicBezier(float32(nums[0]), float32(nums[1]), float32(nums[2]), float32(nums[3])), nil
 		}
 	}
 	return nil, nil
 }
 
-func parseAnimationVal(r *engine.Realm, v engine.Value) ui.Animation {
+func parseAnimationVal(r *engine.Realm, v engine.Value) ui.AnimationOptions {
 	if v.IsString() {
-		return ui.Animation{Spring: presetSpring(v.AsString().GoString())}
+		return ui.AnimationOptions{Spring: presetSpring(v.AsString().GoString())}
 	}
 	if v.IsObject() {
 		return parseAnimationObj(r, v.AsObject())
 	}
-	return ui.Snappy
+	return ui.AnimationOptions{Spring: hk.Snappy}
 }
 
-func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.Animation {
-	var a ui.Animation
+func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.AnimationOptions {
+	var a ui.AnimationOptions
 	if preset, ok := propString(r, o, keyPreset); ok {
 		a.Spring = presetSpring(preset)
 	}
@@ -378,11 +395,11 @@ func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.Animation {
 		if spVal.IsString() {
 			a.Spring = presetSpring(spVal.AsString().GoString())
 		} else if spVal.IsObject() {
-			a.Spring = parseSpringObj(r, spVal.AsObject(), ui.Snappy.Spring)
+			a.Spring = parseSpringObj(r, spVal.AsObject(), hk.Snappy)
 		}
 	}
 	if d := propDurMs(r, o, "durationMs", 0); d > 0 {
-		if a.Spring == (ui.SpringOptions{}) {
+		if a.Spring == (hk.SpringOptions{}) {
 			a.Duration = d
 		} else {
 			a.Spring.Duration = d
@@ -410,13 +427,13 @@ var ignoredProps = adt.NewSet(
 )
 
 // applyProps applies layout, visual, typography, transform, and declarative
-// motion properties from a JS props object onto a live mygo/ui Element.
-func applyProps(vm *workerVM, el ui.Element, propsObj *engine.Object) error {
+// motion properties from a JS props object onto a ui.Element.
+func applyProps(vm *workerVM, el *ui.Element, propsObj *engine.Object) error {
 	return applyPropsSkipping(vm, el, propsObj, nil)
 }
 
 // applyPropsSkipping is applyProps but also skips the property names in skip.
-func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, skip adt.Set[string]) error {
+func applyPropsSkipping(vm *workerVM, el *ui.Element, propsObj *engine.Object, skip adt.Set[string]) error {
 	if propsObj == nil {
 		return nil
 	}
@@ -464,11 +481,10 @@ func applyPropsSkipping(vm *workerVM, el ui.Element, propsObj *engine.Object, sk
 	return nil
 }
 
-func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipReserved bool, extraSkip adt.Set[string]) error {
+func applyPropsLoop(r *engine.Realm, el *ui.Element, obj *engine.Object, skipReserved bool, extraSkip adt.Set[string]) error {
 	var borderW float32
-	var borderCol style.Color
+	var borderCol hk.Color
 	hasBorderW, hasBorderCol := false, false
-	attrs := make([]style.Attr, 0, 8)
 	for _, k := range obj.OwnEnumerableStringKeys() {
 		name := k.GoString()
 		if skipReserved {
@@ -504,18 +520,19 @@ func applyPropsLoop(r *engine.Realm, el ui.Element, obj *engine.Object, skipRese
 			}
 			continue
 		}
-		if err := applySingleProp(r, &attrs, name, v); err != nil {
+		if err := applySingleProp(r, &el.Style, name, v); err != nil {
 			return err
 		}
 	}
 	if hasBorderW || hasBorderCol {
-		if !hasBorderW {
-			borderW = 1
+		if hasBorderW {
+			el.Style.BorderWidth = borderW
+		} else if el.Style.BorderWidth <= 0 {
+			el.Style.BorderWidth = 1
 		}
-		attrs = append(attrs, style.BorderWidth(borderW), style.BorderColor(borderCol))
-	}
-	if len(attrs) > 0 {
-		el.Style(attrs...)
+		if hasBorderCol {
+			el.Style.BorderColor = borderCol
+		}
 	}
 	return nil
 }
@@ -524,7 +541,7 @@ type inheritedTextStyle struct {
 	hasFontSize      bool
 	fontSize         float32
 	hasColor         bool
-	color            style.Color
+	color            hk.Color
 	hasFont          bool
 	font             string
 	hasFontWeight    bool
@@ -538,50 +555,40 @@ type inheritedTextStyle struct {
 	hasLineHeight    bool
 	lineHeight       float32
 	hasTextAlign     bool
-	textAlign        style.Alignment
+	textAlign        hk.TextAlign
 }
 
-func (s inheritedTextStyle) apply(el ui.Element) {
-	var attrs [9]style.Attr
-	n := 0
+func (s inheritedTextStyle) apply(el *ui.Element) {
+	st := &el.Style
 	if s.hasFontSize {
-		attrs[n] = style.FontSize(s.fontSize)
-		n++
+		st.FontSize = s.fontSize
 	}
 	if s.hasColor {
-		attrs[n] = style.TextColor(s.color)
-		n++
+		st.TextColor = s.color
 	}
 	if s.hasFont {
-		attrs[n] = style.Font(s.font)
-		n++
+		st.FontFamily = s.font
 	}
 	if s.hasFontWeight {
-		attrs[n] = style.FontWeight(style.Weight(s.fontWeight))
-		n++
+		st.FontWeight = s.fontWeight
 	}
 	if s.hasBold && s.bold {
-		attrs[n] = style.FontWeight(style.Bold)
-		n++
+		st.FontWeight = 700
 	}
 	if s.hasItalic && s.italic {
-		attrs[n] = style.Italic(true)
-		n++
+		st.Italic = true
+		st.ItalicSet = true
 	}
 	if s.hasLetterSpacing {
-		attrs[n] = style.LetterSpacing(s.letterSpacing)
-		n++
+		st.LetterSpacing = s.letterSpacing
+		st.LetterSpacingSet = true
 	}
 	if s.hasLineHeight {
-		attrs[n] = style.LineHeight(s.lineHeight)
-		n++
+		st.LineHeight = s.lineHeight
 	}
 	if s.hasTextAlign {
-		attrs[n] = style.TextAlign(s.textAlign)
-		n++
-	}
-	if n > 0 {
-		el.Style(attrs[:n]...)
+		st.TextAlign = s.textAlign
+		st.TextAlignSet = true
 	}
 }
 
@@ -633,7 +640,7 @@ func overlayTextStyleFromObj(s *inheritedTextStyle, r *engine.Realm, obj *engine
 		}
 	}
 	if str, ok := propString(r, obj, keyTextAlign); ok {
-		if a, ok := parseAlign(str); ok {
+		if a, ok := parseTextAlign(str); ok {
 			s.hasTextAlign, s.textAlign = true, a
 		}
 	}
@@ -663,102 +670,6 @@ var (
 	keyLetterSpacing = engine.InternKey("letterSpacing")
 	keyLineHeight    = engine.InternKey("lineHeight")
 	keyTextAlign     = engine.InternKey("textAlign")
-)
-
-var (
-	flagProps = map[string]style.Attr{
-		"fill":           style.Of(style.Width(style.Fill), style.Height(style.Fill)),
-		"fillWidth":      style.Width(style.Fill),
-		"fillHeight":     style.Height(style.Fill),
-		"absolute":       style.Position(style.Absolute),
-		"clip":           style.Overflow(style.Clip),
-		"bold":           style.FontWeight(style.Bold),
-		"italic":         style.Italic(true),
-		"backfaceHidden": style.BackfaceHidden(true),
-	}
-	lengthProps = map[string]struct {
-		fn     func(style.Length) style.Attr
-		offset bool
-	}{
-		"width":     {fn: style.Width[style.Length]},
-		"w":         {fn: style.Width[style.Length]},
-		"height":    {fn: style.Height[style.Length]},
-		"h":         {fn: style.Height[style.Length]},
-		"minWidth":  {fn: style.MinWidth[style.Length]},
-		"maxWidth":  {fn: style.MaxWidth[style.Length]},
-		"minHeight": {fn: style.MinHeight[style.Length]},
-		"maxHeight": {fn: style.MaxHeight[style.Length]},
-		"top":       {fn: style.Top[style.Length], offset: true},
-		"right":     {fn: style.Right[style.Length], offset: true},
-		"bottom":    {fn: style.Bottom[style.Length], offset: true},
-		"left":      {fn: style.Left[style.Length], offset: true},
-		"flexBasis": {fn: style.Basis[style.Length]},
-	}
-	floatProps = map[string]func(float32) style.Attr{
-		"widthPercent":  func(p float32) style.Attr { return style.Width(style.Percent(p)) },
-		"heightPercent": func(p float32) style.Attr { return style.Height(style.Percent(p)) },
-		"grow":          style.Grow[float32],
-		"flex":          style.Grow[float32],
-		"flexGrow":      style.Grow[float32],
-		"flexShrink": func(v float32) style.Attr {
-			if v == 0 {
-				return style.NoShrink(true)
-			}
-			return style.Shrink(v)
-		},
-		"gap":           style.Gap[float32],
-		"paddingTop":    style.PaddingTop[float32],
-		"paddingRight":  style.PaddingRight[float32],
-		"paddingBottom": style.PaddingBottom[float32],
-		"paddingLeft":   style.PaddingLeft[float32],
-		"marginTop":     style.MarginTop[float32],
-		"marginRight":   style.MarginRight[float32],
-		"marginBottom":  style.MarginBottom[float32],
-		"marginLeft":    style.MarginLeft[float32],
-		"opacity":       style.Opacity[float32],
-		"blur":          style.Blur[float32],
-		"fontSize":      style.FontSize[float32],
-		"letterSpacing": style.LetterSpacing[float32],
-		"lineHeight":    style.LineHeight[float32],
-		"translateZ":    style.TranslateZ[float32],
-		"rotate":        style.Rotate[float32],
-		"rotateX":       style.RotateX[float32],
-		"rotateY":       style.RotateY[float32],
-		"perspective":   style.Perspective[float32],
-	}
-	alignProps = map[string]func(style.Alignment) style.Attr{
-		"align":          style.Align[style.Alignment],
-		"alignItems":     style.Align[style.Alignment],
-		"alignSelf":      style.AlignSelf[style.Alignment],
-		"justify":        style.Justify[style.Alignment],
-		"justifyContent": style.Justify[style.Alignment],
-		"textAlign":      style.TextAlign[style.Alignment],
-	}
-	edgeProps = map[string]func([]float32) style.Attr{
-		"padding":      func(v []float32) style.Attr { return style.Padding(style.Pad(v...)) },
-		"p":            func(v []float32) style.Attr { return style.Padding(style.Pad(v...)) },
-		"margin":       func(v []float32) style.Attr { return style.Margin(style.Pad(v...)) },
-		"m":            func(v []float32) style.Attr { return style.Margin(style.Pad(v...)) },
-		"radius":       func(v []float32) style.Attr { return style.Radius(v[0], v[1:]...) },
-		"borderRadius": func(v []float32) style.Attr { return style.Radius(v[0], v[1:]...) },
-	}
-	pairProps = map[string]func(float32, float32) style.Attr{
-		"translate":        style.Translate,
-		"translatePercent": style.TranslatePercent,
-		"skew":             style.Skew,
-		"transformOrigin":  style.Origin,
-	}
-	pairOrScalarProps = map[string]func(float32, float32) style.Attr{
-		"size":  func(w, h float32) style.Attr { return style.Of(style.Width(w), style.Height(h)) },
-		"scale": func(x, y float32) style.Attr { return style.Of(style.ScaleX(x), style.ScaleY(y)) },
-	}
-	colorProps = map[string]func(style.Color) style.Attr{
-		"background":      style.Background[style.Color],
-		"bg":              style.Background[style.Color],
-		"backgroundColor": style.Background[style.Color],
-		"color":           style.TextColor[style.Color],
-		"textColor":       style.TextColor[style.Color],
-	}
 )
 
 func parseCSSPx(r *engine.Realm, v engine.Value) (float32, bool) {
@@ -834,12 +745,12 @@ func parseFontWeight(r *engine.Realm, v engine.Value) (int, bool) {
 	return 0, false
 }
 
-func applyCSSTransformString(attrs *[]style.Attr, s string) {
+func applyCSSTransformString(st *ui.Style, s string) {
 	s = strings.TrimSpace(s)
 	if s == "" || strings.EqualFold(s, "none") {
 		return
 	}
-	var list []style.Transform
+	var list []ui.Transform
 	for len(s) > 0 {
 		open := strings.IndexByte(s, '(')
 		if open < 0 {
@@ -893,187 +804,430 @@ func applyCSSTransformString(attrs *[]style.Attr, s string) {
 		switch name {
 		case "translate":
 			if pct0 || pct1 {
-				list = append(list, style.Transform{XPercent: v0, YPercent: v1})
+				list = append(list, ui.Transform{XPercent: v0, YPercent: v1})
 			} else {
-				list = append(list, style.Transform{X: v0, Y: v1})
+				list = append(list, ui.Transform{X: v0, Y: v1})
 			}
 		case "translatex":
 			if pct0 {
-				list = append(list, style.Transform{XPercent: v0})
+				list = append(list, ui.Transform{XPercent: v0})
 			} else {
-				list = append(list, style.Transform{X: v0})
+				list = append(list, ui.Transform{X: v0})
 			}
 		case "translatey":
 			if pct0 {
-				list = append(list, style.Transform{YPercent: v0})
+				list = append(list, ui.Transform{YPercent: v0})
 			} else {
-				list = append(list, style.Transform{Y: v0})
+				list = append(list, ui.Transform{Y: v0})
 			}
 		case "translatez":
-			list = append(list, style.Transform{Z: v0})
+			list = append(list, ui.Transform{Z: v0})
 		case "scale":
 			if ok1 {
-				list = append(list, style.Transform{ScaleX: v0, ScaleY: v1})
+				list = append(list, ui.Transform{ScaleX: v0, ScaleY: v1})
 			} else {
-				list = append(list, style.Transform{Scale: v0})
+				list = append(list, ui.Transform{Scale: v0})
 			}
 		case "scalex":
-			list = append(list, style.Transform{ScaleX: v0, ScaleY: 1})
+			list = append(list, ui.Transform{ScaleX: v0, ScaleY: 1})
 		case "scaley":
-			list = append(list, style.Transform{ScaleX: 1, ScaleY: v0})
+			list = append(list, ui.Transform{ScaleX: 1, ScaleY: v0})
 		case "rotate", "rotatez":
-			list = append(list, style.Transform{Rotate: v0})
+			list = append(list, ui.Transform{Rotate: v0})
 		case "rotatex":
-			list = append(list, style.Transform{RotateX: v0})
+			list = append(list, ui.Transform{RotateX: v0})
 		case "rotatey":
-			list = append(list, style.Transform{RotateY: v0})
+			list = append(list, ui.Transform{RotateY: v0})
 		case "skew":
-			list = append(list, style.Transform{SkewX: v0, SkewY: v1})
+			list = append(list, ui.Transform{SkewX: v0, SkewY: v1})
 		case "skewx":
-			list = append(list, style.Transform{SkewX: v0})
+			list = append(list, ui.Transform{SkewX: v0})
 		case "skewy":
-			list = append(list, style.Transform{SkewY: v0})
+			list = append(list, ui.Transform{SkewY: v0})
 		case "perspective":
-			list = append(list, style.Transform{Perspective: v0})
+			list = append(list, ui.Transform{Perspective: v0})
 		}
 	}
 	if len(list) > 0 {
-		*attrs = append(*attrs, ui.Transforms(list))
+		st.Transforms = list
 	}
 }
 
-func applySingleProp(r *engine.Realm, attrs *[]style.Attr, name string, v engine.Value) error {
-	if lp, ok := lengthProps[name]; ok {
-		if n, isPct, valid := parseCSSLength(r, v); valid {
-			if isPct {
-				*attrs = append(*attrs, lp.fn(style.Percent(n)))
-			} else if lp.offset {
-				*attrs = append(*attrs, lp.fn(style.Offset(n)))
-			} else {
-				*attrs = append(*attrs, lp.fn(style.Px(n)))
+func parseEdgeNums(r *engine.Realm, v engine.Value) []float32 {
+	if v.IsString() {
+		fields := strings.Fields(v.AsString().GoString())
+		var nums []float32
+		for _, f := range fields {
+			if p, err := strconv.ParseFloat(strings.TrimSuffix(f, "px"), 64); err == nil && !math.IsNaN(p) {
+				nums = append(nums, float32(p))
 			}
 		}
-		return nil
+		return nums
 	}
-	if fn, ok := floatProps[name]; ok {
-		if n, ok := parseCSSPx(r, v); ok {
-			*attrs = append(*attrs, fn(n))
-		}
-		return nil
+	if nums, err := jsFloat32Slice(r, v); err == nil && len(nums) > 0 {
+		return nums
 	}
-	if attr, ok := flagProps[name]; ok {
+	if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
+		return []float32{float32(n)}
+	}
+	return nil
+}
+
+func parseUILength(r *engine.Realm, v engine.Value) (ui.Length, bool) {
+	n, isPct, valid := parseCSSLength(r, v)
+	if !valid {
+		return ui.Length{}, false
+	}
+	if isPct {
+		return ui.Pct(n), true
+	}
+	return ui.Px(n), true
+}
+
+func applySingleProp(r *engine.Realm, st *ui.Style, name string, v engine.Value) error {
+	switch name {
+	// Boolean flags
+	case "fill":
 		if v.IsTrue() {
-			*attrs = append(*attrs, attr)
+			st.Width = ui.Fill()
+			st.Height = ui.Fill()
 		}
-		return nil
-	}
-	if fn, ok := colorProps[name]; ok {
+	case "fillWidth":
+		if v.IsTrue() {
+			st.Width = ui.Fill()
+		}
+	case "fillHeight":
+		if v.IsTrue() {
+			st.Height = ui.Fill()
+		}
+	case "absolute":
+		if v.IsTrue() {
+			st.Absolute = true
+		}
+	case "clip":
+		if v.IsTrue() {
+			st.Clip = true
+		}
+	case "bold":
+		if v.IsTrue() {
+			st.FontWeight = 700
+		}
+	case "italic":
+		if v.IsTrue() {
+			st.Italic = true
+			st.ItalicSet = true
+		}
+	case "backfaceHidden":
+		if v.IsTrue() {
+			st.BackfaceHidden = true
+		}
+
+	// Lengths
+	case "width", "w":
+		if l, ok := parseUILength(r, v); ok {
+			st.Width = l
+		}
+	case "height", "h":
+		if l, ok := parseUILength(r, v); ok {
+			st.Height = l
+		}
+	case "minWidth":
+		if l, ok := parseUILength(r, v); ok {
+			st.MinWidth = l
+		}
+	case "maxWidth":
+		if l, ok := parseUILength(r, v); ok {
+			st.MaxWidth = l
+		}
+	case "minHeight":
+		if l, ok := parseUILength(r, v); ok {
+			st.MinHeight = l
+		}
+	case "maxHeight":
+		if l, ok := parseUILength(r, v); ok {
+			st.MaxHeight = l
+		}
+	case "top":
+		if l, ok := parseUILength(r, v); ok {
+			st.Top = l
+		}
+	case "right":
+		if l, ok := parseUILength(r, v); ok {
+			st.Right = l
+		}
+	case "bottom":
+		if l, ok := parseUILength(r, v); ok {
+			st.Bottom = l
+		}
+	case "left":
+		if l, ok := parseUILength(r, v); ok {
+			st.Left = l
+		}
+	case "flexBasis":
+		if l, ok := parseUILength(r, v); ok {
+			st.FlexBasis = l
+		}
+
+	// Float / scalar props
+	case "widthPercent":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Width = ui.Pct(n)
+		}
+	case "heightPercent":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Height = ui.Pct(n)
+		}
+	case "grow", "flex", "flexGrow":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.FlexGrow = n
+		}
+	case "flexShrink":
+		if n, ok := parseCSSPx(r, v); ok {
+			if n == 0 {
+				st.NoShrink = true
+			} else {
+				st.FlexShrink = n
+				st.FlexShrinkSet = true
+				st.NoShrink = false
+			}
+		}
+	case "gap":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Gap = n
+		}
+	case "paddingTop":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Padding[0] = n
+		}
+	case "paddingRight":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Padding[1] = n
+		}
+	case "paddingBottom":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Padding[2] = n
+		}
+	case "paddingLeft":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Padding[3] = n
+		}
+	case "marginTop":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Margin[0] = n
+		}
+	case "marginRight":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Margin[1] = n
+		}
+	case "marginBottom":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Margin[2] = n
+		}
+	case "marginLeft":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Margin[3] = n
+		}
+	case "opacity":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Opacity = n
+			st.OpacitySet = true
+		}
+	case "blur":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Blur = n
+		}
+	case "fontSize":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.FontSize = n
+		}
+	case "letterSpacing":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.LetterSpacing = n
+			st.LetterSpacingSet = true
+		}
+	case "lineHeight":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.LineHeight = n
+		}
+	case "translateZ":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.Z = n
+		}
+	case "rotate":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.Rotate = n
+		}
+	case "rotateX":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.RotateX = n
+		}
+	case "rotateY":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.RotateY = n
+		}
+	case "perspective":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.Perspective = n
+		}
+	case "translateX":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.X = n
+		}
+	case "translateY":
+		if n, ok := parseCSSPx(r, v); ok {
+			st.Pose.Y = n
+		}
+
+	// Alignment
+	case "align", "alignItems":
+		if s, err := r.ToString(v); err == nil {
+			if a, ok := parseAlign(s.GoString()); ok {
+				st.Align = a
+			}
+		}
+	case "alignSelf":
+		if s, err := r.ToString(v); err == nil {
+			if a, ok := parseAlign(s.GoString()); ok {
+				st.AlignSelf = a
+			}
+		}
+	case "justify", "justifyContent":
+		if s, err := r.ToString(v); err == nil {
+			if a, ok := parseAlign(s.GoString()); ok {
+				st.Justify = a
+			}
+		}
+	case "textAlign":
+		if s, err := r.ToString(v); err == nil {
+			if a, ok := parseTextAlign(s.GoString()); ok {
+				st.TextAlign = a
+				st.TextAlignSet = true
+			}
+		}
+
+	// Edge shorthand props
+	case "padding", "p":
+		if nums := parseEdgeNums(r, v); len(nums) > 0 {
+			st.SetPadding(nums)
+		}
+	case "margin", "m":
+		if nums := parseEdgeNums(r, v); len(nums) > 0 {
+			st.SetMargin(nums)
+		}
+	case "radius", "borderRadius":
+		if nums := parseEdgeNums(r, v); len(nums) > 0 {
+			st.SetBorderRadius(nums)
+		}
+
+	// Pair props
+	case "translate":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Pose.X, st.Pose.Y = float32(nums[0]), float32(nums[1])
+		}
+	case "translatePercent":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Pose.XPercent, st.Pose.YPercent = float32(nums[0]), float32(nums[1])
+		}
+	case "skew":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Pose.SkewX, st.Pose.SkewY = float32(nums[0]), float32(nums[1])
+		}
+	case "transformOrigin":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Pose.OriginX, st.Pose.OriginXSet = float32(nums[0]), true
+			st.Pose.OriginY, st.Pose.OriginYSet = float32(nums[1]), true
+		}
+
+	// Pair or scalar props
+	case "size":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Width, st.Height = ui.Px(float32(nums[0])), ui.Px(float32(nums[1]))
+		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
+			st.Width, st.Height = ui.Px(float32(n)), ui.Px(float32(n))
+		}
+	case "scale":
+		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
+			st.Pose.ScaleX, st.Pose.ScaleY = float32(nums[0]), float32(nums[1])
+		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
+			st.Pose.ScaleX, st.Pose.ScaleY = float32(n), float32(n)
+		}
+
+	// Colors
+	case "background", "bg", "backgroundColor":
 		if s, err := r.ToString(v); err == nil {
 			c, err := parseColor(s.GoString())
 			if err != nil {
 				return err
 			}
-			*attrs = append(*attrs, fn(c))
+			st.Background = c
 		}
-		return nil
-	}
-	if fn, ok := alignProps[name]; ok {
+	case "color", "textColor":
 		if s, err := r.ToString(v); err == nil {
-			if a, ok := parseAlign(s.GoString()); ok {
-				*attrs = append(*attrs, fn(a))
+			c, err := parseColor(s.GoString())
+			if err != nil {
+				return err
 			}
+			st.TextColor = c
 		}
-		return nil
-	}
-	if fn, ok := edgeProps[name]; ok {
-		if v.IsString() {
-			fields := strings.Fields(v.AsString().GoString())
-			var nums []float32
-			for _, f := range fields {
-				if p, err := strconv.ParseFloat(strings.TrimSuffix(f, "px"), 64); err == nil && !math.IsNaN(p) {
-					nums = append(nums, float32(p))
-				}
-			}
-			if len(nums) > 0 {
-				*attrs = append(*attrs, fn(nums))
-			}
-		} else if nums, err := jsFloat32Slice(r, v); err == nil && len(nums) > 0 {
-			*attrs = append(*attrs, fn(nums))
-		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
-			*attrs = append(*attrs, fn([]float32{float32(n)}))
-		}
-		return nil
-	}
-	if fn, ok := pairProps[name]; ok {
-		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
-			*attrs = append(*attrs, fn(float32(nums[0]), float32(nums[1])))
-		}
-		return nil
-	}
-	if fn, ok := pairOrScalarProps[name]; ok {
-		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 2 {
-			*attrs = append(*attrs, fn(float32(nums[0]), float32(nums[1])))
-		} else if n, err := r.ToNumber(v); err == nil && !math.IsNaN(n) {
-			*attrs = append(*attrs, fn(float32(n), float32(n)))
-		}
-		return nil
-	}
 
-	switch name {
+	// Rich props
 	case "fontWeight":
 		if w, ok := parseFontWeight(r, v); ok {
-			*attrs = append(*attrs, style.FontWeight(style.Weight(w)))
+			st.FontWeight = w
 		}
 	case "fontStyle":
 		if s, err := r.ToString(v); err == nil && strings.EqualFold(strings.TrimSpace(s.GoString()), "italic") {
-			*attrs = append(*attrs, style.Italic(true))
+			st.Italic = true
+			st.ItalicSet = true
 		}
 	case "textDecoration":
 		if s, err := r.ToString(v); err == nil {
 			dec := strings.ToLower(s.GoString())
 			if strings.Contains(dec, "underline") {
-				*attrs = append(*attrs, style.Underline(true))
+				st.Underline = true
+				st.UnderlineSet = true
 			}
 			if strings.Contains(dec, "line-through") {
-				*attrs = append(*attrs, style.Strikethrough(true))
+				st.Strikethrough = true
+				st.StrikethroughSet = true
 			}
 		}
 	case "flexDirection":
 		if s, err := r.ToString(v); err == nil {
 			switch strings.ToLower(strings.TrimSpace(s.GoString())) {
 			case "row":
-				*attrs = append(*attrs, style.Direction(style.Horizontal))
+				st.FlexDirection = ui.FlexRow
 			case "row-reverse":
-				*attrs = append(*attrs, style.Direction(style.Horizontal), style.Reverse(true))
+				st.FlexDirection = ui.FlexRowReverse
 			case "column":
-				*attrs = append(*attrs, style.Direction(style.Vertical))
+				st.FlexDirection = ui.FlexColumn
 			case "column-reverse":
-				*attrs = append(*attrs, style.Direction(style.Vertical), style.Reverse(true))
+				st.FlexDirection = ui.FlexColumnReverse
 			}
 		}
 	case "flexWrap":
 		if s, err := r.ToString(v); err == nil {
 			switch strings.ToLower(strings.TrimSpace(s.GoString())) {
 			case "wrap":
-				*attrs = append(*attrs, style.Wrap(true))
+				st.FlexWrap = ui.WrapNormal
 			case "wrap-reverse":
-				*attrs = append(*attrs, style.WrapReverse(true))
+				st.FlexWrap = ui.WrapReverse
 			}
 		}
 	case "position":
 		if s, err := r.ToString(v); err == nil && strings.EqualFold(strings.TrimSpace(s.GoString()), "absolute") {
-			*attrs = append(*attrs, style.Position(style.Absolute))
+			st.Absolute = true
 		}
 	case "overflow":
 		if s, err := r.ToString(v); err == nil {
 			ov := strings.ToLower(strings.TrimSpace(s.GoString()))
 			if ov == "hidden" || ov == "clip" {
-				*attrs = append(*attrs, style.Overflow(style.Clip))
+				st.Clip = true
 			}
 		}
 	case "transform":
 		if s, err := r.ToString(v); err == nil {
-			applyCSSTransformString(attrs, s.GoString())
+			applyCSSTransformString(st, s.GoString())
 		}
 	case "gradient", "backgroundGradient":
 		if v.IsObject() {
@@ -1081,7 +1235,7 @@ func applySingleProp(r *engine.Realm, attrs *[]style.Attr, name string, v engine
 			if err != nil {
 				return err
 			}
-			*attrs = append(*attrs, ui.GradientFill(g))
+			st.Gradient = &g
 		}
 	case "border":
 		if v.IsString() {
@@ -1091,13 +1245,14 @@ func applySingleProp(r *engine.Realm, attrs *[]style.Attr, name string, v engine
 				if f, err := strconv.ParseFloat(strings.TrimSuffix(fields[0], "px"), 64); err == nil {
 					w = float32(f)
 				}
-				var col style.Color
+				var col hk.Color
 				if len(fields) >= 3 {
 					col, _ = parseColor(strings.Join(fields[2:], " "))
 				} else if len(fields) == 2 {
 					col, _ = parseColor(fields[1])
 				}
-				*attrs = append(*attrs, style.BorderWidth(w), style.BorderColor(col))
+				st.BorderWidth = w
+				st.BorderColor = col
 			}
 		} else if v.IsObject() {
 			o := v.AsObject()
@@ -1106,7 +1261,8 @@ func applySingleProp(r *engine.Realm, attrs *[]style.Attr, name string, v engine
 			if err != nil {
 				return err
 			}
-			*attrs = append(*attrs, style.BorderWidth(float32(w)), style.BorderColor(c))
+			st.BorderWidth = float32(w)
+			st.BorderColor = c
 		}
 	case "shadow":
 		if v.IsObject() {
@@ -1115,51 +1271,52 @@ func applySingleProp(r *engine.Realm, attrs *[]style.Attr, name string, v engine
 			if err != nil {
 				return err
 			}
-			*attrs = append(*attrs, style.Shadow(style.BoxShadow{
-				X: float32(propFloatOr(r, o, "x", 0)), Y: float32(propFloatOr(r, o, "y", 0)),
-				Blur: float32(propFloatOr(r, o, "blur", 0)), Spread: float32(propFloatOr(r, o, "spread", 0)),
-				Color: c,
-			}))
+			st.Shadow = &ui.Shadow{
+				X:      float32(propFloatOr(r, o, "x", 0)),
+				Y:      float32(propFloatOr(r, o, "y", 0)),
+				Blur:   float32(propFloatOr(r, o, "blur", 0)),
+				Spread: float32(propFloatOr(r, o, "spread", 0)),
+				Color:  c,
+				Inset:  propBoolOr(r, o, "inset", false),
+			}
 		}
 	case "font", "fontFamily":
 		if s, err := r.ToString(v); err == nil {
-			*attrs = append(*attrs, style.Font(s.GoString()))
+			st.FontFamily = s.GoString()
 		}
 	case "textStroke":
 		if v.IsObject() {
 			o := v.AsObject()
 			if col, err := parseColor(propStrOr(r, o, "color", "")); err == nil {
-				*attrs = append(*attrs, ui.TextStroke(float32(propFloatOr(r, o, "width", 0)), col))
+				st.TextStroke = &hk.TextStrokeSpec{
+					Width: float32(propFloatOr(r, o, "width", 0)),
+					Color: col,
+				}
 			}
 		}
 	case "textShadow":
 		if v.IsObject() {
 			o := v.AsObject()
 			if col, err := parseColor(propStrOr(r, o, "color", "")); err == nil {
-				*attrs = append(*attrs, ui.TextShadow(
-					float32(propFloatOr(r, o, "x", 0)), float32(propFloatOr(r, o, "y", 0)),
-					float32(propFloatOr(r, o, "blur", 0)), col,
-				))
+				st.TextShadow = &hk.TextShadowSpec{
+					X:     float32(propFloatOr(r, o, "x", 0)),
+					Y:     float32(propFloatOr(r, o, "y", 0)),
+					Blur:  float32(propFloatOr(r, o, "blur", 0)),
+					Color: col,
+				}
 			}
 		}
 	case "zIndex":
 		if n, err := r.ToNumber(v); err == nil {
-			*attrs = append(*attrs, style.ZIndex(scaleUserZIndex(int(math.Round(n)), 0)))
-		}
-	case "translateX":
-		if n, ok := parseCSSPx(r, v); ok {
-			*attrs = append(*attrs, style.X(n))
-		}
-	case "translateY":
-		if n, ok := parseCSSPx(r, v); ok {
-			*attrs = append(*attrs, style.Y(n))
+			st.ZIndex = scaleUserZIndex(int(math.Round(n)), 0)
+			st.ZIndexSet = true
 		}
 	}
 	return nil
 }
 
-func parseLinearGradient(r *engine.Realm, o *engine.Object) (ui.LinearGradient, error) {
-	var g ui.LinearGradient
+func parseLinearGradient(r *engine.Realm, o *engine.Object) (hk.LinearGradient, error) {
+	var g hk.LinearGradient
 	if s, ok := propString(r, o, keyFrom); ok {
 		c, err := parseColor(s)
 		if err != nil {

@@ -80,10 +80,10 @@ var compileCanvasScript = sync.OnceValues(func() (*moejs.Script, error) {
 	if err != nil {
 		return nil, fmt.Errorf("anonmotion: canvas runtime: %w", err)
 	}
-	return moejs.CompileScript("anonmotion/canvas", code)
+	return moejs.CompileScript("@anonmotion/canvas", code)
 })
 
-// ensureCanvas2DRuntime lazily runs "anonmotion/canvas" as a compiled classic
+// ensureCanvas2DRuntime lazily runs "@anonmotion/canvas" as a compiled classic
 // script inside a worker VM when <Canvas mode="2d"> is used without importing it.
 func ensureCanvas2DRuntime(rt *moejs.Runtime) error {
 	script, err := compileCanvasScript()
@@ -364,7 +364,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 			return m, err
 		}
 		if !isRelativeSpec(specifier) {
-			return nil, fmt.Errorf("anonmotion: unsupported bare module specifier %q (use an AnonMotion stdlib module like %q, %q, %q, or a relative path)", specifier, "@anonmotion/core", "@anonmotion/effects", "@anonmotion/shader")
+			return nil, fmt.Errorf("anonmotion: unsupported bare module specifier %q (use an AnonMotion stdlib module like %q, %q, %q, or a relative path)", specifier, "anonmotion", "@anonmotion/effects", "@anonmotion/shader")
 		}
 		baseDir := rootDir
 		if referrer != nil && referrer.Name() != "" && !stdlib.IsStdlibModule(referrer.Name()) {
@@ -397,7 +397,7 @@ func LoadModuleFileForComposition(entryPath, compositionID string) (*LoadedBundl
 				return m, err
 			}
 			if !isRelativeSpec(specifier) {
-				return nil, fmt.Errorf("anonmotion: unsupported bare module specifier %q (use an AnonMotion stdlib module like %q, %q, %q, or a relative path)", specifier, "@anonmotion/core", "@anonmotion/effects", "@anonmotion/shader")
+				return nil, fmt.Errorf("anonmotion: unsupported bare module specifier %q (use an AnonMotion stdlib module like %q, %q, %q, or a relative path)", specifier, "anonmotion", "@anonmotion/effects", "@anonmotion/shader")
 			}
 			baseDir := bundle.RootDir
 			if referrer != nil && referrer.Name() != "" && !stdlib.IsStdlibModule(referrer.Name()) {
@@ -507,7 +507,8 @@ func tryPruneProjectEntry(absEntry, compositionID string) (string, bool) {
 var reStatefulUI = regexp.MustCompile(`\b(?:transition|contentTransition|pose|motion)\s*:`)
 
 func moduleMayNeedPrecomp(jsCode string) bool {
-	return strings.Contains(jsCode, "Canvas") || strings.Contains(jsCode, "PixelCanvas") || strings.Contains(jsCode, "Video")
+	return strings.Contains(jsCode, "Canvas") || strings.Contains(jsCode, "PixelCanvas") ||
+		strings.Contains(jsCode, "Video") || strings.Contains(jsCode, "ThreeCanvas")
 }
 
 func moduleUsesStatefulUI(jsCode string) bool {
@@ -532,10 +533,10 @@ func transformToJS(filename, source string) (code string, isJSON bool, err error
 var (
 	reImportFromClause = regexp.MustCompile(`(?m)^(?:import|export)\s+([\s\S]*?)\s+from\s+["']([^"']+)["']`)
 	reBareImport       = regexp.MustCompile(`(?m)^import\s+["']([^"']+)["']`)
-	reAudioIdent       = regexp.MustCompile(`\b(?:audio|Audio|Video)\b`)
+	reAudioIdent       = regexp.MustCompile(`\b(?:audio|Audio|Video|OffthreadVideo)\b`)
 	reExportDecl       = regexp.MustCompile(`(?m)^export\s+(?:default\s+)?(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)`)
 	reExportList       = regexp.MustCompile(`(?m)^export\s*\{([^}]+)\}\s*;?\s*$`)
-	audioStdlibMods    = []string{"anonmotion", "@anonmotion/core", "anonmotion/core", "@anonmotion/ui", "anonmotion/ui"}
+	audioStdlibMods    = []string{"anonmotion"}
 )
 
 func extractImportSpecifiers(jsCode string) []string {

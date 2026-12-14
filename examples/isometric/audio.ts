@@ -1,5 +1,5 @@
 // 03-isometric (ISOPOLIS) soundtrack — faithful port of audio.py in D major, 120 bpm, drop = 6.00 s.
-import type { AssetsLoader, TrackBuilder } from "@anonmotion/core";
+import type { AssetsLoader, TrackBuilder } from "anonmotion";
 import { hz, midi } from "../shared/audio";
 import cues from "./cues.json";
 import { rng } from "./anim";

@@ -1,7 +1,5 @@
-import { Composition, Layer, useFrame } from "@anonmotion/core";
-import { Column, Row, Box, Text, Canvas } from "@anonmotion/ui";
-import { interpolate, spring } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+import { AbsoluteFill, Box, Column, Composition, Easing, Row, Text, interpolate, spring, useFrame } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { glow, vignette } from "@anonmotion/effects";
 
 function BenchmarkScene(props: { width: number; height: number; frames: number; fps: number }) {
@@ -13,7 +11,7 @@ function BenchmarkScene(props: { width: number; height: number; frames: number; 
   });
 
   return (
-    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+    <AbsoluteFill effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
       <Canvas
         fill
         mode="2d"
@@ -57,7 +55,7 @@ function BenchmarkScene(props: { width: number; height: number; frames: number; 
           </Box>
         </Row>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

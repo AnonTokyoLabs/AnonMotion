@@ -15,7 +15,7 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 type pixelWant struct {

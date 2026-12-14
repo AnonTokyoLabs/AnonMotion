@@ -29,12 +29,7 @@ const WHITE = (a: number) => `rgba(255,255,255,${clamp(a, 0, 1).toFixed(4)})`;
 function rr(g: any, x: number, y: number, w: number, h: number, r: number) {
   const rad = Math.min(r, w / 2, h / 2);
   g.beginPath();
-  g.moveTo(x + rad, y);
-  g.arcTo(x + w, y, x + w, y + h, rad);
-  g.arcTo(x + w, y + h, x, y + h, rad);
-  g.arcTo(x, y + h, x, y, rad);
-  g.arcTo(x, y, x + w, y, rad);
-  g.closePath();
+  g.roundRect(x, y, w, h, rad);
 }
 
 function setFont(g: any, weight: number, size: number) {

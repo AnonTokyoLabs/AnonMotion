@@ -8,15 +8,15 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // buildCanvasElement creates a Box and invokes draw(ctx) during the build pass
 // to record pure-Go draw commands, which are replayed draw-only on GPU Painter.
-func (vm *workerVM) buildCanvasElement(r *engine.Realm, propsObj *engine.Object, wrapped bool) (ui.Element, error) {
+func (vm *workerVM) buildCanvasElement(r *engine.Realm, propsObj *engine.Object, wrapped bool) (*ui.Element, error) {
 	el := ui.Box()
 	if vm.audioOnly || vm.skipCanvas || propsObj == nil {
 		return el, nil
@@ -44,19 +44,19 @@ func (vm *workerVM) buildCanvasElement(r *engine.Realm, propsObj *engine.Object,
 		if op, ok := propFloat(r, propsObj, engine.InternKey("opacity")); ok && op > 0 && op < 0.999 {
 			slot := vm.offscreenSlot
 			vm.offscreenSlot++
-			el.Draw(func(p *ui.Painter, box ui.Rect) {
+			el.Draw = func(p *hk.Painter, box hk.Rect) {
 				cv := vm.acquireOffscreenCanvas(slot, max(1, int(math.Round(float64(box.W)))), max(1, int(math.Round(float64(box.H)))))
-				cv.Draw(p, func(cp *ui.Painter) {
-					amcanvas.Replay(cp, ui.Rect{W: box.W, H: box.H}, recorded, strokeCache)
+				cv.Draw(p, func(cp *hk.Painter) {
+					amcanvas.Replay(cp, hk.Rect{W: box.W, H: box.H}, recorded, strokeCache)
 				})
-				p.Image(cv.Bitmap(), box, ui.FillBox)
-			})
+				p.Image(cv.Bitmap(), box, hk.FillBox)
+			}
 			return el, nil
 		}
 	}
-	el.Draw(func(p *ui.Painter, box ui.Rect) {
+	el.Draw = func(p *hk.Painter, box hk.Rect) {
 		amcanvas.Replay(p, box, recorded, strokeCache)
-	})
+	}
 	return el, nil
 }
 
@@ -69,15 +69,15 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 	fn := func(h func(*engine.Realm, []engine.Value) error) any {
 		return guardedVoid(&alive, "Canvas draw context used after draw() callback returned", h)
 	}
-	pushXf := func(t ui.Matrix, ox, oy float32) {
+	pushXf := func(t hk.Matrix, ox, oy float32) {
 		cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdPushTransform, Transform: t, OX: ox, OY: oy})
 		if top := xfStack.Top(); top != nil {
 			*top++
 		}
 	}
-	circleRect := func(r *engine.Realm, args []engine.Value) (ui.Rect, float32) {
+	circleRect := func(r *engine.Realm, args []engine.Value) (hk.Rect, float32) {
 		cx, cy, rad := argF32(r, args, 0, 0), argF32(r, args, 1, 0), argF32(r, args, 2, 0)
-		return ui.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, rad
+		return hk.Rect{X: cx - rad, Y: cy - rad, W: rad * 2, H: rad * 2}, rad
 	}
 	fillGrad := func(kind amcanvas.CmdKind) any {
 		return fn(func(r *engine.Realm, args []engine.Value) error {
@@ -103,7 +103,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 		"clear": fn(func(r *engine.Realm, args []engine.Value) error {
 			col, err := argColor(r, args, 0)
 			if err == nil {
-				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: ui.Rect{W: -1, H: -1}, Color: col})
+				cmds = append(cmds, amcanvas.DrawCmd{Kind: amcanvas.CmdFillRect, Rect: hk.Rect{W: -1, H: -1}, Color: col})
 			}
 			return err
 		}),
@@ -264,7 +264,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 			cmd := amcanvas.DrawCmd{
 				Kind: amcanvas.CmdText, Text: argStr(r, args, 0, ""),
 				X0: argF32(r, args, 1, 0), Y0: argF32(r, args, 2, 0),
-				FontSize: 20, Color: s.RGB(255, 255, 255), Align: s.Start,
+				FontSize: 20, Color: hk.RGB(255, 255, 255), Align: hk.AlignStart,
 			}
 			if a3 := moejs.Arg(args, 3); a3.IsObject() {
 				if raw, err := vm.rt.ToGo(a3); err == nil {
@@ -286,7 +286,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 							}
 						}
 						if al, ok := asString(m["align"]); ok {
-							if a, ok := parseAlign(al); ok {
+							if a, ok := parseTextAlign(al); ok {
 								cmd.Align = a
 							}
 						}
@@ -318,7 +318,7 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 			if !ok {
 				return fmt.Errorf("ctx.image: unknown image handle %d", id)
 			}
-			fit := ui.Cover
+			fit := hk.Cover
 			if a5 := moejs.Arg(args, 5); a5.IsString() {
 				fit = parseImageFit(a5.AsString().GoString())
 			}
@@ -343,20 +343,20 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 			return nil
 		}),
 		"translate": fn(func(r *engine.Realm, args []engine.Value) error {
-			pushXf(ui.Translation(argF32(r, args, 0, 0), argF32(r, args, 1, 0)), 0, 0)
+			pushXf(hk.Translation(argF32(r, args, 0, 0), argF32(r, args, 1, 0)), 0, 0)
 			return nil
 		}),
 		"rotate": fn(func(r *engine.Realm, args []engine.Value) error {
-			pushXf(ui.Rotation(argF32(r, args, 0, 0)), argF32(r, args, 1, 0), argF32(r, args, 2, 0))
+			pushXf(hk.Rotation(argF32(r, args, 0, 0)), argF32(r, args, 1, 0), argF32(r, args, 2, 0))
 			return nil
 		}),
 		"scale": fn(func(r *engine.Realm, args []engine.Value) error {
 			sx := argF32(r, args, 0, 1)
-			pushXf(ui.Scaling(sx, argF32(r, args, 1, sx)), argF32(r, args, 2, 0), argF32(r, args, 3, 0))
+			pushXf(hk.Scaling(sx, argF32(r, args, 1, sx)), argF32(r, args, 2, 0), argF32(r, args, 3, 0))
 			return nil
 		}),
 		"skew": fn(func(r *engine.Realm, args []engine.Value) error {
-			pushXf(ui.Skewing(argF32(r, args, 0, 0), argF32(r, args, 1, 0)), 0, 0)
+			pushXf(hk.Skewing(argF32(r, args, 0, 0), argF32(r, args, 1, 0)), 0, 0)
 			return nil
 		}),
 		"clipRect": fn(func(r *engine.Realm, args []engine.Value) error {
@@ -378,8 +378,8 @@ func (vm *workerVM) recordCanvasCommands(drawFn engine.Value) ([]amcanvas.DrawCm
 	return cmds, nil
 }
 
-func (vm *workerVM) parsePathArg(r *engine.Realm, pathArg, optsArg engine.Value) (*ui.Path, error) {
-	var p *ui.Path
+func (vm *workerVM) parsePathArg(r *engine.Realm, pathArg, optsArg engine.Value) (*hk.Path, error) {
+	var p *hk.Path
 	if pathArg.IsString() {
 		d := pathArg.AsString().GoString()
 		if d == "" {
@@ -402,6 +402,7 @@ func (vm *workerVM) parsePathArg(r *engine.Realm, pathArg, optsArg engine.Value)
 	if optsArg.IsObject() {
 		if raw, err := vm.rt.ToGo(optsArg); err == nil {
 			if m, ok := raw.(map[string]any); ok {
+				p = p.Clone()
 				if closed, ok := m["close"].(bool); ok && closed {
 					p = p.Trim(0, 1)
 					p.Close()
@@ -418,21 +419,21 @@ func (vm *workerVM) parsePathArg(r *engine.Realm, pathArg, optsArg engine.Value)
 				if capStr, ok := asString(m["cap"]); ok {
 					switch strings.ToLower(capStr) {
 					case "butt":
-						p.Cap(ui.ButtCap)
+						p.Cap(hk.ButtCap)
 					case "square":
-						p.Cap(ui.SquareCap)
+						p.Cap(hk.SquareCap)
 					default:
-						p.Cap(ui.RoundCap)
+						p.Cap(hk.RoundCap)
 					}
 				}
 				if joinStr, ok := asString(m["join"]); ok {
 					switch strings.ToLower(joinStr) {
 					case "miter":
-						p.Join(ui.MiterJoin)
+						p.Join(hk.MiterJoin)
 					case "bevel":
-						p.Join(ui.BevelJoin)
+						p.Join(hk.BevelJoin)
 					default:
-						p.Join(ui.RoundJoin)
+						p.Join(hk.RoundJoin)
 					}
 				}
 				if dashArr, ok := m["dash"].([]any); ok && len(dashArr) > 0 {
@@ -445,7 +446,7 @@ func (vm *workerVM) parsePathArg(r *engine.Realm, pathArg, optsArg engine.Value)
 					p.Dash(float32(off), lens...)
 				}
 				if fr, ok := asString(m["fillRule"]); ok && strings.EqualFold(fr, "evenodd") {
-					p.FillRule(ui.EvenOdd)
+					p.FillRule(hk.EvenOdd)
 				}
 			}
 		}
@@ -478,7 +479,7 @@ func jsPointSlice(r *engine.Realm, v engine.Value) ([][2]float32, error) {
 	return pts, nil
 }
 
-func decodeGradBase(vm *workerVM, v engine.Value, label string) (map[string]any, []ui.GradientStop, bool, error) {
+func decodeGradBase(vm *workerVM, v engine.Value, label string) (map[string]any, []hk.GradientStop, bool, error) {
 	raw, err := vm.rt.ToGo(v)
 	if err != nil {
 		return nil, nil, false, err
@@ -487,7 +488,7 @@ func decodeGradBase(vm *workerVM, v engine.Value, label string) (map[string]any,
 	if !ok {
 		return nil, nil, false, fmt.Errorf("expected %s object", label)
 	}
-	var stops []ui.GradientStop
+	var stops []hk.GradientStop
 	if st, ok := m["stops"]; ok {
 		if stops, err = parseGradientStopsAlpha(st, 1, true); err != nil {
 			return nil, nil, false, err
@@ -497,7 +498,7 @@ func decodeGradBase(vm *workerVM, v engine.Value, label string) (map[string]any,
 	return m, stops, oklab, nil
 }
 
-func parseFromToColors(m map[string]any) (from, to s.Color, err error) {
+func parseFromToColors(m map[string]any) (from, to hk.Color, err error) {
 	if cs, ok := asString(m["from"]); ok && cs != "" {
 		if from, err = parseColor(cs); err != nil {
 			return
@@ -509,44 +510,44 @@ func parseFromToColors(m map[string]any) (from, to s.Color, err error) {
 	return
 }
 
-func parseFullLinearGradient(vm *workerVM, v engine.Value) (ui.LinearGradient, error) {
+func parseFullLinearGradient(vm *workerVM, v engine.Value) (hk.LinearGradient, error) {
 	m, stops, oklab, err := decodeGradBase(vm, v, "gradient")
 	if err != nil {
-		return ui.LinearGradient{}, err
+		return hk.LinearGradient{}, err
 	}
 	from, to, err := parseFromToColors(m)
 	if err != nil {
-		return ui.LinearGradient{}, err
+		return hk.LinearGradient{}, err
 	}
 	ang, _ := asFloat(m["angle"])
-	return ui.LinearGradient{From: from, To: to, Angle: float32(ang), Oklab: oklab, Stops: stops}, nil
+	return hk.LinearGradient{From: from, To: to, Angle: float32(ang), Oklab: oklab, Stops: stops}, nil
 }
 
-func parseRadialGradient(vm *workerVM, v engine.Value) (ui.RadialGradient, error) {
+func parseRadialGradient(vm *workerVM, v engine.Value) (hk.RadialGradient, error) {
 	m, stops, oklab, err := decodeGradBase(vm, v, "radial gradient")
 	if err != nil {
-		return ui.RadialGradient{}, err
+		return hk.RadialGradient{}, err
 	}
 	if len(stops) == 0 {
 		c0, c1, err := parseFromToColors(m)
 		if err != nil {
-			return ui.RadialGradient{}, err
+			return hk.RadialGradient{}, err
 		}
-		stops = []ui.GradientStop{{Color: c0, At: 0}, {Color: c1, At: 1}}
+		stops = []hk.GradientStop{{Color: c0, At: 0}, {Color: c1, At: 1}}
 	}
 	cx, _ := asFloat(m["centerX"])
 	cy, _ := asFloat(m["centerY"])
 	rad, _ := asFloat(m["radius"])
-	return ui.RadialGradient{Center: ui.Point{X: float32(cx), Y: float32(cy)}, Radius: float32(rad), Oklab: oklab, Stops: stops}, nil
+	return hk.RadialGradient{Center: hk.Point{X: float32(cx), Y: float32(cy)}, Radius: float32(rad), Oklab: oklab, Stops: stops}, nil
 }
 
-func parseConicGradient(vm *workerVM, v engine.Value) (ui.ConicGradient, error) {
+func parseConicGradient(vm *workerVM, v engine.Value) (hk.ConicGradient, error) {
 	m, stops, oklab, err := decodeGradBase(vm, v, "conic gradient")
 	if err != nil {
-		return ui.ConicGradient{}, err
+		return hk.ConicGradient{}, err
 	}
 	ang, _ := asFloat(m["angle"])
 	cx, _ := asFloat(m["centerX"])
 	cy, _ := asFloat(m["centerY"])
-	return ui.ConicGradient{Center: ui.Point{X: float32(cx), Y: float32(cy)}, Angle: float32(ang), Oklab: oklab, Stops: stops}, nil
+	return hk.ConicGradient{Center: hk.Point{X: float32(cx), Y: float32(cy)}, Angle: float32(ang), Oklab: oklab, Stops: stops}, nil
 }

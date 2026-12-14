@@ -5,8 +5,7 @@ import (
 	"math"
 	"testing"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // addTriangleAxisAligned emits a triangle strictly in the axis-aligned (cos=1, sin=0)
@@ -33,7 +32,7 @@ func (b *TriBatch) addTriangleAxisAligned(p0, p1, p2 [2]float32, ext0, ext1, ext
 	col := style.rgba
 	opaque := style.opaque
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		nx0, ny0, c0,
 		nx1, ny1, c1,
@@ -48,7 +47,7 @@ func (b *TriBatch) addTriangleAxisAligned(p0, p1, p2 [2]float32, ext0, ext1, ext
 	b.runs = append(b.runs, triRun{cos: 1, sin: 0, start: idx, count: 1})
 }
 
-func sumQuadArea(quads []ui.Rect) float64 {
+func sumQuadArea(quads []hk.Rect) float64 {
 	var total float64
 	for _, q := range quads {
 		total += float64(q.W) * float64(q.H)
@@ -56,15 +55,23 @@ func sumQuadArea(quads []ui.Rect) float64 {
 	return total
 }
 
-func renderDraw(w, h int, scale float32, fn func(p *ui.Painter)) *image.RGBA {
-	tt := ui.NewTester(func() {
-		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(10, 12, 24))).Draw(func(p *ui.Painter, _ ui.Rect) {
+func renderDraw(w, h int, scale float32, fn func(p *hk.Painter)) *image.RGBA {
+	pw := max(int(math.Ceil(float64(float32(w)*scale))), 1)
+	ph := max(int(math.Ceil(float64(float32(h)*scale))), 1)
+	img, err := hk.Still(hk.Composition{
+		Width:      pw,
+		Height:     ph,
+		Scale:      scale,
+		Frames:     1,
+		Background: hk.RGB(10, 12, 24),
+		Draw: func(p *hk.Painter, _ hk.Frame) {
 			fn(p)
-		})
-	}, float32(w), float32(h))
-	tt.SetScale(scale)
-	tt.Frame()
-	return tt.Image()
+		},
+	}, 0, hk.Options{Renderer: hk.CPU})
+	if err != nil {
+		panic(err)
+	}
+	return img
 }
 
 func assertImagesClose(t *testing.T, label string, got, want *image.RGBA, maxChDiff int, maxDiffRatio float64) {
@@ -106,7 +113,7 @@ func TestTriBatchOBBAreaAndRunMerging(t *testing.T) {
 	p1 := [2]float32{1050, 1050}
 	p2 := [2]float32{208, 192}
 	var obb, aabb TriBatch
-	st := makeTriStyle(s.RGBA(255, 255, 255, 0.25))
+	st := makeTriStyle(hk.RGBA(255, 255, 255, 0.25))
 	obb.addTriangle(p0, p1, p2, true, true, true, st)
 	aabb.addTriangleAxisAligned(p0, p1, p2, true, true, true, st)
 
@@ -137,7 +144,7 @@ func TestTriBatchOBBAreaAndRunMerging(t *testing.T) {
 		polys = append(polys, posLine, negLine)
 	}
 	var fenceOBB TriBatch
-	ExpandStrokePolysInto(&fenceOBB, polys, 3.0, 1, 1, 10, s.RGBA(10, 10, 30, 0.45))
+	ExpandStrokePolysInto(&fenceOBB, polys, 3.0, 1, 1, 10, hk.RGBA(10, 10, 30, 0.45))
 	if len(fenceOBB.runs) != 1 {
 		t.Fatalf("expected +45°/-45° fence with round joins to merge into 1 OBB run, got %d runs: %+v",
 			len(fenceOBB.runs), fenceOBB.runs)
@@ -156,8 +163,8 @@ func TestTriBatchOBBPixelEquivalence(t *testing.T) {
 		{{120, 10}, {145, 190}, {128, 10}},    // steep ~82° needle
 	}
 	styles := []triStyle{
-		makeTriStyle(s.RGB(240, 120, 200)),
-		makeTriStyle(s.RGBA(120, 230, 255, 0.55)),
+		makeTriStyle(hk.RGB(240, 120, 200)),
+		makeTriStyle(hk.RGBA(120, 230, 255, 0.55)),
 	}
 	for _, scale := range []float32{1, 2} {
 		var obb, ref TriBatch
@@ -184,10 +191,10 @@ func TestTriBatchOBBPixelEquivalence(t *testing.T) {
 }
 
 func TestTriGradBatchOBBPixelEquivalence(t *testing.T) {
-	stops := []ui.GradientStop{
-		{At: 0, Color: s.RGB(255, 80, 140)},
-		{At: 0.5, Color: s.RGB(120, 220, 255)},
-		{At: 1, Color: s.RGBA(40, 30, 120, 0.6)},
+	stops := []hk.GradientStop{
+		{At: 0, Color: hk.RGB(255, 80, 140)},
+		{At: 0.5, Color: hk.RGB(120, 220, 255)},
+		{At: 1, Color: hk.RGBA(40, 30, 120, 0.6)},
 	}
 	grads := []struct {
 		name string
@@ -230,10 +237,10 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 			cx: 70, cy: 70, r: 52,
 			spec: GradSpec{
 				Mode: GradRadial, X0: 70, Y0: 70, X1: 70, Y1: 70, R0: 0, R1: 52,
-				Stops: []ui.GradientStop{
-					{At: 0, Color: s.RGBA(140, 123, 255, 0.35)},
-					{At: 0.62, Color: s.RGBA(140, 123, 255, 0.35)},
-					{At: 1, Color: s.RGBA(0, 0, 0, 0)},
+				Stops: []hk.GradientStop{
+					{At: 0, Color: hk.RGBA(140, 123, 255, 0.35)},
+					{At: 0.62, Color: hk.RGBA(140, 123, 255, 0.35)},
+					{At: 1, Color: hk.RGBA(0, 0, 0, 0)},
 				},
 			},
 		},
@@ -241,9 +248,9 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 			cx: 130, cy: 95, r: 60,
 			spec: GradSpec{
 				Mode: GradRadial, X0: 130, Y0: 95, X1: 130, Y1: 95, R0: 0, R1: 60,
-				Stops: []ui.GradientStop{
-					{At: 0, Color: s.RGBA(255, 158, 196, 0.65)},
-					{At: 1, Color: s.RGBA(20, 40, 120, 0.1)},
+				Stops: []hk.GradientStop{
+					{At: 0, Color: hk.RGBA(255, 158, 196, 0.65)},
+					{At: 1, Color: hk.RGBA(20, 40, 120, 0.1)},
 				},
 			},
 		},
@@ -251,9 +258,9 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 			cx: 195, cy: 110, r: 45,
 			spec: GradSpec{
 				Mode: GradRadial, X0: 195, Y0: 110, X1: 195, Y1: 110, R0: 12, R1: 45,
-				Stops: []ui.GradientStop{
-					{At: 0, Color: s.RGBA(255, 255, 255, 0.5)},
-					{At: 1, Color: s.RGBA(0, 0, 0, 0)},
+				Stops: []hk.GradientStop{
+					{At: 0, Color: hk.RGBA(255, 255, 255, 0.5)},
+					{At: 1, Color: hk.RGBA(0, 0, 0, 0)},
 				},
 			},
 		},
@@ -261,7 +268,7 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 
 	var cmds []DrawCmd
 	for _, tc := range cases {
-		rect := ui.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
+		rect := hk.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
 		if !TryEmitGPURadialCircle(&cmds, rect, tc.r, tc.spec) {
 			t.Fatalf("expected TryEmitGPURadialCircle to accept concentric circle %+v", tc)
 		}
@@ -272,29 +279,29 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 
 	// Non-concentric or 4-stop gradients must fall back cleanly.
 	var fallback []DrawCmd
-	if TryEmitGPURadialCircle(&fallback, ui.Rect{X: 0, Y: 0, W: 100, H: 100}, 50, GradSpec{
+	if TryEmitGPURadialCircle(&fallback, hk.Rect{X: 0, Y: 0, W: 100, H: 100}, 50, GradSpec{
 		Mode: GradRadial, X0: 40, Y0: 50, X1: 50, Y1: 50, R0: 0, R1: 50,
-		Stops: []ui.GradientStop{{At: 0, Color: s.RGB(255, 0, 0)}, {At: 1, Color: s.RGBA(0, 0, 0, 0)}},
+		Stops: []hk.GradientStop{{At: 0, Color: hk.RGB(255, 0, 0)}, {At: 1, Color: hk.RGBA(0, 0, 0, 0)}},
 	}) {
 		t.Fatalf("expected off-center radial gradient to fall back")
 	}
 
-	got := renderDraw(260, 200, 1, func(p *ui.Painter) {
+	got := renderDraw(260, 200, 1, func(p *hk.Painter) {
 		cmds[0].RadialCircles.Draw(p)
 	})
-	want := renderDraw(260, 200, 1, func(p *ui.Painter) {
+	want := renderDraw(260, 200, 1, func(p *hk.Painter) {
 		for _, tc := range cases {
-			rect := ui.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
+			rect := hk.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
 			stops := tc.spec.Stops
 			if tc.spec.R0 > 0 {
-				remapped := make([]ui.GradientStop, 0, len(stops)+1)
-				remapped = append(remapped, ui.GradientStop{At: 0, Color: stops[0].Color})
+				remapped := make([]hk.GradientStop, 0, len(stops)+1)
+				remapped = append(remapped, hk.GradientStop{At: 0, Color: stops[0].Color})
 				for _, st := range stops {
-					remapped = append(remapped, ui.GradientStop{At: (tc.spec.R0 + st.At*(tc.spec.R1-tc.spec.R0)) / tc.spec.R1, Color: st.Color})
+					remapped = append(remapped, hk.GradientStop{At: (tc.spec.R0 + st.At*(tc.spec.R1-tc.spec.R0)) / tc.spec.R1, Color: st.Color})
 				}
 				stops = remapped
 			}
-			p.FillRadialGradient(rect, ui.RadialGradient{Center: ui.Point{X: 0.5, Y: 0.5}, Radius: tc.spec.R1, Stops: stops}, tc.r)
+			p.FillRadialGradient(rect, hk.RadialGradient{Center: hk.Point{X: 0.5, Y: 0.5}, Radius: tc.spec.R1, Stops: stops}, tc.r)
 		}
 	})
 	assertImagesClose(t, "RadialCircleBatch vs FillRadialGradient", got, want, 2, 0.001)

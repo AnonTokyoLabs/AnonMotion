@@ -3,8 +3,8 @@ package canvas
 import (
 	"math"
 
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 // Inline path opcodes inside the Float32Array command stream shared with stdlib/canvas.ts.
@@ -16,8 +16,8 @@ const (
 	PathZ = 5
 )
 
-func BuildPolygonPath(pts [][2]float32, closed bool) *ui.Path {
-	var p ui.Path
+func BuildPolygonPath(pts [][2]float32, closed bool) *hk.Path {
+	var p hk.Path
 	if len(pts) == 0 {
 		return &p
 	}
@@ -31,8 +31,8 @@ func BuildPolygonPath(pts [][2]float32, closed bool) *ui.Path {
 	return &p
 }
 
-func BuildArcPath(cx, cy, r, startDeg, endDeg float64, sector bool) *ui.Path {
-	var p ui.Path
+func BuildArcPath(cx, cy, r, startDeg, endDeg float64, sector bool) *hk.Path {
+	var p hk.Path
 	diff := endDeg - startDeg
 	steps := max(int(math.Ceil(math.Abs(diff)/5.0)), 4)
 	if sector {
@@ -53,27 +53,8 @@ func BuildArcPath(cx, cy, r, startDeg, endDeg float64, sector bool) *ui.Path {
 	return &p
 }
 
-func AffineMatrixToTransform(a, b, c, d, e, f float64) ui.Matrix {
-	sx := math.Hypot(a, b)
-	if sx < 1e-7 {
-		return ui.Translation(float32(e), float32(f))
-	}
-	theta := math.Atan2(b, a)
-	cosT, sinT := math.Cos(theta), math.Sin(theta)
-	u, sy := c*cosT+d*sinT, -c*sinT+d*cosT
-	t := ui.Scaling(float32(sx), float32(sy))
-	if math.Abs(sy) > 1e-7 {
-		if phiDeg := math.Atan2(u, sy) * 180.0 / math.Pi; math.Abs(phiDeg) > 1e-4 {
-			t = t.Then(ui.Skewing(float32(phiDeg), 0))
-		}
-	}
-	if thetaDeg := theta * 180.0 / math.Pi; math.Abs(thetaDeg) > 1e-4 {
-		t = t.Then(ui.Rotation(float32(thetaDeg)))
-	}
-	if math.Abs(e) > 1e-4 || math.Abs(f) > 1e-4 {
-		t = t.Then(ui.Translation(float32(e), float32(f)))
-	}
-	return t
+func AffineMatrixToTransform(a, b, c, d, e, f float64) hk.Matrix {
+	return geom.FromAffine6(a, b, c, d, e, f)
 }
 
 // flattenPathStream adaptively flattens an inline Canvas 2D path stream into
@@ -127,37 +108,11 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 		}
 	}
 
-	var flatQuad func(x0, y0, x1, y1, x2, y2 float32, depth int)
-	flatQuad = func(x0, y0, x1, y1, x2, y2 float32, depth int) {
-		mx, my := 0.5*(x0+x2)-x1, 0.5*(y0+y2)-y1
-		if depth >= maxDepth || mx*mx+my*my <= flatTolSq {
-			appendPt(x2, y2)
-			return
-		}
-		x01, y01 := 0.5*(x0+x1), 0.5*(y0+y1)
-		x12, y12 := 0.5*(x1+x2), 0.5*(y1+y2)
-		x012, y012 := 0.5*(x01+x12), 0.5*(y01+y12)
-		flatQuad(x0, y0, x01, y01, x012, y012, depth+1)
-		flatQuad(x012, y012, x12, y12, x2, y2, depth+1)
+	flatQuad := func(x0, y0, x1, y1, x2, y2 float32) {
+		geom.FlattenQuad(x0, y0, x1, y1, x2, y2, flatTolSq, maxDepth, appendPt)
 	}
-
-	var flatCubic func(x0, y0, x1, y1, x2, y2, x3, y3 float32, depth int)
-	flatCubic = func(x0, y0, x1, y1, x2, y2, x3, y3 float32, depth int) {
-		dx, dy := x3-x0, y3-y0
-		d2 := float32(math.Abs(float64((x1-x3)*dy - (y1-y3)*dx)))
-		d3 := float32(math.Abs(float64((x2-x3)*dy - (y2-y3)*dx)))
-		if dSum := d2 + d3; depth >= maxDepth || dSum*dSum <= flatTolSq*(dx*dx+dy*dy)*4 {
-			appendPt(x3, y3)
-			return
-		}
-		x01, y01 := 0.5*(x0+x1), 0.5*(y0+y1)
-		x12, y12 := 0.5*(x1+x2), 0.5*(y1+y2)
-		x23, y23 := 0.5*(x2+x3), 0.5*(y2+y3)
-		x012, y012 := 0.5*(x01+x12), 0.5*(y01+y12)
-		x123, y123 := 0.5*(x12+x23), 0.5*(y12+y23)
-		x0123, y0123 := 0.5*(x012+x123), 0.5*(y012+y123)
-		flatCubic(x0, y0, x01, y01, x012, y012, x0123, y0123, depth+1)
-		flatCubic(x0123, y0123, x123, y123, x23, y23, x3, y3, depth+1)
+	flatCubic := func(x0, y0, x1, y1, x2, y2, x3, y3 float32) {
+		geom.FlattenCubic(x0, y0, x1, y1, x2, y2, x3, y3, flatTolSq, maxDepth, appendPt)
 	}
 
 	for i := pc; i < end; {
@@ -198,7 +153,7 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 				startCur(x1, y1)
 			}
 			if hasCur {
-				flatQuad(cx, cy, x1, y1, x2, y2, 0)
+				flatQuad(cx, cy, x1, y1, x2, y2)
 			}
 			cx, cy = x2, y2
 		case PathC:
@@ -213,7 +168,7 @@ func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]floa
 				startCur(x1, y1)
 			}
 			if hasCur {
-				flatCubic(cx, cy, x1, y1, x2, y2, x3, y3, 0)
+				flatCubic(cx, cy, x1, y1, x2, y2, x3, y3)
 			}
 			cx, cy = x3, y3
 		case PathZ:
@@ -331,9 +286,9 @@ func DashPolys(polys [][][2]float32, pattern []float32, offset float32) [][][2]f
 }
 
 // DetectAxisAlignedRect checks if rings consists of a single axis-aligned 4-vertex rectangle.
-func DetectAxisAlignedRect(rings [][][2]float32) (ui.Rect, bool) {
+func DetectAxisAlignedRect(rings [][][2]float32) (hk.Rect, bool) {
 	if len(rings) != 1 || len(rings[0]) != 4 {
-		return ui.Rect{}, false
+		return hk.Rect{}, false
 	}
 	r := rings[0]
 	b := computeRingBBox(r)
@@ -342,63 +297,25 @@ func DetectAxisAlignedRect(rings [][][2]float32) (ui.Rect, bool) {
 		onX := math.Abs(float64(pt[0]-b.minX)) < eps || math.Abs(float64(pt[0]-b.maxX)) < eps
 		onY := math.Abs(float64(pt[1]-b.minY)) < eps || math.Abs(float64(pt[1]-b.maxY)) < eps
 		if !onX || !onY {
-			return ui.Rect{}, false
+			return hk.Rect{}, false
 		}
 	}
 	w, h := b.maxX-b.minX, b.maxY-b.minY
 	if w <= 0 || h <= 0 {
-		return ui.Rect{}, false
+		return hk.Rect{}, false
 	}
-	return ui.Rect{X: b.minX, Y: b.minY, W: w, H: h}, true
+	return hk.Rect{X: b.minX, Y: b.minY, W: w, H: h}, true
 }
 
 func simplifyCollinearInPlace(pts [][2]float32) [][2]float32 {
-	if len(pts) <= 2 {
-		return pts
-	}
-	const tolSq = 0.08 * 0.08
-	w := 1
-	anchor := pts[0]
-	for i := 1; i < len(pts)-1; i++ {
-		next := pts[i+1]
-		dx, dy := next[0]-anchor[0], next[1]-anchor[1]
-		lenSq := dx*dx + dy*dy
-		if lenSq < 1e-6 {
-			continue
-		}
-		if cross := (pts[i][0]-anchor[0])*dy - (pts[i][1]-anchor[1])*dx; cross*cross > tolSq*lenSq {
-			pts[w] = pts[i]
-			w++
-			anchor = pts[i]
-		}
-	}
-	pts[w] = pts[len(pts)-1]
-	return pts[:w+1]
+	return geom.SimplifyCollinearInPlace(pts, 0.08*0.08)
 }
 
 func SimplifyCollinear(pts [][2]float32) [][2]float32 {
-	if len(pts) <= 2 {
-		return pts
-	}
-	const tolSq = 0.08 * 0.08
-	out := append(make([][2]float32, 0, len(pts)), pts[0])
-	anchor := pts[0]
-	for i := 1; i < len(pts)-1; i++ {
-		next := pts[i+1]
-		dx, dy := next[0]-anchor[0], next[1]-anchor[1]
-		lenSq := dx*dx + dy*dy
-		if lenSq < 1e-6 {
-			continue
-		}
-		if cross := (pts[i][0]-anchor[0])*dy - (pts[i][1]-anchor[1])*dx; cross*cross > tolSq*lenSq {
-			out = append(out, pts[i])
-			anchor = pts[i]
-		}
-	}
-	return append(out, pts[len(pts)-1])
+	return geom.SimplifyCollinear(pts, 0.08*0.08)
 }
 
-func EmitGPUStrokePolys(cmds *[]DrawCmd, polys [][][2]float32, lw float32, col s.Color) {
+func EmitGPUStrokePolys(cmds *[]DrawCmd, polys [][][2]float32, lw float32, col hk.Color) {
 	for _, pts := range polys {
 		*cmds = append(*cmds, DrawCmd{Kind: CmdPolyline, Points: pts, Width: lw, Color: col})
 	}

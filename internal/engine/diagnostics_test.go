@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestRunDoctor(t *testing.T) {

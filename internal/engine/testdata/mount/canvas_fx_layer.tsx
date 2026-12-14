@@ -1,8 +1,9 @@
-import { Composition, Layer, Canvas } from "anonmotion";
+import { Composition, AbsoluteFill } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { glow, shine } from "@anonmotion/effects";
 
 const Main = () => (
-  <Layer>
+  <AbsoluteFill>
     <Canvas
       fill
       mode="2d"
@@ -11,7 +12,7 @@ const Main = () => (
         ctx.fillRect(0, 0, 320, 180);
       }}
     />
-    <Layer
+    <AbsoluteFill
       effects={[
         glow({ radius: 14, intensity: 0.7, threshold: 0.5 }),
         shine({ progress: 0.5, width: 0.16, intensity: 0.8, angle: 20 }),
@@ -25,7 +26,7 @@ const Main = () => (
           ctx.fillRect(60, 40, 80, 50);
         }}
       />
-    </Layer>
+    </AbsoluteFill>
     <Canvas
       fill
       mode="2d"
@@ -34,7 +35,7 @@ const Main = () => (
         ctx.fillRect(220, 120, 40, 30);
       }}
     />
-  </Layer>
+  </AbsoluteFill>
 );
 
 export default () => (

@@ -1,5 +1,15 @@
-import { Composition, AbsoluteFill, Box, random, randomFloat, randomInt, randomPick } from "anonmotion";
-import { randomFloat as randomFloatCore, randomInt as randomIntCore, randomPick as randomPickCore } from "@anonmotion/core";
+import {
+  Composition,
+  AbsoluteFill,
+  Box,
+  random,
+  randomFloat,
+  randomInt,
+  randomPick,
+  randomFloat as randomFloatCore,
+  randomInt as randomIntCore,
+  randomPick as randomPickCore,
+} from "anonmotion";
 
 function assertThrows(fn: () => void, label: string) {
   let threw = false;

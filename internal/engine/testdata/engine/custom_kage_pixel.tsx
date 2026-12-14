@@ -1,4 +1,7 @@
-import { Composition, useFrame, ShaderFill, PixelCanvas, Box, rasterizeGlyph } from "anonmotion";
+import { Composition, useFrame, Box } from "anonmotion";
+import { ShaderFill } from "@anonmotion/shader";
+import { PixelCanvas } from "@anonmotion/canvas";
+import { rasterizeGlyph } from "@anonmotion/layout-utils";
 
 const GRADIENT_KAGE = `package main
 var Time float

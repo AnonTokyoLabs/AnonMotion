@@ -1,6 +1,4 @@
-import { Composition, AbsoluteFill, useVideoConfig } from "anonmotion";
-import { useVideoConfig as useVideoConfigCore } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, AbsoluteFill, useVideoConfig, useVideoConfig as useVideoConfigCore, Box } from "anonmotion";
 
 function assertClose(actual: number, expected: number, label: string) {
   if (Math.abs(actual - expected) > 1e-6) {

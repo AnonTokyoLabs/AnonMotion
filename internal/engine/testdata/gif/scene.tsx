@@ -1,6 +1,6 @@
-import { Composition, audio } from "@anonmotion/core";
+import { Composition, audio, AbsoluteFill } from "anonmotion";
 import { Gif } from "@anonmotion/gif";
-import { Layer, Canvas } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 
 const Main = (_props: any, res: any) => {
   if (res.anim.frameCount !== 3) {
@@ -8,7 +8,7 @@ const Main = (_props: any, res: any) => {
   }
   audio(res.sfx, { volume: 0.6 });
   return (
-    <Layer bg="#0f172a">
+    <AbsoluteFill bg="#0f172a">
       <Canvas
         fill
         mode="2d"
@@ -17,7 +17,7 @@ const Main = (_props: any, res: any) => {
         }}
       />
       <Gif src={res.anim} x={8} y={8} width={48} height={48} />
-    </Layer>
+    </AbsoluteFill>
   );
 };
 

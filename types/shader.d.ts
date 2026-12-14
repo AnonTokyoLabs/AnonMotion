@@ -1,4 +1,14 @@
 declare module "@anonmotion/shader" {
+  import type { BaseElementProps, ImageHandle, ShaderHandle } from "anonmotion";
+
+  export interface ShaderFillProps extends BaseElementProps {
+    shader: ShaderHandle | ShaderDescriptor;
+    uniforms?: Record<string, any>;
+    images?: ImageHandle[];
+    backdropBlur?: number;
+  }
+  export function ShaderFill(props: ShaderFillProps): any;
+
   export interface EffectDescriptor {
     readonly __amEffect: true;
     readonly __amShader?: true;
@@ -86,6 +96,103 @@ declare module "@anonmotion/shader" {
     readonly size: Vec2;
   }
 
+  /** 3D texture sampling interface (`ctx.map`, captured `ImageHandle`/`Texture` inside 3D shaders). */
+  export interface Sampler3D extends Sampler {
+    /** Samples in normalized [0, 1] UV coordinates, decoding sRGB -> linear per Texture.colorSpace. */
+    sample(uv: Vec2): Vec4;
+    /** Samples raw unpremultiplied linear channels without sRGB decode (for height/normal/data maps). */
+    sampleRaw(uv: Vec2): Vec4;
+    /** Loads exact texel at pixel coordinates (0..size-1). */
+    at(px: Vec2): Vec4;
+    readonly size: Vec2;
+  }
+
+  /** Context passed to 3D `displace(v)` vertex shaders in `shader.material` / `<ShaderMaterial>`. */
+  export interface Vertex3DContext {
+    readonly localPos: Vec3;
+    readonly worldPos: Vec3;
+    readonly localNormal: Vec3;
+    readonly worldNormal: Vec3;
+    readonly uv: Vec2;
+    readonly instanceIndex: Int;
+    readonly instanceColor: Vec4;
+    readonly instanceEmissive: Vec4;
+  }
+
+  /** Context passed to 3D `surface(ctx)` fragment shaders in `shader.material` / `<ShaderMaterial>`. */
+  export interface Surface3DContext {
+    readonly localPos: Vec3;
+    readonly worldPos: Vec3;
+    readonly localNormal: Vec3;
+    readonly worldNormal: Vec3;
+    readonly worldTangent: Vec3;
+    readonly uv: Vec2;
+    readonly viewDir: Vec3;
+    readonly cameraPos: Vec3;
+    readonly fragCoord: Vec2;
+    readonly frontFacing: Bool;
+    readonly instanceIndex: Int;
+    readonly instanceColor: Vec4;
+    readonly instanceEmissive: Vec4;
+    readonly map: Sampler3D;
+    /** Normalized direction toward the primary directional light (fallback `(0.4, 0.8, 0.5)`). */
+    readonly keyLightDir: Vec3;
+    /** Linear RGB radiance of the primary directional light (already multiplied by intensity). */
+    readonly keyLightColor: Vec3;
+    /** Combined linear ambient + hemisphere light at `ctx.worldNormal`. */
+    readonly ambientColor: Vec3;
+    /** Directional shadow visibility factor [0..1] (lazily evaluated only when accessed). */
+    readonly shadow: Float;
+    /** Evaluates full scene PBR lighting (Dir/Point/Spot + Shadow + Hemisphere/Ambient + HDRI/Room IBL). */
+    pbr(albedo: Vec3, roughness: Float, metalness: Float, normal?: Vec3): Vec3;
+    /** Samples diffuse irradiance from the active scene environment (HDRI / Room / Studio). */
+    envDiffuse(dir: Vec3): Vec3;
+    /** Samples prefiltered specular radiance from the active scene environment. */
+    envSpecular(dir: Vec3, roughness: Float): Vec3;
+  }
+
+  /** Options for `shader.material(...)` (custom 3D GPU material sharing closure-capture semantics with 2D shaders). */
+  export interface Material3DShaderOptions {
+    /** Optional world-space vertex displacement (runs in both Forward and Shadow passes). */
+    displace?: (v: Vertex3DContext) => Vec3;
+    /** Optional surface shading returning straight-alpha Linear HDR `vec4(rgb, alpha)` (>1.0 triggers glow). */
+    surface?: (ctx: Surface3DContext) => Vec4;
+    // Standard material rasterization & fallback PBR fields (usable directly with displace-only shaders too):
+    color?: any;
+    emissive?: any;
+    emissiveIntensity?: number;
+    roughness?: number;
+    metalness?: number;
+    clearcoat?: number;
+    clearcoatRoughness?: number;
+    envMapIntensity?: number;
+    opacity?: number;
+    transparent?: boolean;
+    alphaTest?: number;
+    side?: number;
+    blending?: number;
+    wireframe?: boolean;
+    depthWrite?: boolean;
+    depthTest?: boolean;
+    flatShading?: boolean;
+    toneMapped?: boolean;
+    fog?: boolean;
+    map?: any;
+    normalMap?: any;
+    roughnessMap?: any;
+    metalnessMap?: any;
+    emissiveMap?: any;
+    aoMap?: any;
+    alphaMap?: any;
+  }
+
+  export interface Material3DShaderDescriptor {
+    readonly __amMaterial3D: true;
+    readonly hlslUniforms?: string;
+    readonly hlslDisplace?: string;
+    readonly hlslSurface?: string;
+  }
+
   /** Context passed to `shader`, `shader.color`, and `shader.distort` entry points. */
   export interface ShaderContext {
     readonly size: Vec2;
@@ -112,6 +219,8 @@ declare module "@anonmotion/shader" {
     color(fn: (pos: Vec2, color: Vec4, ctx: ShaderContext) => Vec4, opts?: ShaderEntryOptions): EffectDescriptor;
     layer(fn: (pos: Vec2, layer: Sampler, ctx: ShaderContext) => Vec4, opts?: ShaderEntryOptions): EffectDescriptor;
     distort(fn: (pos: Vec2, ctx: ShaderContext) => Vec2, opts?: ShaderEntryOptions): EffectDescriptor;
+    material(opts: Material3DShaderOptions): Material3DShaderDescriptor;
+    material(surface: (ctx: Surface3DContext) => Vec4, opts?: Omit<Material3DShaderOptions, "surface" | "displace">): Material3DShaderDescriptor;
   };
 
   /** Marks a captured JS value as a compile-time constant (for loop bounds & shader variants). */
@@ -156,7 +265,7 @@ declare module "@anonmotion/shader" {
   type B2 = <T extends NumOrVec>(a: T, b: T | Float) => T;
   type B2Same = <T extends NumOrVec>(a: T, b: T) => T;
   export const sin: U1, cos: U1, tan: U1, asin: U1, acos: U1, atan: U1, exp: U1, exp2: U1, log: U1, log2: U1,
-    sqrt: U1, inversesqrt: U1, abs: U1, sign: U1, floor: U1, ceil: U1, trunc: U1, fract: U1, normalize: U1, dfdx: U1, dfdy: U1, fwidth: U1;
+    sqrt: U1, inversesqrt: U1, abs: U1, sign: U1, floor: U1, ceil: U1, trunc: U1, fract: U1, saturate: U1, normalize: U1, dfdx: U1, dfdy: U1, fwidth: U1;
   export const atan2: B2Same, pow: B2Same, reflect: B2Same;
   export const min: B2, max: B2;
   export function mod<T extends NumOrVec>(x: T, y: T | Float): T;
@@ -171,6 +280,3 @@ declare module "@anonmotion/shader" {
   export function refract<T extends NumOrVec>(i: T, n: T, eta: Float): T;
   export function discard(): void;
 }
-
-declare module "anonmotion/shader" { export * from "@anonmotion/shader"; }
-declare module "anon:shader" { export * from "@anonmotion/shader"; }

@@ -1,9 +1,8 @@
-import { Composition } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
-import * as fx from "@anonmotion/effects";
+import { Composition, Box } from "anonmotion";
 import { blur as subBlur } from "@anonmotion/effects/blur";
-import { pixelate as subPixelate } from "anon:effects/pixelate";
 import { vignette as subVignette } from "@anonmotion/effects/vignette";
+import * as fx from "@anonmotion/effects";
+import { pixelate as subPixelate } from "@anonmotion/effects/pixelate";
 
 const ALL_EFFECTS = [
   // Color (21)

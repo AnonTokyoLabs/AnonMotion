@@ -7,14 +7,13 @@ whose Kage shader is compiled lazily on first use and cached process-wide.
 ## Applying and chaining effects
 
 Pass one effect via `effect={...}` or an ordered array via `effects={[...]}`
-on any element or `<Layer>`:
+on any element or `<AbsoluteFill>`:
 
 ```tsx
-import { Layer } from "@anonmotion/core";
-import { Text } from "@anonmotion/ui";
+import { AbsoluteFill, Text } from "anonmotion";
 import { glow, shine, chromaticAberration, vignette } from "@anonmotion/effects";
 
-<Layer
+<AbsoluteFill
   effects={[
     chromaticAberration({ intensity: 3.0, radial: true }),
     vignette({ amount: 0.35, radius: 0.55, softness: 0.65 }),
@@ -31,7 +30,7 @@ import { glow, shine, chromaticAberration, vignette } from "@anonmotion/effects"
   >
     ANON MOTION
   </Text>
-</Layer>
+</AbsoluteFill>
 ```
 
 - **Execution order**: `effects={[first, second, third]}` applies `first` to

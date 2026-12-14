@@ -1,6 +1,5 @@
-import { Composition } from "@anonmotion/core";
-import { ShaderFill } from "@anonmotion/ui";
-import { shader } from "@anonmotion/shader";
+import { Composition } from "anonmotion";
+import { ShaderFill, shader } from "@anonmotion/shader";
 
 const Main = (_props: any, res: any) => {
   const photo = res.photo;

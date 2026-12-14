@@ -1,7 +1,8 @@
 import { loadImages } from "../shared/assets";
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { noise } from "@anonmotion/effects";
+
 import { W, H, FPS } from "./layout";
 import type { CollageImages } from "./helpers";
 import { renderCollageFrame } from "./scenes";

@@ -60,8 +60,8 @@ func parseDeclBlocks(src string) {
 			continue
 		}
 		modName := rest[:endQuote]
-		// Skip single-line alias re-export lines like:
-		// declare module "anon:core" { export * from "@anonmotion/core"; }
+		// Skip single-line re-export lines like:
+		// declare module "@anonmotion/effects/*" { export * from "@anonmotion/effects"; }
 		if strings.Contains(rest[endQuote:], "}") {
 			continue
 		}
@@ -80,8 +80,8 @@ func parseDeclBlocks(src string) {
 	}
 }
 
-// ResolveCanonical normalizes a canonical name, alias, or short module name
-// (e.g. "effects", "3d", "@anonmotion/ui", "anon:core") into its canonical ID.
+// ResolveCanonical normalizes a canonical name or short module name
+// (e.g. "effects", "three", "layout-utils", "anonmotion") into its canonical ID.
 func ResolveCanonical(specifier string) (string, bool) {
 	s := strings.TrimSpace(specifier)
 	if s == "" {

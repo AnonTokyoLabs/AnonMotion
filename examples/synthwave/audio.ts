@@ -1,4 +1,4 @@
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { midiHz } from "../shared/audio";
 import cues from "./cues.json";
 

@@ -4,7 +4,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func renderStillFixture(t *testing.T, parts ...string) *image.RGBA {

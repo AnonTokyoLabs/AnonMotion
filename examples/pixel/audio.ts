@@ -1,4 +1,4 @@
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { hz as noteHz } from "../shared/audio";
 import cues from "./cues.json";
 

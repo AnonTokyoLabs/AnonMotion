@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestLottieTrailAndLightLeak(t *testing.T) {

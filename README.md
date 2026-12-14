@@ -62,7 +62,7 @@ If you have used a well-known TSX/React programmatic video framework built on No
 - **Tier 4 · 77 Composable GPU Effects**: Chainable `effects={[...]}` across 7 categories — **Color**, **Blur & Shadow**, **Reveal**, **Distort**, **Stylize**, **Generate**, and **Transform** (e.g., `glow`, `shine`, `vignette`, `chromaticAberration`, `glitch`, `halftone`, `filmBurn`, `duotone`, `thermalVision`, `liquidContours`, `rainFall`, `lightning`, `pixelate`, `fisheye`, and more) — lazily compiled and cached process-wide.
 
 ### 2. Three Layers of Motion
-1. **Stateless Frame Math**: `useFrame()`, `interpolate()`, perceptually uniform Oklab `interpolateColor()`, `spring()`, `springIn()`, `stepFrame()` (12fps/8fps cel timing), and per-element `<Trail>` / `<CameraMotionBlur>`.
+1. **Stateless Frame Math**: `useFrame()`, `interpolate()`, perceptually uniform Oklab `interpolateColors()`, `spring()`, `springIn()`, `stepFrame()` (12fps/8fps cel timing), and per-element `<Trail>` / `<CameraMotionBlur>`.
 2. **Declarative Transitions**: Keynote-style character `contentTransition={{ morph: true }}`, rolling numeric counters (`numeric: true`), Magic Move shared-element flights (`transition={{ match, fly: true }}`), and `<TransitionSeries>` (`fade`, `slide`, `wipe`, `flip`, `clockWipe`).
 3. **Imperative Timelines**: `motion={(el) => ...}` with GSAP-like timelines (`afterPreviousMs`, `withPreviousMs`, `atLabel`), `el.keyframes()`, and `el.animateColor(..., { oklab: true })`.
 
@@ -114,16 +114,19 @@ anonmotion render -o out.mp4 my-film/src/index.tsx
 
 ```tsx
 import {
+  AbsoluteFill,
+  Column,
   Composition,
-  useFrame,
-  useAssets,
-  Layer,
+  Easing,
+  Text,
   audio,
+  interpolate,
+  interpolateColors,
+  spring,
+  useAssets,
+  useFrame,
   type SoundHandle,
-} from "@anonmotion/core";
-import { Column, Text } from "@anonmotion/ui";
-import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+} from "anonmotion";
 import { glow, vignette } from "@anonmotion/effects";
 
 function AnonTokyoIntro({ title }: { title: string }) {
@@ -137,13 +140,13 @@ function AnonTokyoIntro({ title }: { title: string }) {
   });
 
   return (
-    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+    <AbsoluteFill effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
       <Column fill align="center" justify="center" gap={16}>
         <Text
           fontSize={88}
           bold
           scale={0.7 + 0.3 * pop}
-          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          color={interpolateColors(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
           effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
         >
           {title}
@@ -152,7 +155,7 @@ function AnonTokyoIntro({ title }: { title: string }) {
           Pure Go · Native GPU · Zero Browser
         </Text>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -208,21 +211,20 @@ All TypeScript standard library modules are embedded directly inside the Go bina
 
 | Module | Purpose |
 |---|---|
-| `@anonmotion/core` | `Composition`, `Folder`, `useFrame`, `useCurrentFrame`, `useVideoConfig`, `useAssets`, `Sequence`, `Series`, `Loop`, `Layer`, `AbsoluteFill`, `Freeze`, `Camera`, `audio`, `Audio`, `random`, `staticFile` |
-| `@anonmotion/ui` | Native UI & drawing primitives (`Column`, `Row`, `Box`, `Text`, `Image`, `Img`, `Video`, `Path`, `Canvas`, `PixelCanvas`, `ShaderFill`, widgets; plus HTML tags `div`, `span`, `p`, `h1`–`h6`, `img`) |
-| `@anonmotion/animation` | `interpolate`, Oklab `interpolateColor(s)`, `spring`, `springIn`, `measureSpring`, `stepFrame`, `makeTransform` |
-| `@anonmotion/easing` | Bezier, cubic, elastic, back, bounce curves & `in`/`out`/`inOut` combinators |
-| `@anonmotion/canvas` | HTML5 Canvas 2D runtime, `Path2D`, `createVirtualCanvas` backed by flat `Float32Array` command buffers |
-| `@anonmotion/shader` | Author GPU shaders in TypeScript (`shader.*`, `"use gpu"`, `comptime`) compiled natively in Go |
-| `@anonmotion/effects` | 77 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform |
+| `anonmotion` | Core Remotion-aligned API: `Composition`, `Still`, `Folder`, `Sequence`, `Series`, `Loop`, `Freeze`, `AbsoluteFill`, `Camera`, `Column`, `Row`, `Box`, `Spacer`, `Text`, `Img`, `Video`, `OffthreadVideo`, `Audio`, `AnimatedImage`, `useCurrentFrame`, `useFrame`, `useVideoConfig`, `useAssets`, `audio`, `random`, `staticFile`, `Easing`, `interpolate`, `interpolateColors`, `spring`, `measureSpring`, `stepFrame`, `makeTransform` (plus typed HTML tags `div`, `span`, `p`, `h1`–`h6`, `img`) |
+| `@anonmotion/canvas` | `<Canvas>`, `<PixelCanvas>`, HTML5 Canvas 2D runtime, `Path2D`, `createVirtualCanvas` backed by flat `Float32Array` command buffers |
+| `@anonmotion/shader` | `<ShaderFill>` and GPU shaders in TypeScript (`shader.*`, `"use gpu"`, `comptime`) compiled natively in Go |
+| `@anonmotion/effects` | 79 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform |
 | `@anonmotion/transitions` | `TransitionSeries`, `linearTiming`, `springTiming`, `fade`, `slide`, `wipe`, `flip`, `clockWipe` |
-| `@anonmotion/shapes` & `@anonmotion/paths` | SVG shape generators (`makeStar`, `makePie`, …) and path measurement/evolution (`getLength`, `evolvePath`, …) |
-| `@anonmotion/noise` & `@anonmotion/layout` | Deterministic seeded Simplex noise (`noise2D/3D/4D`), `measureText`, `fitText`, `rasterizeGlyph` |
+| `@anonmotion/shapes` & `@anonmotion/paths` | `<Path>`, SVG shape generators (`makeStar`, `makePie`, …), and path measurement/evolution (`getLength`, `evolvePath`, …) |
+| `@anonmotion/noise` & `@anonmotion/layout-utils` | Deterministic seeded Simplex noise (`noise2D/3D/4D`), `measureText`, `fitText`, `fillTextBox`, `rasterizeGlyph` |
 | `@anonmotion/player` | Embeddable `<Player>` TSX component for nested composition previews |
-| `@anonmotion/lottie` & `@anonmotion/gif` | Pure-TS Lottie JSON vector player on GPU Canvas 2D and frame-accurate GIF/WebP playback |
+| `@anonmotion/lottie` & `@anonmotion/gif` | Pure-TS Lottie JSON vector player on GPU Canvas 2D and frame-accurate GIF/WebP playback (`<Gif>`) |
 | `@anonmotion/motion-blur` | Per-element `<Trail>` and `<CameraMotionBlur>` |
 | `@anonmotion/media-utils` & `@anonmotion/captions` | Pure-Go FFT `visualizeAudio`, waveforms, SRT/VTT parsing, and word-level karaoke captions |
-| `@anonmotion/fonts` | Local, remote HTTP(S), and cached Google Fonts loaders (`loadFont`, `loadGoogleFont`) |
+| `@anonmotion/fonts` & `@anonmotion/google-fonts` | Local/remote font loader (`loadFont`) and cached Google Fonts loader (`loadGoogleFont`) |
+| `@anonmotion/three` | Hardware GPU 3D & 2.5D engine (`<ThreeCanvas>`, `useThree`, Three.js math & scene graph, PBR, shadows, GLTF/HDRI) |
+| `@anonmotion/particles` | Declarative & simulated particle systems (`<Particles>`, `simulateParticles`) |
 
 ---
 

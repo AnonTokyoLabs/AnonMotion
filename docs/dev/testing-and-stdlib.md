@@ -13,11 +13,11 @@ When adding or changing a public stdlib module or export:
 
 1. **Edit the module source** in `stdlib/<name>.ts` (or `stdlib/effects/*.ts`).
 2. **Register new modules** in `stdlib.Modules` inside `stdlib/embed.go` using
-   `pubMod(name, summary)` so `@anonmotion/<name>`, `anonmotion/<name>`, and
-   `anon:<name>` resolve automatically and appear in `anonmotion stdlib`.
-3. **Sync TypeScript declarations** in [`types/anonmotion.d.ts`](../../types/anonmotion.d.ts)
-   (both the canonical module declaration and any umbrella re-exports in
-   `declare module "anonmotion"`).
+   `pubMod(name, summary)` so `@anonmotion/<name>` resolves cleanly and appears
+   in `anonmotion stdlib`.
+3. **Sync TypeScript declarations** in `types/*.d.ts` (each public module in
+   `stdlib.Modules` must have a matching `declare module "..."` block verified
+   by `types/embed_test.go`).
 4. **Update user documentation** in `docs/` to match the new or changed API.
 5. **Verify with tests**:
    ```sh
@@ -52,7 +52,7 @@ CGO_ENABLED=0 go test -count=1 ./...
 | `engine_test.go` | Composition loading, lifecycle, `calculateMetadata`, `setup`, frame rendering. |
 | `loader_test.go` | ES module linking, JSON imports, multi-composition pruning, error reporting. |
 | `composition_api_test.go` | `<Composition />`, `<Folder>`, pure component exports, `useAssets()`, HTML tags & `style={{ ... }}`, string `src={staticFile(...)}`. |
-| `mount_test.go` | Stacking order, `zIndex`, `<Layer>` / `<Sequence>` overlay rules, `effects` on positioned elements. |
+| `mount_test.go` | Stacking order, `zIndex`, `<AbsoluteFill>` / `<Sequence>` overlay rules, `effects` on positioned elements. |
 | `props_test.go` | Styles, transforms, live `SetProps()` reactivity, `defaultProps` merging. |
 | `motion_test.go` | `motion={(el) => ...}` timelines, keyframes, stale-handle protection. |
 | `canvas2d_test.go` | GPU `<Canvas mode="2d">`, `Path2D`, `createVirtualCanvas`, golden image check. |
@@ -64,7 +64,7 @@ CGO_ENABLED=0 go test -count=1 ./...
 | `media_bridge_test.go` | GIF/WebP decoding, video sync, FFT `visualizeAudio`, waveforms. |
 | `captions_test.go` | SRT/VTT parsing, serialization, and TikTok caption paging. |
 | `encoder_test.go` / `export_formats_test.go` | Hardware encoder argument rewriting, GIF/WebP/WAV/MP3 export paths. |
-| `stdlib_test.go` | Modular `@anonmotion/*` imports and alias resolution. |
+| `stdlib_test.go` | Modular `"anonmotion"` and `@anonmotion/*` stdlib imports. |
 
 ## Golden image and JSON tests (`golden_test.go`)
 

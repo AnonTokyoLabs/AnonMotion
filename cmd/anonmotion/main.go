@@ -22,7 +22,7 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/player"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/studio"
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func main() {
@@ -311,10 +311,10 @@ func runRender(args []string) error {
 	if err != nil {
 		return err
 	}
-	ro := render.Options{
+	ro := hk.Options{
 		Renderer: parseRenderer(*renderer), Codec: parseCodec(*codec),
 		Workers: *workers, From: fromFrame, To: toFrame,
-		Progress: func(p render.Progress) {
+		Progress: func(p hk.Progress) {
 			if p.Done%max(int(spec.FPS/2), 1) == 0 || p.Done == p.Frames {
 				rate := 0.0
 				if p.Elapsed > 0 {
@@ -331,7 +331,7 @@ func runRender(args []string) error {
 		}
 	})
 	if *useFFmpeg || hwencSet {
-		ro.Encoder = render.FFmpeg
+		ro.Encoder = hk.FFmpeg
 	}
 	if err := ensureParentDir(*out); err != nil {
 		return err
@@ -353,7 +353,10 @@ func runRender(args []string) error {
 				return fmt.Sprintf(*out, f)
 			})
 		} else {
-			err = render.Images(context.Background(), comp, *out, ro)
+			if eng.HasStatefulUI() {
+				ro.Workers = 1
+			}
+			err = hk.Images(context.Background(), comp, *out, ro)
 		}
 	} else {
 		err = eng.RenderVideoWithOptions(context.Background(), *out, encoder.Options{
@@ -455,7 +458,7 @@ func runStillTo(w io.Writer, args []string) error {
 	}
 
 	start := time.Now()
-	if err := renderFramesToPNGs(context.Background(), eng, frames, render.Options{
+	if err := renderFramesToPNGs(context.Background(), eng, frames, hk.Options{
 		Renderer: parseRenderer(*renderer),
 		Workers:  *workers,
 	}, func(f int) string { return pathByFrame[f] }); err != nil {
@@ -494,7 +497,7 @@ func renderFramesToPNGs(
 	ctx context.Context,
 	eng *engine.Engine,
 	frames []int,
-	opts render.Options,
+	opts hk.Options,
 	pathFor func(frame int) string,
 ) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -759,7 +762,7 @@ func runInit(args []string) error {
   "outroDuration": 90
 }
 `,
-		"src/audio.ts": `import type { AssetsLoader } from "@anonmotion/core";
+		"src/audio.ts": `import type { AssetsLoader } from "anonmotion";
 import cues from "./cues.json";
 
 export function buildSoundtrack(assets: AssetsLoader) {
@@ -771,10 +774,7 @@ export function buildSoundtrack(assets: AssetsLoader) {
   });
 }
 `,
-		"src/scenes/Intro.tsx": `import { useFrame } from "@anonmotion/core";
-import { Column, Text } from "@anonmotion/ui";
-import { spring, interpolate } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+		"src/scenes/Intro.tsx": `import { Column, Easing, Text, interpolate, spring, useFrame } from "anonmotion";
 import { glow } from "@anonmotion/effects";
 import { theme } from "../theme";
 
@@ -800,9 +800,7 @@ export function Intro({ title }: { title: string }) {
   );
 }
 `,
-		"src/index.tsx": `import { Composition, Layer, audio, useFrame, useAssets, type SoundHandle } from "@anonmotion/core";
-import { Column, Text } from "@anonmotion/ui";
-import { interpolate } from "@anonmotion/animation";
+		"src/index.tsx": `import { AbsoluteFill, Column, Composition, Text, audio, interpolate, useAssets, useFrame, type SoundHandle } from "anonmotion";
 import { TransitionSeries, linearTiming, fade } from "@anonmotion/transitions";
 import { vignette } from "@anonmotion/effects";
 import { theme } from "./theme";
@@ -823,7 +821,7 @@ export function MyFilm(props: { title: string }) {
   const res = useAssets<{ bgm: SoundHandle }>();
   audio(res.bgm, { volume: 0.9 });
   return (
-    <Layer effects={[vignette({ amount: 0.3, radius: 0.55, softness: 0.6 })]}>
+    <AbsoluteFill effects={[vignette({ amount: 0.3, radius: 0.55, softness: 0.6 })]}>
       <TransitionSeries>
         <TransitionSeries.Sequence durationInFrames={cues.introDuration}>
           <Intro title={props.title} />
@@ -836,7 +834,7 @@ export function MyFilm(props: { title: string }) {
           <Outro />
         </TransitionSeries.Sequence>
       </TransitionSeries>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -910,22 +908,22 @@ func parsePropsJSON(raw string) (map[string]any, error) {
 	return m, nil
 }
 
-var rendererMap = map[string]render.Renderer{"gpu": render.GPU, "cpu": render.CPU}
-var codecMap = map[string]render.Codec{
-	"h264": render.H264, "hevc": render.HEVC, "h265": render.HEVC,
-	"prores": render.ProRes, "prores4444": render.ProRes4444, "vp9": render.VP9,
+var rendererMap = map[string]hk.Renderer{"gpu": hk.GPU, "cpu": hk.CPU}
+var codecMap = map[string]hk.Codec{
+	"h264": hk.H264, "hevc": hk.HEVC, "h265": hk.HEVC,
+	"prores": hk.ProRes, "prores4444": hk.ProRes4444, "vp9": hk.VP9,
 }
 
-func parseRenderer(s string) render.Renderer {
+func parseRenderer(s string) hk.Renderer {
 	if r, ok := rendererMap[strings.ToLower(s)]; ok {
 		return r
 	}
-	return render.Auto
+	return hk.Auto
 }
 
-func parseCodec(s string) render.Codec {
+func parseCodec(s string) hk.Codec {
 	if c, ok := codecMap[strings.ToLower(s)]; ok {
 		return c
 	}
-	return render.DefaultCodec
+	return hk.DefaultCodec
 }

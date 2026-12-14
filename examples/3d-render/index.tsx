@@ -1,5 +1,5 @@
-import { Composition, useAssets, useFrame, audio, type SoundHandle } from "@anonmotion/core";
-import { ShaderFill } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, audio, type SoundHandle } from "anonmotion";
+import { ShaderFill } from "@anonmotion/shader";
 import { buildSoft3DAudio } from "./audio";
 import { DURATION_FRAMES, FPS, evalSimFrame } from "./sim";
 import { soft3DShader } from "./shader";

@@ -5,9 +5,8 @@ import (
 	"math"
 	"sync"
 
-	mygostyle "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 //go:embed shaders/radial_circle.kage
@@ -23,11 +22,11 @@ var getGPURadialCircleShader = sync.OnceValue(func() *shader.Shader {
 // (e.g. soft bokeh discs, spotlights, glows) into a single analytic SDF
 // instanced draw call without polygon tessellation or stop-table SSBO reads.
 type RadialCircleBatch struct {
-	Quads []ui.Rect
+	Quads []hk.Rect
 	data  []float32
 }
 
-func (b *RadialCircleBatch) Draw(p *ui.Painter) {
+func (b *RadialCircleBatch) Draw(p *hk.Painter) {
 	if len(b.Quads) == 0 {
 		return
 	}
@@ -42,7 +41,7 @@ func (b *RadialCircleBatch) Draw(p *ui.Painter) {
 	}
 }
 
-func premulSRGB(c mygostyle.Color) [4]float32 {
+func premulSRGB(c hk.Color) [4]float32 {
 	s := c.SRGB()
 	a := float32(s.A) / 255.0
 	return [4]float32{
@@ -53,7 +52,7 @@ func premulSRGB(c mygostyle.Color) [4]float32 {
 	}
 }
 
-func extractRadialRamp(stops []ui.GradientStop) (c0, c1 [4]float32, t0, t1 float32, ok bool) {
+func extractRadialRamp(stops []hk.GradientStop) (c0, c1 [4]float32, t0, t1 float32, ok bool) {
 	switch len(stops) {
 	case 1:
 		c := premulSRGB(stops[0].Color)
@@ -81,7 +80,7 @@ func extractRadialRamp(stops []ui.GradientStop) (c0, c1 [4]float32, t0, t1 float
 // TryEmitGPURadialCircle emits an analytic single-quad SDF radial-gradient circle
 // into a merged CmdRadialCircleBatch when rect+rad is a circle and g is a
 // concentric 2-stop or plateau 3-stop radial gradient.
-func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect ui.Rect, rad float32, g GradSpec) bool {
+func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect hk.Rect, rad float32, g GradSpec) bool {
 	if g.Mode != GradRadial || rect.W <= 0 || rect.H <= 0 || g.R1 <= 0 || g.R0 < 0 || g.R0 >= g.R1 {
 		return false
 	}
@@ -134,7 +133,7 @@ func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect ui.Rect, rad float32, g GradSp
 		dst = &RadialCircleBatch{}
 		*cmds = append(*cmds, DrawCmd{Kind: CmdRadialCircleBatch, RadialCircles: dst})
 	}
-	dst.Quads = append(dst.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	dst.Quads = append(dst.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	dst.data = append(dst.data,
 		c0[0], c0[1], c0[2], c0[3],
 		c1[0], c1[1], c1[2], c1[3],

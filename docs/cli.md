@@ -172,13 +172,16 @@ anonmotion stdlib
 anonmotion modules
 ```
 
-Prints every public built-in TypeScript standard library module embedded in
-the binary along with its summary and supported import aliases.
+Prints and searches every embedded TypeScript standard library declaration
+(`types/*.d.ts`) and source file (`src/*.ts`) compiled into the binary.
 
-Every `@anonmotion/<name>` module can also be imported as `anonmotion/<name>`
-or `anon:<name>`. The umbrella package `anonmotion` (aliases `@anonmotion`,
-`anon:index`) re-exports `core`, `easing`, `animation`, `ui`, `player`,
-`canvas`, `shader`, `shapes`, and `layout`.
+Core APIs (`Composition`, `AbsoluteFill`, `Sequence`, `Img`, `Video`,
+`OffthreadVideo`, `Audio`, `useFrame`, `useCurrentFrame`, `interpolate`,
+`interpolateColors`, `spring`, `Easing`, etc.) live in `"anonmotion"`, while
+specialized packages live under `@anonmotion/*` (`@anonmotion/canvas`,
+`@anonmotion/shader`, `@anonmotion/effects`, `@anonmotion/three`,
+`@anonmotion/transitions`, `@anonmotion/layout-utils`, `@anonmotion/fonts`,
+`@anonmotion/google-fonts`, etc.).
 
 ## anonmotion init
 

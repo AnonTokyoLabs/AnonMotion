@@ -97,6 +97,3 @@ declare module "@anonmotion/effects" {
 }
 
 declare module "@anonmotion/effects/*" { export * from "@anonmotion/effects"; }
-declare module "anonmotion/effects" { export * from "@anonmotion/effects"; }
-declare module "anonmotion/effects/*" { export * from "@anonmotion/effects"; }
-declare module "anon:effects" { export * from "@anonmotion/effects"; }

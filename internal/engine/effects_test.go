@@ -3,7 +3,7 @@ package engine
 import (
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // TestAll77EffectsCompileAndChain verifies that every one of the 77

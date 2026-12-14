@@ -41,14 +41,22 @@ type Func struct {
 }
 
 type Module struct {
-	EntryKind    string // "Fragment" | "ColorEffect" | "DistortionEffect" | "LayerEffect"
-	Uniforms     []Uniform
-	Consts       []Const
-	Helpers      []*Func
-	Entry        *Func
-	UsesBackdrop bool
-	UsesDiscard  bool
-	UsesImages   bool
+	EntryKind       string // "Fragment" | "ColorEffect" | "DistortionEffect" | "LayerEffect" | "Material3D"
+	Uniforms        []Uniform
+	Consts          []Const
+	Helpers         []*Func
+	Entry           *Func
+	Displace        *Func   // Material3D vertex displacement entry
+	Surface         *Func   // Material3D fragment surface entry
+	DisplaceHelpers []*Func // Material3D vertex-stage reachable helpers
+	SurfaceHelpers  []*Func // Material3D fragment-stage reachable helpers
+	UsesBackdrop    bool
+	UsesDiscard     bool
+	UsesImages      bool
+	UsesVSTex       bool
+	UsesShadow      bool
+	UsesPBR         bool
+	TexCount        int
 }
 
 type Stmt interface{ irStmt() }

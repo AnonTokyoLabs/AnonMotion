@@ -1,6 +1,10 @@
 import cues from "./cues.json";
 import {
-  simulateParticles, createGravity, createDrag, createWiggle, createOpacityOverLife,
+  simulateParticles,
+  createGravity,
+  createDrag,
+  createWiggle,
+  createOpacityOverLife,
 } from "@anonmotion/particles";
 import {
   W, H, F, E, M, WS, STS, WFG, FLASH, bay, hash, rng, clamp,

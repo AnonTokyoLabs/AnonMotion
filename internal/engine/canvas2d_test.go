@@ -1,18 +1,18 @@
 package engine
 
 import (
+	"runtime"
+	"sync"
 	"testing"
 
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
-	"github.com/egoist/mygo/plugins/render"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 	var quadBatch amcanvas.TriBatch
 	quad := [][2]float32{{0, 0}, {100, 0}, {100, 50}, {0, 50}}
-	if !amcanvas.TriangulateRingInto(&quadBatch, quad, s.RGB(255, 0, 0)) || len(quadBatch.Quads) != 2 {
+	if !amcanvas.TriangulateRingInto(&quadBatch, quad, hk.RGB(255, 0, 0)) || len(quadBatch.Quads) != 2 {
 		t.Fatalf("convex quad triangulation failed: got %d tris", len(quadBatch.Quads))
 	}
 
@@ -20,7 +20,7 @@ func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 	hole1 := [][2]float32{{20, 20}, {90, 20}, {90, 100}, {20, 100}}
 	hole2 := [][2]float32{{140, 20}, {210, 20}, {210, 100}, {140, 100}}
 	var multiHole amcanvas.TriBatch
-	if !amcanvas.TriangulateRingsInto(&multiHole, [][][2]float32{outer, hole1, hole2}, s.RGBA(10, 10, 10, 0.7), true) {
+	if !amcanvas.TriangulateRingsInto(&multiHole, [][][2]float32{outer, hole1, hole2}, hk.RGBA(10, 10, 10, 0.7), true) {
 		t.Fatalf("multi-hole triangulation failed")
 	}
 	if len(multiHole.Quads) < 10 {
@@ -67,14 +67,34 @@ func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 			gpuTriBatches, gpuGradBatches)
 	}
 
-	img, err := render.Still(eng.Composition(), 0, render.Options{})
+	img, err := hk.Still(eng.Composition(), 0, hk.Options{})
 	if err != nil {
-		t.Fatalf("render.Still: %v", err)
+		t.Fatalf("hk.Still: %v", err)
 	}
 	if eng.Err() != nil {
 		t.Fatalf("JS render error: %v", eng.Err())
 	}
-	assertGoldenPNG(t, testdataPath("canvas2d_gpu", "golden.png"), img, 3, 0.002)
+	// Full-frame check: bottom-left "GPU 2D" label varies with Windows ClearType
+	// LCD subpixel fringes and non-Windows default sans-serif glyph metrics.
+	fullTol := 0.02
+	if runtime.GOOS != "windows" {
+		fullTol = 0.06
+	}
+	assertGoldenPNG(t, testdataPath("canvas2d_gpu", "golden.png"), img, 3, fullTol)
+	var whitePx, pinkPx int
+	for y := 168; y < img.Bounds().Max.Y; y++ {
+		for x := 0; x < 160; x++ {
+			c := img.RGBAAt(x, y)
+			if c.R > 235 && c.G > 235 && c.B > 235 {
+				whitePx++
+			} else if c.R > 220 && c.G < 110 && c.B > 60 && c.B < 160 {
+				pinkPx++
+			}
+		}
+	}
+	if whitePx < 200 || pinkPx < 200 {
+		t.Fatalf("expected GPU stroked text pixels on %s, got white=%d pink=%d", runtime.GOOS, whitePx, pinkPx)
+	}
 }
 
 func TestCanvas2DTextBaselineMiddleAlignment(t *testing.T) {
@@ -92,20 +112,20 @@ func TestCanvas2DTextBaselineMiddleAlignment(t *testing.T) {
 		}
 		yTarget := float32(100)
 		yAdj := yTarget - (fm.Baseline - tc.size*0.37)
-		tt := ui.NewTester(func() {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
-				p.RichText(20, yAdj, 1000, ui.Span{
-					Text: tc.text,
-					Style: s.Of(s.Font(tc.family),
-						s.FontSize(tc.size),
-						s.FontWeight(900),
-						s.TextColor(s.RGB(255, 255, 255))),
-				})
-			})
-		}, 240, 200)
-		tt.SetScale(1)
-		tt.Frame()
-		img := tt.Image()
+		comp := hk.Composition{
+			Width: 240, Height: 200, FPS: 30, Frames: 1, Scale: 1,
+			Background: hk.RGB(0, 0, 0),
+			Draw: func(p *hk.Painter, _ hk.Frame) {
+				lay := p.ShapeText(tc.text, hk.TextStyle{
+					Family: tc.family, Size: tc.size, Weight: 900,
+				}, 1000)
+				p.Text(lay, 20, yAdj, hk.RGB(255, 255, 255))
+			},
+		}
+		img, err := hk.Still(comp, 0, hk.Options{Renderer: hk.CPU})
+		if err != nil {
+			t.Fatalf("hk.Still: %v", err)
+		}
 		minY, maxY := 200, -1
 		for y := 0; y < 200; y++ {
 			for x := 0; x < 240; x++ {
@@ -141,7 +161,7 @@ func TestCanvas2DFlattenAndDashPolys(t *testing.T) {
 		t.Fatalf("got %d dashes for 100px line with [10,10], want 5", len(dashed))
 	}
 	var cmds []amcanvas.DrawCmd
-	if !amcanvas.TryEmitGPUStrokeRibbon(&cmds, dashed, 2.0, 0, 0, 10, s.RGBA(255, 255, 255, 0.5)) || len(cmds) != 1 || cmds[0].Kind != amcanvas.CmdTriBatch {
+	if !amcanvas.TryEmitGPUStrokeRibbon(&cmds, dashed, 2.0, 0, 0, 10, hk.RGBA(255, 255, 255, 0.5)) || len(cmds) != 1 || cmds[0].Kind != amcanvas.CmdTriBatch {
 		t.Fatalf("translucent dashes must emit pure GPU amcanvas.CmdTriBatch ribbon, got %+v", cmds)
 	}
 
@@ -158,7 +178,7 @@ func TestCanvas2DModePath2DAndVirtualCanvas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", entry, err)
 	}
-	img, err := render.Still(eng.Composition(), 1, render.Options{})
+	img, err := hk.Still(eng.Composition(), 1, hk.Options{})
 	if err != nil {
 		t.Fatalf("Still: %v", err)
 	}
@@ -168,4 +188,72 @@ func TestCanvas2DModePath2DAndVirtualCanvas(t *testing.T) {
 	if img == nil || len(img.Pix) < 8 {
 		t.Fatalf("Canvas 2D rendered empty image")
 	}
+}
+
+func TestRasterizeSpanConcurrencyAndAtlasGrowth(t *testing.T) {
+	// 1. Large 144px multi-glyph span exceeds the initial 256x256 MaskAtlas and
+	// must grow via MakeRoom rather than dropping trailing glyphs.
+	var w float32
+	spanComp := hk.Composition{
+		Width: 1200, Height: 220, FPS: 30, Frames: 1, Scale: 1,
+		Background: hk.RGB(0, 0, 0),
+		Draw: func(p *hk.Painter, _ hk.Frame) {
+			lay := p.ShapeText("ABCDEFGH", hk.TextStyle{Size: 144, Weight: 700, NoWrap: true}, 1200)
+			w = lay.Width()
+			p.Text(lay, 16, 16, hk.RGB(255, 255, 255))
+		},
+	}
+	img, err := hk.Still(spanComp, 0, hk.Options{Renderer: hk.CPU})
+	if err != nil {
+		t.Fatalf("hk.Still(144px): %v", err)
+	}
+	if img == nil || w < 400 {
+		t.Fatalf("expected wide 144px rasterized span, got w=%.1f img=%v", w, img != nil)
+	}
+	var leftInk, rightInk int
+	midX := int(w/2) + 16
+	for y := range 220 {
+		for x := range 1200 {
+			c := img.RGBAAt(x, y)
+			if max(c.R, max(c.G, c.B)) > 40 {
+				if x < midX {
+					leftInk++
+				} else {
+					rightInk++
+				}
+			}
+		}
+	}
+	if leftInk < 500 || rightInk < 500 {
+		t.Fatalf("trailing glyphs dropped on 144px span (atlas overflow): leftInk=%d rightInk=%d (w=%.1f)", leftInk, rightInk, w)
+	}
+
+	// 2. Concurrent RasterizeGlyph calls while hk.Still runs concurrently.
+	var wg sync.WaitGroup
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			chars := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D"}
+			for i := range 24 {
+				m := amcanvas.RasterizeGlyph(chars[(i+id)%len(chars)], 14+id*2, "", 105)
+				if m == nil || m.Adv < 1 {
+					t.Errorf("RasterizeGlyph returned empty mask")
+					return
+				}
+			}
+		}(g)
+	}
+	comp := hk.Composition{
+		Width: 64, Height: 64, FPS: 30, Frames: 4,
+		Draw: func(p *hk.Painter, _ hk.Frame) {
+			p.Fill(hk.Rect{W: 64, H: 64}, hk.RGB(10, 20, 30), 0)
+		},
+	}
+	for f := range 4 {
+		if _, err := hk.Still(comp, f, hk.Options{Renderer: hk.CPU}); err != nil {
+			t.Fatalf("hk.Still(%d): %v", f, err)
+		}
+	}
+	wg.Wait()
 }

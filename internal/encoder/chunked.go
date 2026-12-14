@@ -12,14 +12,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/plugins/render"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 type chunkPlan struct {
 	from, to       int
 	encWorkers     int
 	totalJSWorkers int
-	enc            render.Encoder
+	enc            hk.Encoder
 	selfExe        string
 	ffmpegPath     string
 	preArgs        []string
@@ -27,10 +27,10 @@ type chunkPlan struct {
 	isWebM, isMP4  bool
 }
 
-// tryRenderVideoChunkedSystem runs multiple concurrent render.System sessions
+// tryRenderVideoChunkedSystem runs multiple concurrent haruhikage.System sessions
 // with decoupled JS prefetch workers and concatenates chunks via ffmpeg -c:v copy.
 func tryRenderVideoChunkedSystem(ctx context.Context, src Source, outPath string, opts Options) (bool, error) {
-	if opts.Encoder != render.System || !src.CanChunk {
+	if opts.Encoder != hk.System || !src.CanChunk {
 		return false, nil
 	}
 	ext := strings.ToLower(filepath.Ext(outPath))
@@ -50,7 +50,7 @@ func tryRenderVideoChunkedSystem(ctx context.Context, src Source, outPath string
 	}
 	return true, renderVideoChunked(ctx, src, outPath, opts, chunkPlan{
 		from: from, to: to, encWorkers: encWorkers, totalJSWorkers: defaultWorkers(opts.Workers),
-		enc: render.System, ffmpegPath: ffmpegPath, isMP4: isMP4,
+		enc: hk.System, ffmpegPath: ffmpegPath, isMP4: isMP4,
 	})
 }
 
@@ -102,7 +102,7 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 	if src.HasStatefulUI {
 		warmup = min(int(math.Ceil(max(comp.FPS, 1))), 30)
 	}
-	if p.enc == render.FFmpeg {
+	if p.enc == hk.FFmpeg {
 		defer withProxyEnv(p.ffmpegPath, p.preArgs, p.videoArgs, true)()
 	}
 
@@ -153,17 +153,17 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 				chunkOpts := opts.Options
 				chunkOpts.From, chunkOpts.To = cWarmup, cWarmup+(cTo-cFrom)
 				chunkOpts.Workers, chunkOpts.ConstantFrameRate, chunkOpts.Encoder = 1, true, p.enc
-				if p.enc == render.FFmpeg {
+				if p.enc == hk.FFmpeg {
 					chunkOpts.FFmpeg = p.selfExe
 				}
 				if opts.Progress != nil {
 					prevDone := 0
-					chunkOpts.Progress = func(pr render.Progress) {
+					chunkOpts.Progress = func(pr hk.Progress) {
 						if delta := pr.Done - prevDone; delta > 0 {
 							prevDone = pr.Done
 							totalDone := int(doneFrames.Add(int64(delta)))
 							progMu.Lock()
-							opts.Progress(render.Progress{
+							opts.Progress(hk.Progress{
 								Frame: p.from + totalDone - 1, Done: totalDone, Frames: total,
 								Elapsed: time.Since(startTime), Renderer: pr.Renderer,
 							})
@@ -171,7 +171,7 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 						}
 					}
 				}
-				err := render.Video(renderCtx, subComp, cPath, chunkOpts)
+				err := hk.Video(renderCtx, subComp, cPath, chunkOpts)
 				if cleanup != nil {
 					cleanup()
 				}
@@ -191,14 +191,14 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 	return concatChunks(ctx, p, chunkDir, chunkPaths, ares.file, src.SampleRate, opts.AudioBitrate, outPath)
 }
 
-func planChunkCount(total, encWorkers, warmup int, enc render.Encoder) int {
+func planChunkCount(total, encWorkers, warmup int, enc hk.Encoder) int {
 	chunksPerWorker, minChunkFrames := 2, 120
-	if enc == render.System {
+	if enc == hk.System {
 		minChunkFrames = 150
 	}
 	if warmup > 0 {
 		minChunkFrames = max(warmup*4, 150)
-	} else if enc == render.FFmpeg && total >= encWorkers*360 {
+	} else if enc == hk.FFmpeg && total >= encWorkers*360 {
 		chunksPerWorker = 3
 	}
 	return max(1, min(encWorkers*chunksPerWorker, max(encWorkers, total/minChunkFrames), total))

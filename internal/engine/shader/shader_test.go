@@ -1,13 +1,15 @@
 package shader
 
 import (
+	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader/types"
-	mygoshader "github.com/egoist/mygo/ui/shader"
+	hkshader "github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 func transformFixture(t *testing.T, relPath string) string {
@@ -81,8 +83,8 @@ func TestTransformCompileAndCache(t *testing.T) {
 			t.Fatalf("expected %q in Kage:\n%s", want, res1.Kage)
 		}
 	}
-	if _, err := mygoshader.Compile(res1.Kage); err != nil {
-		t.Fatalf("mygoshader.Compile: %v\n%s", err, res1.Kage)
+	if _, err := hkshader.Compile(res1.Kage); err != nil {
+		t.Fatalf("hkshader.Compile: %v\n%s", err, res1.Kage)
 	}
 
 	// Cache hit must reuse identical Kage while refreshing live uniform values.
@@ -272,8 +274,8 @@ func TestHelperClosureDistinctSpecializations(t *testing.T) {
 			t.Fatalf("missing uniform %q in %#v", want, res.Uniforms)
 		}
 	}
-	if _, err := mygoshader.Compile(res.Kage); err != nil {
-		t.Fatalf("mygoshader.Compile: %v\n%s", err, res.Kage)
+	if _, err := hkshader.Compile(res.Kage); err != nil {
+		t.Fatalf("hkshader.Compile: %v\n%s", err, res.Kage)
 	}
 }
 
@@ -377,8 +379,8 @@ func TestTernaryIfElseAndContextDestructuring(t *testing.T) {
 	if !strings.Contains(res.Kage, "customDst.a") {
 		t.Fatalf("expected customDst parameter name in Kage:\n%s", res.Kage)
 	}
-	if _, err := mygoshader.Compile(res.Kage); err != nil {
-		t.Fatalf("mygoshader.Compile: %v\n%s", err, res.Kage)
+	if _, err := hkshader.Compile(res.Kage); err != nil {
+		t.Fatalf("hkshader.Compile: %v\n%s", err, res.Kage)
 	}
 }
 
@@ -411,8 +413,8 @@ func TestSplatHoistingCompoundIntAndLanesBounds(t *testing.T) {
 	if calls := strings.Count(fragBody, "expensive("); calls != 1 {
 		t.Fatalf("expected vec4(expensive(...)) to hoist call once, got %d calls:\n%s", calls, res.Kage)
 	}
-	if _, err := mygoshader.Compile(res.Kage); err != nil {
-		t.Fatalf("mygoshader.Compile: %v\n%s", err, res.Kage)
+	if _, err := hkshader.Compile(res.Kage); err != nil {
+		t.Fatalf("hkshader.Compile: %v\n%s", err, res.Kage)
 	}
 
 	for _, bad := range []int{-1, 0, 1, 5} {
@@ -430,5 +432,197 @@ func TestSplatHoistingCompoundIntAndLanesBounds(t *testing.T) {
 		if got := (ExtVal{Kind: ExtMat, Lanes: bad}).TypeOf(); got.Kind != types.Unknown {
 			t.Fatalf("ExtMat(Lanes=%d).TypeOf() = %v, want Unknown", bad, got)
 		}
+	}
+}
+
+func TestMaterial3DTransformHLSLAndLayout(t *testing.T) {
+	out := transformFixture(t, "material3d_hologram.js")
+	for _, want := range []string{
+		"__gpu(hash12,",
+		"displace: __gpu((v) =>",
+		"surface: __gpu((ctx) =>",
+		"surface:__gpu(function(){},",
+		"shader.material.__ast(",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in transformed 3D shader output:\n%s", want, out)
+		}
+	}
+
+	hashID := extractAstID(t, out, "__gpu(hash12,")
+	dispID := extractAstID(t, out, "displace: __gpu((v) =>")
+	surfID := extractAstID(t, out, "surface: __gpu((ctx) =>")
+	mat2SurfID := extractAstID(t, out, "surface:__gpu(function(){},")
+	mat3DispID := extractAstID(t, out, "displace: __gpu(({ worldPos")
+	mat3SurfID := extractAstID(t, out, "surface: __gpu(({ worldNormal")
+
+	makeExts := func(sec, spd float64) (map[string]ExtVal, map[string]ExtVal) {
+		fObj := ExtVal{Kind: ExtObject, ObjID: 1, Fields: map[string]ExtVal{
+			"seconds": {Kind: ExtNumber, Num: sec},
+		}}
+		dispExt := map[string]ExtVal{
+			"f":     fObj,
+			"speed": {Kind: ExtNumber, Num: spd},
+		}
+		surfExt := map[string]ExtVal{
+			"tint":   {Kind: ExtVec, Lanes: 3, Floats: []float64{0.95, 0.45, 0.72}},
+			"albedo": {Kind: ExtImage, AssetKind: "image", AssetID: 42},
+			"hash12": {Kind: ExtFunc, AstID: hashID},
+			"xform":  {Kind: ExtMat, Lanes: 4, Floats: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 3, 4, 1}},
+		}
+		return dispExt, surfExt
+	}
+
+	dExt1, sExt1 := makeExts(1.25, 6.0)
+	res1, err := CompileMaterial3D(CompileMaterial3DRequest{
+		DisplaceAstID:     dispID,
+		DisplaceExternals: dExt1,
+		SurfaceAstID:      surfID,
+		SurfaceExternals:  sExt1,
+	})
+	if err != nil {
+		t.Fatalf("CompileMaterial3D: %v", err)
+	}
+	for _, want := range []string{
+		"cbuffer UserUniforms : register(b3)",
+		"column_major float4x4",
+		"packoffset(c",
+	} {
+		if !strings.Contains(res1.HLSL.HLSLUniforms, want) {
+			t.Fatalf("expected %q in HLSLUniforms:\n%s", want, res1.HLSL.HLSLUniforms)
+		}
+	}
+	if !strings.Contains(res1.HLSL.HLSLDisplace, "float3 _user_displace(VertCtx3D v)") {
+		t.Fatalf("unexpected HLSLDisplace:\n%s", res1.HLSL.HLSLDisplace)
+	}
+	for _, want := range []string{
+		"float hash12(float2 p)",
+		"float4 _user_surface(SurfCtx3D ctx)",
+		"_amSampleTexPS_0(ctx.uv)",
+		"saturate(dot(ctx.worldNormal, ctx.viewDir))",
+		"_amEvalPBR(ctx,",
+		"mul(",
+	} {
+		if !strings.Contains(res1.HLSL.HLSLSurface, want) {
+			t.Fatalf("expected %q in HLSLSurface:\n%s", want, res1.HLSL.HLSLSurface)
+		}
+	}
+	if res1.Textures[0].AssetID != 42 || res1.MapSlot != -1 {
+		t.Fatalf("unexpected texture slots: tex0=%+v mapSlot=%d", res1.Textures[0], res1.MapSlot)
+	}
+	if len(res1.UniformData) == 0 || len(res1.UniformData)%16 != 0 {
+		t.Fatalf("uniform buffer length %d must be non-empty multiple of 16", len(res1.UniformData))
+	}
+
+	// Cache hit must reuse identical *ui.Shader3D pointer while updating live uniform bytes.
+	dExt2, sExt2 := makeExts(3.5, 9.0)
+	res2, err := CompileMaterial3D(CompileMaterial3DRequest{
+		DisplaceAstID:     dispID,
+		DisplaceExternals: dExt2,
+		SurfaceAstID:      surfID,
+		SurfaceExternals:  sExt2,
+	})
+	if err != nil {
+		t.Fatalf("CompileMaterial3D (cache hit): %v", err)
+	}
+	if res2.Shader3D != res1.Shader3D {
+		t.Fatalf("expected cache hit to reuse identical *ui.Shader3D")
+	}
+	// Verify first float uniform in UniformData updated from 1.25 to 3.5!
+	gotSec := math.Float32frombits(binary.LittleEndian.Uint32(res2.UniformData[0:4]))
+	if math.Abs(float64(gotSec)-3.5) > 1e-5 {
+		t.Fatalf("expected updated f.seconds=3.5 at offset 0, got %v", gotSec)
+	}
+
+	// Verify ctx.map binding (method shorthand syntax mat2) + destructured params (mat3).
+	resMap, err := CompileMaterial3D(CompileMaterial3DRequest{SurfaceAstID: mat2SurfID})
+	if err != nil {
+		t.Fatalf("CompileMaterial3D (mat2 ctx.map): %v", err)
+	}
+	if resMap.MapSlot != 0 || !strings.Contains(resMap.HLSL.HLSLSurface, "_amSampleTexPS_0(ctx.uv)") {
+		t.Fatalf("expected MapSlot=0 and _amSampleTexPS_0, got slot=%d\n%s", resMap.MapSlot, resMap.HLSL.HLSLSurface)
+	}
+
+	resDestr, err := CompileMaterial3D(CompileMaterial3DRequest{DisplaceAstID: mat3DispID, SurfaceAstID: mat3SurfID})
+	if err != nil {
+		t.Fatalf("CompileMaterial3D (mat3 destructured): %v", err)
+	}
+	if !strings.Contains(resDestr.HLSL.HLSLDisplace, "_v.worldPos") ||
+		!strings.Contains(resDestr.HLSL.HLSLSurface, "_ctx.worldNormal") ||
+		!strings.Contains(resDestr.HLSL.HLSLSurface, "_ctx.keyLightDir") ||
+		!strings.Contains(resDestr.HLSL.HLSLSurface, "_ctx.keyLightColor") ||
+		!strings.Contains(resDestr.HLSL.HLSLSurface, "_ctx.ambientColor") {
+		t.Fatalf("destructured 3D contexts failed:\nVS:\n%s\nPS:\n%s", resDestr.HLSL.HLSLDisplace, resDestr.HLSL.HLSLSurface)
+	}
+
+	// Verify Metal Shading Language (MSL) output shares the same packed uniform layout and shell ABI.
+	for _, want := range []string{
+		"struct _AmUserU {",
+		"float4x4 ",
+		"inline _AmUserU _amLoadUserU(constant float4* _amURegs)",
+		"_amURegs[",
+	} {
+		if !strings.Contains(res1.MSL.MSLUniforms, want) {
+			t.Fatalf("expected %q in MSLUniforms:\n%s", want, res1.MSL.MSLUniforms)
+		}
+	}
+	for _, want := range []string{
+		"inline float3 _user_displace(_AM_VS_PARAMS, VertCtx3D v)",
+		"_u.",
+	} {
+		if !strings.Contains(res1.MSL.MSLDisplace, want) {
+			t.Fatalf("expected %q in MSLDisplace:\n%s", want, res1.MSL.MSLDisplace)
+		}
+	}
+	for _, want := range []string{
+		"inline float hash12(_AM_PS_PARAMS, float2 p)",
+		"inline float4 _user_surface(_AM_PS_PARAMS, SurfCtx3D ctx)",
+		"_amSampleTexPS_0(ctx.uv)",
+		"saturate(dot(ctx.worldNormal, ctx.viewDir))",
+		"_amEvalPBR(ctx,",
+		"hash12(_AM_PS_ARGS,",
+	} {
+		if !strings.Contains(res1.MSL.MSLSurface, want) {
+			t.Fatalf("expected %q in MSLSurface:\n%s", want, res1.MSL.MSLSurface)
+		}
+	}
+	allMSL := res1.MSL.MSLUniforms + "\n" + res1.MSL.MSLDisplace + "\n" + res1.MSL.MSLSurface
+	for _, forbidden := range []string{"cbuffer ", "packoffset(", "mul(", "lerp(", "frac(", "ddx(", "ddy("} {
+		if strings.Contains(allMSL, forbidden) {
+			t.Fatalf("MSL output contains stray HLSL token %q:\n%s", forbidden, allMSL)
+		}
+	}
+	if res1.Shader3D == nil {
+		t.Fatalf("CompileMaterial3D returned nil Shader3D handle")
+	}
+	if !strings.Contains(resMap.MSL.MSLSurface, "_amSampleTexPS_0(ctx.uv)") {
+		t.Fatalf("mat2 ctx.map missing _amSampleTexPS_0 in MSL:\n%s", resMap.MSL.MSLSurface)
+	}
+	if !strings.Contains(resDestr.MSL.MSLDisplace, "_v.worldPos") ||
+		!strings.Contains(resDestr.MSL.MSLSurface, "_ctx.worldNormal") ||
+		!strings.Contains(resDestr.MSL.MSLSurface, "_ctx.keyLightDir") ||
+		!strings.Contains(resDestr.MSL.MSLSurface, "_ctx.keyLightColor") ||
+		!strings.Contains(resDestr.MSL.MSLSurface, "_ctx.ambientColor") {
+		t.Fatalf("destructured 3D contexts failed in MSL:\nVS:\n%s\nPS:\n%s", resDestr.MSL.MSLDisplace, resDestr.MSL.MSLSurface)
+	}
+}
+
+func TestMaterial3DVertexStageValidation(t *testing.T) {
+	cases := []struct {
+		file    string
+		wantErr string
+	}{
+		{"material3d_displace_discard.js", "discard() cannot be used inside a 3D displace"},
+		{"material3d_displace_dfdx.js", "dfdx() cannot be used inside a 3D displace"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file, func(t *testing.T) {
+			out := transformFixture(t, tc.file)
+			dispID := extractAstID(t, out, "displace: __gpu((v) =>")
+			_, err := CompileMaterial3D(CompileMaterial3DRequest{DisplaceAstID: dispID})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("CompileMaterial3D(%s) err = %v, want substring %q", tc.file, err, tc.wantErr)
+			}
+		})
 	}
 }

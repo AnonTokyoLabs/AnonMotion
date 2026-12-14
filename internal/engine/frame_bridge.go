@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"io/fs"
 	"math"
 	"os"
@@ -15,11 +14,10 @@ import (
 
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/plugins/render"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 // Pre-interned property keys shared across all moejs realms.
@@ -105,10 +103,18 @@ func (vm *workerVM) hostBridge() map[string]any {
 		"rasterizeGlyph":         moejs.NativeFunc(vm.jsRasterizeGlyph),
 		"measureText":            moejs.NativeFunc(vm.jsMeasureText),
 		"buildShader":            moejs.NativeFunc(vm.jsBuildShader),
+		"buildMaterial3D":        moejs.NativeFunc(vm.jsBuildMaterial3D),
 		"getAudioData":           moejs.NativeFunc(vm.jsGetAudioData),
 		"getVideoMetadata":       moejs.NativeFunc(vm.jsGetVideoMetadata),
 		"visualizeAudio":         moejs.NativeFunc(vm.jsVisualizeAudio),
 		"visualizeAudioWaveform": moejs.NativeFunc(vm.jsVisualizeAudioWaveform),
+		"registerGeometry3D":     moejs.NativeFunc(vm.jsRegisterGeometry3D),
+		"buildGeometry3D":        moejs.NativeFunc(vm.jsBuildGeometry3D),
+		"readGeometry3D":         moejs.NativeFunc(vm.jsReadGeometry3D),
+		"mergeGeometries3D":      moejs.NativeFunc(vm.jsMergeGeometries3D),
+		"computeNormals3D":       moejs.NativeFunc(vm.jsComputeNormals3D),
+		"composeMatrices3D":      moejs.NativeFunc(vm.jsComposeMatrices3D),
+		"evalCatmullRom3D":       moejs.NativeFunc(vm.jsEvalCatmullRom3D),
 	}
 }
 
@@ -299,7 +305,7 @@ func (vm *workerVM) jsUseVideoConfig(r *engine.Realm, _ engine.Value, _ []engine
 	return engine.ObjectValue(obj), nil
 }
 
-func parseInterpEase(r *engine.Realm, o *engine.Object) ui.Easing {
+func parseInterpEase(r *engine.Realm, o *engine.Object) hk.Easing {
 	if ev, ok := propVal(r, o, keyEasing); ok {
 		e, _ := parseEasingVal(r, ev)
 		return e
@@ -328,7 +334,7 @@ func (vm *workerVM) jsInterpolate(r *engine.Realm, _ engine.Value, args []engine
 		return moejs.Undefined(), errors.New("interpolate requires inputRange and outputRange of equal length >= 2")
 	}
 
-	var opt render.Interpolation
+	var opt hk.Interpolation
 	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
 		oObj := oVal.AsObject()
 		opt.Easing = parseInterpEase(r, oObj)
@@ -343,7 +349,7 @@ func (vm *workerVM) jsInterpolate(r *engine.Realm, _ engine.Value, args []engine
 			opt.Right = parseExtrapolate(s)
 		}
 	}
-	return moejs.Number(render.Interpolate(x, inRange, outRange, opt)), nil
+	return moejs.Number(hk.Interpolate(x, inRange, outRange, opt)), nil
 }
 
 func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
@@ -362,7 +368,7 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 	if len(inRange) < 2 || len(inRange) != len(colorStrs) {
 		return moejs.Undefined(), errors.New("interpolateColor requires inputRange and outputColors of equal length >= 2")
 	}
-	colors := make([]style.Color, len(colorStrs))
+	colors := make([]hk.Color, len(colorStrs))
 	for i, s := range colorStrs {
 		c, err := parseColor(s)
 		if err != nil {
@@ -371,7 +377,7 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 		colors[i] = c
 	}
 
-	var ease ui.Easing
+	var ease hk.Easing
 	useOklab := false
 	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
 		oObj := oVal.AsObject()
@@ -379,15 +385,15 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 		useOklab, _ = propBool(r, oObj, keyOklab)
 	}
 
-	var out style.Color
+	var out hk.Color
 	if !useOklab {
-		out = render.InterpolateColor(x, inRange, colors, render.Interpolation{Easing: ease})
+		out = hk.InterpolateColor(x, inRange, colors, hk.Interpolation{Easing: ease})
 	} else {
 		idx := make([]float64, len(inRange))
 		for i := range idx {
 			idx[i] = float64(i)
 		}
-		p := render.Interpolate(x, inRange, idx, render.Interpolation{Easing: ease})
+		p := hk.Interpolate(x, inRange, idx, hk.Interpolation{Easing: ease})
 		i := max(0, min(int(p), len(colors)-2))
 		out = colors[i].MixOklab(colors[i+1], float32(p-float64(i)))
 	}
@@ -405,7 +411,7 @@ func (vm *workerVM) jsSpring(r *engine.Realm, _ engine.Value, args []engine.Valu
 			fps = f.FPS
 		}
 	}
-	sp, from, to := ui.Snappy.Spring, 0.0, 1.0
+	sp, from, to := hk.Snappy, 0.0, 1.0
 	if oVal := moejs.Arg(args, 0); oVal.IsObject() {
 		o := oVal.AsObject()
 		if v, ok := propFloat(r, o, keyFrame); ok {
@@ -440,7 +446,7 @@ func (vm *workerVM) jsSpringIn(r *engine.Realm, _ engine.Value, args []engine.Va
 	if err != nil {
 		return moejs.Undefined(), err
 	}
-	sp := ui.Snappy.Spring
+	sp := hk.Snappy
 	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
 		sp = parseSpringObj(r, oVal.AsObject(), sp)
 	} else if oVal.IsString() {
@@ -560,7 +566,7 @@ func (vm *workerVM) emitAudioCue(r *engine.Realm, id int64, o *engine.Object, oV
 		})
 		return nil
 	}
-	f.Audio(s, render.AudioOptions{
+	f.Audio(s, hk.AudioOptions{
 		Volume: vol, Start: time.Duration(startSec * float64(time.Second)), Loop: loop,
 	})
 	return nil
@@ -678,22 +684,15 @@ func parseDuckConfigObj(r *engine.Realm, o *engine.Object) amaudio.DuckConfig {
 // jsRandom implements a deterministic seeded PRNG (FNV-1a -> SplitMix64) in [0, 1),
 // ensuring parallel workers stay identical.
 func (vm *workerVM) jsRandom(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
-	seedArg := moejs.Arg(args, 0)
-	h := fnv.New64a()
-	if seedArg.IsUndefined() {
-		_, _ = h.Write([]byte("default"))
-	} else {
+	seed := "default"
+	if seedArg := moejs.Arg(args, 0); !seedArg.IsUndefined() {
 		s, err := r.ToString(seedArg)
 		if err != nil {
 			return moejs.Undefined(), err
 		}
-		_, _ = h.Write([]byte(s.GoString()))
+		seed = s.GoString()
 	}
-	x := h.Sum64() + 0x9e3779b97f4a7c15
-	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
-	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
-	x = x ^ (x >> 31)
-	return moejs.Number(float64(x>>11) / (1 << 53)), nil
+	return moejs.Number(curve.HashFloat64(seed)), nil
 }
 
 func extractAssetID(r *engine.Realm, v engine.Value, wantKind string) (int64, bool) {
@@ -701,14 +700,14 @@ func extractAssetID(r *engine.Realm, v engine.Value, wantKind string) (int64, bo
 	return id, ok && kind == wantKind
 }
 
-func parseExtrapolate(s string) render.Extrapolate {
+func parseExtrapolate(s string) hk.Extrapolate {
 	switch s {
 	case "extend":
-		return render.Extend
+		return hk.Extend
 	case "identity":
-		return render.Identity
+		return hk.IdentityExtrapolate
 	default:
-		return render.Clamp
+		return hk.Clamp
 	}
 }
 

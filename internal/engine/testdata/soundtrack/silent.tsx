@@ -1,5 +1,4 @@
-import { Composition, AbsoluteFill } from "@anonmotion/core";
-import { Text } from "@anonmotion/ui";
+import { Composition, AbsoluteFill, Text } from "anonmotion";
 
 const Main = () => (
   <AbsoluteFill>

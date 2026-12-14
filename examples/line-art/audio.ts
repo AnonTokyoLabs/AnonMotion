@@ -1,4 +1,4 @@
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { midiHz } from "../shared/audio";
 import { CAM, CUES, FILL, PULSE, WM, computeTiming } from "./paths";
 

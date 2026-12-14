@@ -1,5 +1,7 @@
-import { Composition, useAssets, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
-import { ShaderFill, Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, AbsoluteFill, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { ShaderFill } from "@anonmotion/shader";
+
 import {
   W,
   H,
@@ -144,9 +146,9 @@ function SynthwaveFilm() {
     0.15 * beat9;
 
   return (
-    <Layer fill>
+    <AbsoluteFill fill>
       {/* Main VHS-processed picture */}
-      <Layer
+      <AbsoluteFill
         fill
         effect={synthwaveVhsEffect({
           frame: fi,
@@ -168,7 +170,7 @@ function SynthwaveFilm() {
           bloomStr,
         })}
       >
-        {/* Layer 1: Full-GPU 3D World Shader (Sky, Stars, Sun, Wireframe Mountains, Neon Floor Grid) */}
+        {/* AbsoluteFill 1: Full-GPU 3D World Shader (Sky, Stars, Sun, Wireframe Mountains, Neon Floor Grid) */}
         <ShaderFill
           fill
           shader={synthwaveWorldShader({
@@ -191,7 +193,7 @@ function SynthwaveFilm() {
             tlR: [cxw + 0.62, czw + 0.05],
           })}
         >
-          {/* Layer 2: 3D World Objects (Posts, Palms, Oncoming Headlights, Launch Trails, Car) + Chrome Extrusion Back */}
+          {/* AbsoluteFill 2: 3D World Objects (Posts, Palms, Oncoming Headlights, Launch Trails, Car) + Chrome Extrusion Back */}
           <Canvas
             fill
             mode="2d"
@@ -200,7 +202,7 @@ function SynthwaveFilm() {
               drawChromeBack(ctx, t, cam);
             }}
           >
-            {/* Layer 3: Chrome NEON DRIVE face shaded by GPU Chrome LayerEffect */}
+            {/* AbsoluteFill 3: Chrome NEON DRIVE face shaded by GPU Chrome LayerEffect */}
             {titleSt.al > 0.01 ? (
               <Canvas
                 fill
@@ -219,7 +221,7 @@ function SynthwaveFilm() {
               />
             ) : null}
 
-            {/* Layer 4: Neon Script Midnight, Cyan Tagline, Slam Flare, Optical Ghosts, Star Glints */}
+            {/* AbsoluteFill 4: Neon Script Midnight, Cyan Tagline, Slam Flare, Optical Ghosts, Star Glints */}
             <Canvas
               absolute
               top={0}
@@ -233,9 +235,9 @@ function SynthwaveFilm() {
             />
           </Canvas>
         </ShaderFill>
-      </Layer>
+      </AbsoluteFill>
 
-      {/* Layer 5: Crisp VCR OSD overlay (PLAY, TRACKING, STOP, SP 0:00:XX) */}
+      {/* AbsoluteFill 5: Crisp VCR OSD overlay (PLAY, TRACKING, STOP, SP 0:00:XX) */}
       <Canvas
         absolute
         top={0}
@@ -247,7 +249,7 @@ function SynthwaveFilm() {
           drawOSD(ctx, t, mask, fr);
         }}
       />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

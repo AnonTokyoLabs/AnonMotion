@@ -2,30 +2,30 @@
 
 AnonMotion supports preloading images, video clips, animated GIFs/WebPs, and
 custom fonts during `setup(assets)` (read via `useAssets()`), as well as
-passing string paths directly (`src={staticFile("...")}`) to `<Image>`, `<Img>`,
+passing string paths directly (`src={staticFile("...")}`) to `<Img>`, `<img>`,
 `<img>`, `<Video>`, `<Gif>`, and `<Audio>` for automatic on-demand loading and
 caching.
 
 ## Images
 
-Pass a string path (`staticFile(...)`) directly to `<Image>`, `<Img>`, or
+Pass a string path (`staticFile(...)`) directly to `<Img>`, `<img>`, or
 `<img>`, or preload with `assets.image(pathOrUrl)` in `setup(assets)` when you
 need handle dimensions (`width`, `height`) or `<Canvas>` / shader sampling:
 
 ```tsx
 import {
   Composition,
+  Img,
   useAssets,
   staticFile,
   type ImageHandle,
-} from "@anonmotion/core";
-import { Image, Img } from "@anonmotion/ui";
+} from "anonmotion";
 
 function PhotoCard() {
   const res = useAssets<{ photo: ImageHandle }>();
   return (
     <>
-      <Image src={res.photo} fill fit="cover" radius={24} />
+      <Img src={res.photo} fill fit="cover" radius={24} />
       <Img
         src={staticFile("assets/badge.png")}
         style={{ position: "absolute", top: 24, right: 24, width: 96, height: 96, objectFit: "contain" }}
@@ -52,7 +52,7 @@ export default () => (
 
 - `ImageHandle` exposes `{ width, height }`.
 - `fit` (or `style={{ objectFit: ... }}`) accepts `"cover"`, `"contain"`, `"fill"`, or `"none"`.
-- `<Image>`, `<Img>`, and lowercase `<img>` all accept either an `ImageHandle`
+- `<Img>` and lowercase `<img>` both accept either an `ImageHandle`
   or a string path/URL (`src={staticFile("...")}`).
 - Inside `<Canvas mode="2d">`, `ctx.drawImage(img, ...)` supports the 3-, 5-,
   and 9-argument HTML5 forms for cropping and sprite sheets.
@@ -69,10 +69,10 @@ directly when no custom `VideoLoadOptions` are needed.
 import {
   Composition,
   Sequence,
+  Video,
   useAssets,
   type VideoHandle,
-} from "@anonmotion/core";
-import { Video } from "@anonmotion/ui";
+} from "anonmotion";
 
 function VideoComp() {
   const res = useAssets<{ clip: VideoHandle }>();
@@ -145,7 +145,7 @@ Decode animated GIF and animated WebP files purely in Go with `assets.gif()`
 and render frame-accurate animations with `<Gif>`:
 
 ```tsx
-import { staticFile } from "@anonmotion/core";
+import { staticFile } from "anonmotion";
 import { Gif, getGifFrameIndex } from "@anonmotion/gif";
 
 // Preload in setup(assets) when you need GifHandle metadata:
@@ -191,14 +191,15 @@ const total = getLottieDurationInFrames(badgeAnim, 30);
 Because `.json` files can be imported directly with standard ES `import`
 statements, Lottie animations require no `assets.*` call in `setup`.
 
-## Fonts (`@anonmotion/fonts` and `assets`)
+## Fonts (`@anonmotion/fonts`, `@anonmotion/google-fonts`, and `assets`)
 
 Register local `.ttf`/`.otf` files, remote font URLs, or Google Fonts once
 in `setup(assets)` and reference the returned family name via `font` or
 `fontFamily` on `<Text>` or `<Canvas>`:
 
 ```tsx
-import { loadFont, loadGoogleFont } from "@anonmotion/fonts";
+import { loadFont } from "@anonmotion/fonts";
+import { loadGoogleFont } from "@anonmotion/google-fonts";
 
 // In setup(assets):
 const display = loadGoogleFont({ assets, family: "Space Grotesk", weight: 700 });
@@ -221,10 +222,10 @@ process.
 
 ## Paths (`staticFile`) and remote cache
 
-- `staticFile(relPath)` from `@anonmotion/core` normalizes a relative path
+- `staticFile(relPath)` from `"anonmotion"` normalizes a relative path
   string (`"./" + relPath`) for use with `assets.*` loaders or direct string
-  `src={staticFile("...")}` props on `<Image>`, `<Img>`, `<img>`, `<Audio>`,
-  `<Video>`, and `<Gif>`.
+  `src={staticFile("...")}` props on `<Img>`, `<img>`, `<Audio>`,
+  `<Video>`, `<OffthreadVideo>`, and `<Gif>`.
 - Every `assets.*` loader (`sound`, `image`, `gif`, `video`, `font`) resolves
   relative paths against the entry file's directory and accepts `http://` and
   `https://` URLs directly.

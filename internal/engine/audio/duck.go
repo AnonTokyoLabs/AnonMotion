@@ -2,6 +2,8 @@ package audio
 
 import (
 	"math"
+
+	"github.com/AnonTokyoLabs/haruhikage/math/dsp"
 )
 
 // DuckConfig configures sidechain auto-ducking and optional spectral vocal-presence
@@ -267,21 +269,16 @@ func ApplyDuckingInPlace(target, sidechain []float32, sampleRate int, cfg DuckCo
 	}
 
 	// Peaking EQ biquad (Audio EQ Cookbook) for vocal-presence carving.
-	b0, b1, b2, a1, a2 := peakingBiquad(float64(sampleRate), rc.CarveFreqHz, rc.CarveQ, rc.CarveGainDb)
-	var z1L, z2L, z1R, z2R float64
+	fltL := dsp.PeakingEQ(float64(sampleRate), rc.CarveFreqHz, rc.CarveQ, rc.CarveGainDb)
+	fltR := fltL
 	for i := range n {
 		dryL := float64(target[2*i])
 		dryR := float64(target[2*i+1])
 
 		// Direct Form II Transposed keeps filter state continuous even during
 		// quiet sections so crossfading by depth never clicks.
-		wetL := b0*dryL + z1L
-		z1L = b1*dryL - a1*wetL + z2L
-		z2L = b2*dryL - a2*wetL
-
-		wetR := b0*dryR + z1R
-		z1R = b1*dryR - a1*wetR + z2R
-		z2R = b2*dryR - a2*wetR
+		wetL := fltL.Process(dryL)
+		wetR := fltR.Process(dryR)
 
 		d := float64(depths[i])
 		if d == 0 {
@@ -291,23 +288,6 @@ func ApplyDuckingInPlace(target, sidechain []float32, sampleRate int, cfg DuckCo
 		target[2*i] = float32((dryL*(1.0-d) + wetL*d) * g)
 		target[2*i+1] = float32((dryR*(1.0-d) + wetR*d) * g)
 	}
-}
-
-func peakingBiquad(sampleRate, freqHz, q, gainDb float64) (b0, b1, b2, a1, a2 float64) {
-	a := math.Pow(10.0, gainDb/40.0)
-	w0 := 2.0 * math.Pi * freqHz / sampleRate
-	cosW := math.Cos(w0)
-	alpha := math.Sin(w0) / (2.0 * q)
-
-	nb0 := 1.0 + alpha*a
-	nb1 := -2.0 * cosW
-	nb2 := 1.0 - alpha*a
-	na0 := 1.0 + alpha/a
-	na1 := -2.0 * cosW
-	na2 := 1.0 - alpha/a
-
-	invA0 := 1.0 / na0
-	return nb0 * invA0, nb1 * invA0, nb2 * invA0, na1 * invA0, na2 * invA0
 }
 
 // DuckPCM returns a new stereo PCM with sidechain ducking/carving applied to target

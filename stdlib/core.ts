@@ -2,9 +2,10 @@
 declare const globalThis: any;
 import { jsx } from "./jsx-runtime";
 
-export const Fragment = "__Fragment", Sequence = "__Sequence", Loop = "__Loop", Layer = "__Layer", Camera = "__Camera";
-export const AbsoluteFill = "__Layer";
+export const Fragment = "__Fragment", Sequence = "__Sequence", Loop = "__Loop", AbsoluteFill = "__Layer", Camera = "__Camera";
 export const Composition = "__Composition", Folder = "__Folder";
+export const Column = "Column", Row = "Row", Box = "Box", Text = "Text", Spacer = "Spacer";
+export const Img = "Img";
 
 export function Still(props: any) {
   return jsx(Composition, Object.assign({ durationInFrames: 1, fps: 1 }, props));
@@ -94,6 +95,20 @@ export function Audio(props: any) {
   globalThis.__am.audio(props.src, props);
   return null;
 }
+
+export function Video(props: any) {
+  const f = useFrame();
+  if (props?.src?.audio && !props.muted) {
+    audio(props.src.audio, {
+      volume: props.volume, trimBefore: props.trimBefore, trimAfter: props.trimAfter,
+      startFrom: props.startFrom, endAt: props.endAt, playbackRate: props.playbackRate, loop: props.loop,
+      bus: props.bus, duck: props.duck,
+    });
+  }
+  return jsx("__Video", Object.assign({}, props, { frame: props?.frame !== undefined ? props.frame : f.index }), props?.key ?? null);
+}
+
+export const OffthreadVideo = Video;
 
 export const random = (seed?: string | number): number => globalThis.__am.random(seed);
 

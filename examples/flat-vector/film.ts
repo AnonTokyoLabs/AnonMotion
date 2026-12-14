@@ -1,5 +1,5 @@
 import { Path2D } from "@anonmotion/canvas";
-import { rasterizeGlyph } from "@anonmotion/layout";
+import { rasterizeGlyph } from "@anonmotion/layout-utils";
 import {
   BLD,
   BUB,

@@ -15,7 +15,7 @@ import {
   useAssets,
   audio,
   type SoundHandle,
-} from "@anonmotion/core";
+} from "anonmotion";
 
 function ScoredFilm() {
   const res = useAssets<{ bgm: SoundHandle; chime: SoundHandle }>();
@@ -92,13 +92,12 @@ returns; the builder expires immediately when the callback finishes.
 ## Playing audio in components
 
 Use either the `audio()` function or the `<Audio>` component (both from
-`@anonmotion/core`, `<Audio>` also re-exported from `@anonmotion/ui`). Both
+`"anonmotion"`). Both
 accept either a preloaded `SoundHandle` from `setup(assets)` or a string
 path / URL (such as `staticFile("sfx.wav")`):
 
 ```tsx
-import { Sequence, audio, Audio, staticFile } from "@anonmotion/core";
-import { interpolate } from "@anonmotion/animation";
+import { Audio, Sequence, audio, interpolate, staticFile } from "anonmotion";
 
 // Imperative call inside a component
 audio(res.bgm, {
@@ -144,8 +143,7 @@ Tag narration, dialogue, or talking-head tracks with a named `bus` and pass
 during pauses — with zero manual `interpolate()` keyframes:
 
 ```tsx
-import { Sequence, Audio } from "@anonmotion/core";
-import { Video } from "@anonmotion/ui";
+import { Audio, Sequence, Video } from "anonmotion";
 
 // Feed the "voice" bus from one or more <Audio> / <Video> clips:
 <Sequence from={30} durationInFrames={150}>

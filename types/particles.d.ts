@@ -1,7 +1,5 @@
 declare module "@anonmotion/particles" {
-  import type { EasingName } from "@anonmotion/easing";
-  import type { MotionTransition } from "@anonmotion/animation";
-  import type { BaseElementProps } from "@anonmotion/ui";
+  import type { BaseElementProps, EasingName, MotionTransition } from "anonmotion";
 
   export interface Vec3Object {
     x: number;
@@ -201,9 +199,9 @@ declare module "@anonmotion/particles" {
     centered?: boolean;
     /** Painting order: `"birth"` (newest on top, default), `"depth"` (back-to-front by Z), or `"none"`. */
     sortBy?: ParticleSortMode;
-    /** Wrap output in a full-bleed `<Box>` container (default `true`). Pass `false` inside `<Scene3D>`. */
+    /** Wrap output in a full-bleed `<Box>` container (default `true`). Pass `false` inside `<ThreeCanvas>`. */
     container?: boolean;
-    /** Optional custom wrapper renderer per active particle (e.g. `<Object3D>` inside `<Scene3D>`). */
+    /** Optional custom wrapper renderer per active particle (e.g. `<Object3D>` inside `<ThreeCanvas>`). */
     renderParticle?: (particle: Particle, child: any) => any;
   }
 
@@ -243,5 +241,3 @@ declare module "@anonmotion/particles" {
   export function Spawner(props: SpawnerProps): any;
   export function Behavior(props: BehaviorProps): any;
 }
-declare module "anonmotion/particles" { export * from "@anonmotion/particles"; }
-declare module "anon:particles" { export * from "@anonmotion/particles"; }

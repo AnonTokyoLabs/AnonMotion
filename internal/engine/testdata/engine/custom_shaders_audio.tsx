@@ -1,5 +1,6 @@
-import { Composition, useFrame, Layer, ShaderFill, Canvas, PixelCanvas, Box, Text, audio } from "anonmotion";
-import { shader, vec2, vec4, sin, max } from "@anonmotion/shader";
+import { Composition, useFrame, AbsoluteFill, Box, Text, audio } from "anonmotion";
+import { ShaderFill, shader, vec2, vec4, sin, max } from "@anonmotion/shader";
+import { Canvas, PixelCanvas } from "@anonmotion/canvas";
 import { scanlines, noise, glow } from "@anonmotion/effects";
 
 const Main = (_props: any, res: any) => {
@@ -13,7 +14,7 @@ const Main = (_props: any, res: any) => {
   });
 
   return (
-    <Layer effect={scanlines({ spacing: 4, opacity: 0.2 })}>
+    <AbsoluteFill effect={scanlines({ spacing: 4, opacity: 0.2 })}>
       <ShaderFill fill shader={bg} />
       <Canvas
         fill
@@ -37,7 +38,7 @@ const Main = (_props: any, res: any) => {
           }}
         />
       </Box>
-    </Layer>
+    </AbsoluteFill>
   );
 };
 

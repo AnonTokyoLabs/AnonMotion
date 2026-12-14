@@ -1,4 +1,4 @@
-// Deterministic seeded Simplex noise ("@anonmotion/noise", "anonmotion/noise", "anon:noise").
+// Deterministic seeded Simplex noise ("@anonmotion/noise").
 interface PermEntry {
   perm: Uint8Array;
   perm12: Uint8Array;

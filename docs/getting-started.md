@@ -158,7 +158,7 @@ anonmotion still -id 3d-render -frame 45 -o out/raymarch.png examples/project.ts
 - [Compositions](compositions.md): lifecycle, `setup(assets)`, dynamic
   metadata, and determinism.
 - [Timeline and staging](timeline.md): `<Sequence>`, `<Series>`, `<Loop>`,
-  `<Layer>`, `<Freeze>`, and `<Camera>`.
+  `<AbsoluteFill>`, `<Freeze>`, and `<Camera>`.
 - [Motion and transitions](motion.md): springs, Oklab colors,
   `<TransitionSeries>`, Keynote morph, and timelines.
 - [Visual primitives and UI](ui/README.md): layout, Canvas 2D, pixel art, and

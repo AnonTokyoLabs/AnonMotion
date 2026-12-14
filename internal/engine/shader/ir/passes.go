@@ -13,7 +13,39 @@ func Validate(mod *Module, file string) error {
 	if mod.UsesDiscard && mod.UsesBackdrop {
 		return fmt.Errorf("%s: portability error: cannot combine discard() with backdrop sampling (incompatible with Direct3D 11 FXC); return vec4(0.0) instead", file)
 	}
+	if mod.EntryKind == "Material3D" && mod.Displace != nil {
+		if bad := findForbiddenVertexCall(mod.Displace, mod.DisplaceHelpers); bad != "" {
+			return fmt.Errorf("%s: portability error: %s() cannot be used inside a 3D displace (vertex) shader", file, bad)
+		}
+	}
 	return nil
+}
+
+func findForbiddenVertexCall(entry *Func, helpers []*Func) string {
+	forbidden := ""
+	checkBody := func(stmts []Stmt) {
+		if forbidden != "" {
+			return
+		}
+		VisitStmts(stmts, nil, func(e Expr, _ adt.Set[string]) bool {
+			if forbidden != "" {
+				return false
+			}
+			if c, ok := e.(*Call); ok {
+				switch c.Callee {
+				case "discard", "dfdx", "dfdy", "fwidth", "_amEvalShadow", "_amEvalPBR":
+					forbidden = c.Callee
+					return false
+				}
+			}
+			return true
+		})
+	}
+	checkBody(entry.Body)
+	for _, h := range helpers {
+		checkBody(h.Body)
+	}
+	return forbidden
 }
 
 // CanFuse reports whether a Module can participate in effect fusion and its EffectKind.

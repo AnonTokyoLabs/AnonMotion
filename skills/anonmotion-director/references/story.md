@@ -58,7 +58,7 @@ Put your recommendation first with a one-clause reason, and save all three in
 
 | Visual Form | How camera & cuts carry it |
 |---|---|
-| One continuous take | `<Camera>` or `<Scene3D>` glides smoothly from one area to the next without hard cuts |
+| One continuous take | `<Camera>` or `<ThreeCanvas>` glides smoothly from one area to the next without hard cuts |
 | Object-to-object chain | every beat ends on the element that becomes the next scene (Magic Move `match`/`fly`) |
 | Endless zoom | diving into a detail that expands into the next full frame |
 | Cut on the beat | crisp hard cuts locked to musical bars and accents |

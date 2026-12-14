@@ -16,9 +16,7 @@ import (
 
 	amencoder "github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
-	"github.com/egoist/mygo/plugins/render"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 //go:embed benchmark_scene.tsx
@@ -115,8 +113,8 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	}
 
 	if report.FFmpeg.Found && !opts.SkipEncoderProbe {
-		h264Def, h264List := probeCodecEncoders(report.FFmpeg.Path, render.H264)
-		hevcDef, hevcList := probeCodecEncoders(report.FFmpeg.Path, render.HEVC)
+		h264Def, h264List := probeCodecEncoders(report.FFmpeg.Path, hk.H264)
+		hevcDef, hevcList := probeCodecEncoders(report.FFmpeg.Path, hk.HEVC)
 		report.DefaultH264 = h264Def
 		report.DefaultHEVC = hevcDef
 		report.Encoders = append(report.Encoders, h264List...)
@@ -153,25 +151,26 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 
 func probeRenderers(ctx context.Context) RendererStatus {
 	var st RendererStatus
-	probeComp := render.Composition{
+	probeComp := hk.Composition{
 		Width:  16,
 		Height: 16,
 		FPS:    30,
 		Frames: 1,
-		View: func(_ render.Frame) {
-			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(15, 23, 42)))
+		Draw: func(p *hk.Painter, _ hk.Frame) {
+			w, h := p.Size()
+			p.Fill(hk.Rect{W: w, H: h}, hk.RGB(15, 23, 42), 0)
 		},
 	}
 
-	runProbe := func(r render.Renderer) (name string, dur time.Duration, err error) {
+	runProbe := func(r hk.Renderer) (name string, dur time.Duration, err error) {
 		start := time.Now()
 		var got string
-		err = render.Frames(ctx, probeComp, render.Options{
+		err = hk.Frames(ctx, probeComp, hk.Options{
 			Renderer: r,
 			From:     0,
 			To:       1,
 			Workers:  1,
-			Progress: func(p render.Progress) {
+			Progress: func(p hk.Progress) {
 				if p.Renderer != "" {
 					got = p.Renderer
 				}
@@ -180,7 +179,7 @@ func probeRenderers(ctx context.Context) RendererStatus {
 		return got, time.Since(start), err
 	}
 
-	autoName, autoDur, autoErr := runProbe(render.Auto)
+	autoName, autoDur, autoErr := runProbe(hk.Auto)
 	st.AutoName = autoName
 	st.AutoProbeMs = float64(autoDur.Microseconds()) / 1000.0
 	if autoErr != nil {
@@ -192,7 +191,7 @@ func probeRenderers(ctx context.Context) RendererStatus {
 		st.GPUAvailable = true
 		st.GPUName = autoName
 	} else {
-		gpuName, _, gpuErr := runProbe(render.GPU)
+		gpuName, _, gpuErr := runProbe(hk.GPU)
 		if gpuErr == nil {
 			st.GPUAvailable = true
 			st.GPUName = gpuName
@@ -204,7 +203,7 @@ func probeRenderers(ctx context.Context) RendererStatus {
 	if autoErr == nil && strings.EqualFold(strings.TrimSpace(autoName), "cpu") {
 		st.CPUAvailable = true
 	} else {
-		_, _, cpuErr := runProbe(render.CPU)
+		_, _, cpuErr := runProbe(hk.CPU)
 		if cpuErr == nil {
 			st.CPUAvailable = true
 		} else {
@@ -229,7 +228,7 @@ func probeBinary(ctx context.Context, name string) BinaryStatus {
 	return BinaryStatus{Found: true, Path: p, Version: firstLine}
 }
 
-func probeCodecEncoders(ffmpegPath string, codec render.Codec) (selected string, statuses []EncoderStatus) {
+func probeCodecEncoders(ffmpegPath string, codec hk.Codec) (selected string, statuses []EncoderStatus) {
 	selected, raw := amencoder.ProbeCodecEncoders(ffmpegPath, codec)
 	statuses = make([]EncoderStatus, len(raw))
 	for i, st := range raw {
@@ -405,9 +404,9 @@ func isAnonMotionTempName(name string) bool {
 
 // BenchmarkCase defines one renderer / encoder / worker configuration to benchmark.
 type BenchmarkCase struct {
-	Renderer render.Renderer
+	Renderer hk.Renderer
 	Encoder  string // "frames", "system", "ffmpeg", or "ffmpeg:<hwenc>" (e.g. "ffmpeg:nvenc", "ffmpeg:none")
-	Codec    render.Codec
+	Codec    hk.Codec
 	Workers  int
 	Preset   string
 }
@@ -583,11 +582,11 @@ func RunBenchmark(ctx context.Context, opts BenchmarkOptions) (BenchmarkReport, 
 // DefaultBenchmarkCases builds a sensible default matrix based on whether FFmpeg is installed.
 func DefaultBenchmarkCases() []BenchmarkCase {
 	cases := []BenchmarkCase{
-		{Renderer: render.Auto, Encoder: "frames", Codec: render.H264, Workers: 0},
-		{Renderer: render.Auto, Encoder: "system", Codec: render.H264, Workers: 0},
+		{Renderer: hk.Auto, Encoder: "frames", Codec: hk.H264, Workers: 0},
+		{Renderer: hk.Auto, Encoder: "system", Codec: hk.H264, Workers: 0},
 	}
 	if _, err := amencoder.ResolveFFmpegBin(""); err == nil {
-		cases = append(cases, BenchmarkCase{Renderer: render.Auto, Encoder: "ffmpeg", Codec: render.H264, Workers: 0})
+		cases = append(cases, BenchmarkCase{Renderer: hk.Auto, Encoder: "ffmpeg", Codec: hk.H264, Workers: 0})
 	}
 	return cases
 }
@@ -601,11 +600,11 @@ func FormatBenchmarkCaseLabel(c BenchmarkCase) string {
 	return fmt.Sprintf("renderer=%s encoder=%s workers=%s", rendererName(c.Renderer), c.Encoder, wStr)
 }
 
-func rendererName(r render.Renderer) string {
+func rendererName(r hk.Renderer) string {
 	switch r {
-	case render.GPU:
+	case hk.GPU:
 		return "gpu"
-	case render.CPU:
+	case hk.CPU:
 		return "cpu"
 	default:
 		return "auto"
@@ -626,13 +625,13 @@ func runSingleBenchmarkCase(
 
 	execOnce := func(runIdx int) (time.Duration, string, string, error) {
 		var actualRenderer, selectedEnc string
-		ro := render.Options{
+		ro := hk.Options{
 			Renderer: c.Renderer,
 			Codec:    c.Codec,
 			Workers:  c.Workers,
 			From:     from,
 			To:       to,
-			Progress: func(p render.Progress) {
+			Progress: func(p hk.Progress) {
 				if p.Renderer != "" && actualRenderer == "" {
 					actualRenderer = p.Renderer
 				}
@@ -644,19 +643,20 @@ func runSingleBenchmarkCase(
 		switch {
 		case encMode == "" || encMode == "frames":
 			selectedEnc = "none (frames only)"
-			err := eng.withVideoPass(ctx, from, to, c.Workers, false, func() error {
+			singlePass := c.Renderer != hk.CPU || eng.spec.MotionBlur.Samples <= 1
+			err := eng.withVideoPassMode(ctx, from, to, c.Workers, false, singlePass, func() error {
 				frameOpts := ro
-				if eng.spec.MotionBlur.Samples <= 1 {
+				if singlePass {
 					frameOpts.Workers = 1
 				}
-				return render.Frames(ctx, eng.Composition(), frameOpts, func(_ int, _ *image.RGBA) error {
+				return hk.Frames(ctx, eng.Composition(), frameOpts, func(_ int, _ *image.RGBA) error {
 					return nil
 				})
 			})
 			return time.Since(start), actualRenderer, selectedEnc, err
 
 		case encMode == "system":
-			ro.Encoder = render.System
+			ro.Encoder = hk.System
 			selectedEnc = "system"
 			outPath := filepath.Join(tmpDir, fmt.Sprintf("case-%d-run-%d.mp4", idx, runIdx))
 			err := eng.RenderVideoWithOptions(ctx, outPath, VideoEncodeOptions{
@@ -667,15 +667,15 @@ func runSingleBenchmarkCase(
 			return time.Since(start), actualRenderer, selectedEnc, err
 
 		case encMode == "ffmpeg" || strings.HasPrefix(encMode, "ffmpeg:"):
-			ro.Encoder = render.FFmpeg
+			ro.Encoder = hk.FFmpeg
 			hw := "auto"
 			if rest, ok := strings.CutPrefix(encMode, "ffmpeg:"); ok && rest != "" {
 				hw = rest
 			}
 			ext := ".mp4"
-			if c.Codec == render.VP9 {
+			if c.Codec == hk.VP9 {
 				ext = ".webm"
-			} else if c.Codec == render.ProRes || c.Codec == render.ProRes4444 {
+			} else if c.Codec == hk.ProRes || c.Codec == hk.ProRes4444 {
 				ext = ".mov"
 			}
 			outPath := filepath.Join(tmpDir, fmt.Sprintf("case-%d-run-%d%s", idx, runIdx, ext))

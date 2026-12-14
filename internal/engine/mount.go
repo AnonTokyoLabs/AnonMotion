@@ -3,15 +3,15 @@ package engine
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/plugins/render"
-	mygostyle "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 var (
@@ -130,7 +130,7 @@ func (vm *workerVM) withViewportStack(layerStage, fullViewport bool, fn func()) 
 	fn()
 }
 
-func (vm *workerVM) assignSiblingZ(el ui.Element, userZ int, hasUserZ, isAbs bool) {
+func (vm *workerVM) assignSiblingZ(el *ui.Element, userZ int, hasUserZ, isAbs bool) {
 	band := 0
 	if st := vm.stacks.Top(); st != nil {
 		if !isAbs && st.sawAbs {
@@ -145,7 +145,27 @@ func (vm *workerVM) assignSiblingZ(el ui.Element, userZ int, hasUserZ, isAbs boo
 	if !hasUserZ && band == 0 {
 		return
 	}
-	el.Style(mygostyle.ZIndex(scaleUserZIndex(userZ, band)))
+	el.Style.ZIndex = scaleUserZIndex(userZ, band)
+	el.Style.ZIndexSet = true
+}
+
+func (vm *workerVM) assignAnimKey(parent, el *ui.Element, tag string, keyVal engine.Value) {
+	if el == nil || !vm.eng.HasStatefulUI() {
+		return
+	}
+	parentKey := ""
+	idx := 0
+	if parent != nil {
+		parentKey = parent.Key
+		idx = len(parent.Children)
+	}
+	if !keyVal.IsNullish() {
+		if ks, err := vm.rt.Realm().ToString(keyVal); err == nil {
+			el.Key = parentKey + "/" + tag + "#" + ks.GoString()
+			return
+		}
+	}
+	el.Key = parentKey + "/" + tag + ":" + strconv.Itoa(idx)
 }
 
 func hasPropKey(r *engine.Realm, o *engine.Object, k engine.PropertyKey) bool {
@@ -171,9 +191,6 @@ func hasExplicitFlexLayoutProps(r *engine.Realm, o *engine.Object) bool {
 // compositing stage (<Layer>, <Sequence>, <Camera>, or composition root) should
 // overlay the full stage rather than sharing column flex height with an earlier
 // `fill` sibling (e.g. multiple stacked `<Canvas fill>` layers).
-// The first `fill` child stays in-flow (preserving layouts like a single
-// `<Canvas fill>` paired with a fixed-size sibling); any subsequent `fill`
-// sibling in the same stage overlays the full stage at (0, 0, W, H).
 func (vm *workerVM) shouldOverlayFill(r *engine.Realm, propsObj *engine.Object) bool {
 	st := vm.stacks.Top()
 	if propsObj == nil || st == nil {
@@ -198,6 +215,14 @@ func (vm *workerVM) shouldOverlayFill(r *engine.Realm, propsObj *engine.Object) 
 	return true
 }
 
+func applyOverlayFillStyle(el *ui.Element) {
+	el.Style.Absolute = true
+	el.Style.Top = ui.Px(0)
+	el.Style.Right = ui.Px(0)
+	el.Style.Bottom = ui.Px(0)
+	el.Style.Left = ui.Px(0)
+}
+
 func outerFillsAxes(r *engine.Realm, propsObj *engine.Object, overlayFill bool) (fillW, fillH bool) {
 	if overlayFill {
 		return true, true
@@ -217,14 +242,12 @@ func outerFillsAxes(r *engine.Realm, propsObj *engine.Object, overlayFill bool) 
 	return fillW, fillH
 }
 
-func applyInnerFill(el ui.Element, fillW, fillH bool) {
-	switch {
-	case fillW && fillH:
-		el.Style(mygostyle.Width(mygostyle.Fill), mygostyle.Height(mygostyle.Fill))
-	case fillW:
-		el.Style(mygostyle.Width(mygostyle.Fill))
-	case fillH:
-		el.Style(mygostyle.Height(mygostyle.Fill))
+func applyInnerFill(el *ui.Element, fillW, fillH bool) {
+	if fillW {
+		el.Style.Width = ui.Fill()
+	}
+	if fillH {
+		el.Style.Height = ui.Fill()
 	}
 }
 
@@ -265,13 +288,13 @@ func (vm *workerVM) resolveAssetSrc(r *engine.Realm, propsObj *engine.Object, ta
 	return id, false, nil
 }
 
-func applyImageFit(r *engine.Realm, img *ui.ImageElement, propsObj *engine.Object) {
+func applyImageFit(r *engine.Realm, img *ui.Element, propsObj *engine.Object) {
 	if fitStr, ok := effectivePropString(r, propsObj, keyObjectFit); ok {
-		img.Fit(parseImageFit(fitStr))
+		img.ObjectFit = parseImageFit(fitStr)
 		return
 	}
 	if fitStr, ok := propString(r, propsObj, engine.InternKey("fit")); ok {
-		img.Fit(parseImageFit(fitStr))
+		img.ObjectFit = parseImageFit(fitStr)
 	}
 }
 
@@ -288,10 +311,10 @@ func videoTargetFrame(r *engine.Realm, propsObj *engine.Object) int {
 	return max(0, int(math.Floor(frameIdx*rate+startFrom)))
 }
 
-func (vm *workerVM) mountSubFrame(sub render.Frame, children engine.Value) error {
+func (vm *workerVM) mountSubFrame(parent *ui.Element, sub hk.Frame, children engine.Value) error {
 	vm.pushFrame(sub)
 	defer vm.popFrame()
-	return vm.mountValue(children)
+	return vm.mountValue(parent, children)
 }
 
 func (vm *workerVM) mountPrecompTag(r *engine.Realm, tag string, propsObj *engine.Object, childrenVal engine.Value) error {
@@ -314,14 +337,34 @@ func (vm *workerVM) mountPrecompTag(r *engine.Realm, tag string, propsObj *engin
 				pf.canvases = append(pf.canvases, cmds)
 			}
 		}
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(nil, childrenVal)
 	case "PixelCanvas":
 		bmp, _, _, err := vm.buildPixelBitmap(r, propsObj)
 		if err != nil {
 			return err
 		}
 		pf.bitmaps = append(pf.bitmaps, bmp)
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(nil, childrenVal)
+	case "__Canvas3D":
+		if propsObj != nil {
+			s3Obj, err := vm.evalScene3DProp(r, propsObj)
+			if err != nil {
+				return err
+			}
+			if s3Obj != nil {
+				frame, rtBindings, vcBindings, maxRTSlot, err := vm.decodeScene3DObject(r, s3Obj)
+				if err != nil {
+					return err
+				}
+				pf.scenes3D = append(pf.scenes3D, &precompScene3D{
+					frame:      frame,
+					rtBindings: rtBindings,
+					vcBindings: vcBindings,
+					maxRTSlot:  maxRTSlot,
+				})
+			}
+		}
+		return vm.mountValue(nil, childrenVal)
 	case "__Video", "Video":
 		if propsObj != nil {
 			if id, _, err := vm.resolveAssetSrc(r, propsObj, "Video", "video"); err == nil {
@@ -331,10 +374,10 @@ func (vm *workerVM) mountPrecompTag(r *engine.Realm, tag string, propsObj *engin
 			}
 		}
 		return nil
-	case "Text", "Spacer", "Badge", "Button", "PrimaryButton", "Switch", "Slider", "Progress", "Image", "Img", "img", "br", "Path", "__Gif", "Gif":
+	case "Text", "Spacer", "Img", "img", "br", "Path", "__Gif", "Gif":
 		return nil
 	default:
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(nil, childrenVal)
 	}
 }
 
@@ -349,20 +392,15 @@ func (vm *workerVM) withTextStyle(style inheritedTextStyle, fn func()) {
 	fn()
 }
 
-func (vm *workerVM) mountTextNode(text string) {
-	if text == "" {
+func (vm *workerVM) mountTextNode(parent *ui.Element, text string) {
+	if text == "" || parent == nil {
 		return
 	}
 	el := ui.Text(text)
+	vm.assignAnimKey(parent, el, "Text", moejs.Undefined())
+	parent.Add(el)
 	vm.currentTextStyle().apply(el)
 	vm.assignSiblingZ(el, 0, false, false)
-}
-
-var textWidgets = map[string]func(string) ui.Element{
-	"Text":          func(s string) ui.Element { return ui.Text(s) },
-	"Badge":         func(s string) ui.Element { return ui.Badge(s) },
-	"Button":        func(s string) ui.Element { return ui.Button(s) },
-	"PrimaryButton": func(s string) ui.Element { return ui.PrimaryButton(s) },
 }
 
 var htmlContainerTags = adt.NewSet(
@@ -433,10 +471,9 @@ func isTextOnlyValue(r *engine.Realm, v engine.Value) bool {
 }
 
 // mountValue walks a JSX descriptor (or array/primitive) top-down and builds
-// live mygo/ui elements immediately under the active Frame context stack.
-// When vm.audioOnly or vm.precompOut is active, it walks the exact same control
-// flow without constructing ui.Elements.
-func (vm *workerVM) mountValue(v engine.Value) error {
+// ui.Element nodes under parent. When vm.audioOnly or vm.precompOut is active,
+// it walks the exact same control flow without constructing ui.Elements.
+func (vm *workerVM) mountValue(parent *ui.Element, v engine.Value) error {
 	if v.IsNullish() || v.IsBool() {
 		return nil
 	}
@@ -450,7 +487,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		if err != nil {
 			return err
 		}
-		vm.mountTextNode(s.GoString())
+		vm.mountTextNode(parent, s.GoString())
 		return nil
 	}
 	if !v.IsObject() {
@@ -459,7 +496,6 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	obj := v.AsObject()
 
 	if isArr, err := r.IsArray(v); err == nil && isArr {
-		vm.canUseRootShells = false
 		n, err := r.LengthOfArrayLike(obj)
 		if err != nil {
 			return err
@@ -470,7 +506,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 				if err != nil {
 					return err
 				}
-				if err := vm.mountValue(item); err != nil {
+				if err := vm.mountValue(nil, item); err != nil {
 					return err
 				}
 			}
@@ -479,7 +515,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		var textBuf strings.Builder
 		flushText := func() {
 			if textBuf.Len() > 0 {
-				vm.mountTextNode(textBuf.String())
+				vm.mountTextNode(parent, textBuf.String())
 				textBuf.Reset()
 			}
 		}
@@ -500,7 +536,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 				continue
 			}
 			flushText()
-			if err := vm.mountValue(item); err != nil {
+			if err := vm.mountValue(parent, item); err != nil {
 				return err
 			}
 		}
@@ -539,7 +575,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		if err != nil {
 			return err
 		}
-		return vm.mountValue(res)
+		return vm.mountValue(parent, res)
 	}
 
 	if !nodeType.IsString() {
@@ -556,25 +592,20 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 
 	switch tag {
 	case "__Fragment", "Fragment":
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(parent, childrenVal)
 	case "__ContextProvider":
-		return vm.mountContextProvider(r, propsObj, childrenVal)
+		return vm.mountContextProvider(parent, r, propsObj, childrenVal)
 	case "__Sequence", "Sequence":
-		vm.canUseRootShells = false
-		return vm.mountSequence(r, propsObj, childrenVal)
+		return vm.mountSequence(parent, r, propsObj, keyVal, childrenVal)
 	case "__Series", "Series":
-		vm.canUseRootShells = false
-		return vm.mountSeries(r, childrenVal)
+		return vm.mountSeries(parent, r, childrenVal)
 	case "__Loop", "Loop":
-		vm.canUseRootShells = false
-		return vm.mountLoop(r, propsObj, childrenVal)
+		return vm.mountLoop(parent, r, propsObj, keyVal, childrenVal)
 	case "__Layer":
-		return vm.mountLayer(r, propsObj, keyVal, childrenVal)
+		return vm.mountLayer(parent, r, propsObj, keyVal, childrenVal)
 	case "__Camera":
-		vm.canUseRootShells = false
-		return vm.mountCamera(r, propsObj, keyVal, childrenVal)
+		return vm.mountCamera(parent, r, propsObj, keyVal, childrenVal)
 	}
-	vm.canUseRootShells = false
 
 	if vm.audioOnly {
 		if (tag == "__Video" || tag == "Video") && propsObj != nil && !propBoolOr(r, propsObj, "muted", false) {
@@ -587,7 +618,7 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 			}
 		}
 		if !childrenVal.IsNullish() {
-			return vm.mountValue(childrenVal)
+			return vm.mountValue(nil, childrenVal)
 		}
 		return nil
 	}
@@ -602,7 +633,12 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		userZ, hasUserZ = effectivePropInt(r, propsObj, keyZIndex)
 	}
 	if isAbs && isInvisibleStatic(r, propsObj) {
-		el := ui.Box().Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Width(0), mygostyle.Height(0))
+		el := ui.Box()
+		el.Style.Absolute = true
+		el.Style.Width = ui.Px(0)
+		el.Style.Height = ui.Px(0)
+		vm.assignAnimKey(parent, el, tag, keyVal)
+		parent.Add(el)
 		vm.assignSiblingZ(el, userZ, hasUserZ, true)
 		return nil
 	}
@@ -612,172 +648,184 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		return err
 	}
 
-	mountInner := func(singleEffect *ui.ElementEffect, wrapped, fillW, fillH bool) error {
-		var el ui.Element
+	mountInner := func(dst *ui.Element, singleEffect hk.LayerEffect, wrapped, fillW, fillH bool) error {
+		var el *ui.Element
 		isContainer := false
 		childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
 
-		if ctor, ok := textWidgets[tag]; ok {
+		switch tag {
+		case "Text":
 			txt, err := collectText(r, childrenVal)
 			if err != nil {
 				return err
 			}
-			el = ctor(txt)
-			if tag == "Text" {
-				vm.currentTextStyle().apply(el)
-			}
-		} else if tagDefStyle, isHTMLText := htmlTextTagStyle(tag); isHTMLText {
-			if isTextOnlyValue(r, childrenVal) {
-				txt, err := collectText(r, childrenVal)
-				if err != nil {
-					return err
-				}
-				el = ui.Text(txt)
-				overlayTagDefaults(vm.currentTextStyle(), tagDefStyle).apply(el)
-			} else {
-				el, isContainer = ui.Row(), true
-				childTextStyle = mergeInheritedTextStyle(overlayTagDefaults(vm.currentTextStyle(), tagDefStyle), r, propsObj)
-			}
-		} else if htmlContainerTags.Has(tag) {
-			el, isContainer = ui.Box(), true
-			if disp, ok := effectivePropString(r, propsObj, keyDisplay); ok {
-				d := strings.ToLower(strings.TrimSpace(disp))
-				if (d == "flex" || d == "inline-flex") && !hasEffectivePropKey(r, propsObj, keyFlexDirection) {
-					el.Style(mygostyle.Direction(mygostyle.Horizontal))
-				}
-			}
-		} else {
-			switch tag {
-			case "Column":
-				el, isContainer = ui.Column(), true
-			case "Row":
-				el, isContainer = ui.Row(), true
-			case "Box":
-				el, isContainer = ui.Box(), true
-			case "br":
-				el = ui.Text("")
-			case "Spacer":
-				el = ui.Spacer()
-			case "Switch":
-				on := propsObj != nil && propBoolOr(r, propsObj, "checked", false)
-				label := ""
-				if propsObj != nil {
-					label = propStrOr(r, propsObj, "label", "")
-				}
-				el = ui.Switch(ui.NewSignal(on), label)
-			case "Slider":
-				val, lo, hi := 0.0, 0.0, 1.0
-				if propsObj != nil {
-					val = propFloatOr(r, propsObj, "value", 0)
-					lo = propFloatOr(r, propsObj, "min", 0)
-					hi = propFloatOr(r, propsObj, "max", 1)
-				}
-				el = ui.Slider(ui.NewSignal(val), lo, hi)
-			case "Progress":
-				val := 0.0
-				if propsObj != nil {
-					val = propFloatOr(r, propsObj, "value", 0)
-				}
-				el = ui.ProgressBar(val)
-			case "Image", "Img", "img":
-				id, _, err := vm.resolveAssetSrc(r, propsObj, tag, "image")
-				if err != nil {
-					return err
-				}
-				bmp, ok := vm.eng.assets.Image(id)
-				if !ok {
-					return fmt.Errorf("%s: unknown image handle %d", tag, id)
-				}
-				img := ui.Image(bmp)
-				applyImageFit(r, img, propsObj)
-				el = img.Element
-			case "__Video", "Video":
-				id, isStr, err := vm.resolveAssetSrc(r, propsObj, "Video", "video")
-				if err != nil {
-					return err
-				}
-				vc, ok := vm.eng.assets.Video(id)
-				if !ok {
-					return fmt.Errorf("Video: unknown video handle %d", id)
-				}
-				if isStr && !propBoolOr(r, propsObj, "muted", false) && vc.AudioSoundID() > 0 {
-					if err := vm.emitAudioCue(r, vc.AudioSoundID(), propsObj, propsVal); err != nil {
+			el = ui.Text(txt)
+			vm.currentTextStyle().apply(el)
+		default:
+			if tagDefStyle, isHTMLText := htmlTextTagStyle(tag); isHTMLText {
+				if isTextOnlyValue(r, childrenVal) {
+					txt, err := collectText(r, childrenVal)
+					if err != nil {
 						return err
 					}
-				}
-				targetFrame := videoTargetFrame(r, propsObj)
-				bmp, err := vc.FrameAtForRender(targetFrame, vm.rootFrameIdx, vm.eng.spec.MotionBlur.Samples <= 1)
-				if err != nil {
-					return fmt.Errorf("Video frame %d: %w", targetFrame, err)
-				}
-				img := ui.Image(bmp)
-				applyImageFit(r, img, propsObj)
-				el = img.Element
-			case "__Gif", "Gif":
-				id, _, err := vm.resolveAssetSrc(r, propsObj, "Gif", "gif")
-				if err != nil {
-					return err
-				}
-				gc, ok := vm.eng.assets.Gif(id)
-				if !ok {
-					return fmt.Errorf("Gif: unknown gif handle %d", id)
-				}
-				loop := propBoolOr(r, propsObj, "loop", true)
-				rate := propFloatOr(r, propsObj, "playbackRate", 1)
-				if rate <= 0 {
-					rate = 1
-				}
-				var bmp *ui.Bitmap
-				if explicitFrame, ok := propFloat(r, propsObj, engine.InternKey("gifFrame")); ok {
-					bmp = gc.FrameAtIndex(int(math.Floor(explicitFrame)), loop)
+					el = ui.Text(txt)
+					overlayTagDefaults(vm.currentTextStyle(), tagDefStyle).apply(el)
 				} else {
-					sec := 0.0
-					if f, ok := vm.currentFrame(); ok {
-						frameIdx := propFloatOr(r, propsObj, "frame", float64(f.Index())) + propFloatOr(r, propsObj, "startFrom", 0)
-						fps := f.FPS
-						if fps <= 0 {
-							fps = 30
-						}
-						sec = (frameIdx / fps) * rate
+					el, isContainer = ui.Row(), true
+					childTextStyle = mergeInheritedTextStyle(overlayTagDefaults(vm.currentTextStyle(), tagDefStyle), r, propsObj)
+				}
+			} else if htmlContainerTags.Has(tag) {
+				el, isContainer = ui.Box(), true
+				if disp, ok := effectivePropString(r, propsObj, keyDisplay); ok {
+					d := strings.ToLower(strings.TrimSpace(disp))
+					if (d == "flex" || d == "inline-flex") && !hasEffectivePropKey(r, propsObj, keyFlexDirection) {
+						el.Style.FlexDirection = ui.FlexRow
 					}
-					bmp = gc.FrameAtSeconds(sec, loop)
 				}
-				if bmp == nil {
-					return fmt.Errorf("Gif: empty gif clip %d", id)
+			} else {
+				switch tag {
+				case "Column":
+					el, isContainer = ui.Column(), true
+				case "Row":
+					el, isContainer = ui.Row(), true
+				case "Box":
+					el, isContainer = ui.Box(), true
+				case "br":
+					el = ui.Text("")
+				case "Spacer":
+					el = ui.Spacer()
+				case "Img", "img":
+					id, _, err := vm.resolveAssetSrc(r, propsObj, tag, "image")
+					if err != nil {
+						return err
+					}
+					bmp, ok := vm.eng.assets.Image(id)
+					if !ok {
+						return fmt.Errorf("%s: unknown image handle %d", tag, id)
+					}
+					el = ui.Image(bmp)
+					applyImageFit(r, el, propsObj)
+				case "__Video", "Video":
+					id, isStr, err := vm.resolveAssetSrc(r, propsObj, "Video", "video")
+					if err != nil {
+						return err
+					}
+					vc, ok := vm.eng.assets.Video(id)
+					if !ok {
+						return fmt.Errorf("Video: unknown video handle %d", id)
+					}
+					if isStr && !propBoolOr(r, propsObj, "muted", false) && vc.AudioSoundID() > 0 {
+						if err := vm.emitAudioCue(r, vc.AudioSoundID(), propsObj, propsVal); err != nil {
+							return err
+						}
+					}
+					targetFrame := videoTargetFrame(r, propsObj)
+					bmp, err := vc.FrameAtForRender(targetFrame, vm.rootFrameIdx, vm.eng.spec.MotionBlur.Samples <= 1)
+					if err != nil {
+						return fmt.Errorf("Video frame %d: %w", targetFrame, err)
+					}
+					el = ui.Image(bmp)
+					applyImageFit(r, el, propsObj)
+				case "__Gif", "Gif":
+					id, _, err := vm.resolveAssetSrc(r, propsObj, "Gif", "gif")
+					if err != nil {
+						return err
+					}
+					gc, ok := vm.eng.assets.Gif(id)
+					if !ok {
+						return fmt.Errorf("Gif: unknown gif handle %d", id)
+					}
+					loop := propBoolOr(r, propsObj, "loop", true)
+					rate := propFloatOr(r, propsObj, "playbackRate", 1)
+					if rate <= 0 {
+						rate = 1
+					}
+					var bmp *hk.Bitmap
+					if explicitFrame, ok := propFloat(r, propsObj, engine.InternKey("gifFrame")); ok {
+						bmp = gc.FrameAtIndex(int(math.Floor(explicitFrame)), loop)
+					} else {
+						sec := 0.0
+						if f, ok := vm.currentFrame(); ok {
+							frameIdx := propFloatOr(r, propsObj, "frame", float64(f.Index())) + propFloatOr(r, propsObj, "startFrom", 0)
+							fps := f.FPS
+							if fps <= 0 {
+								fps = 30
+							}
+							sec = (frameIdx / fps) * rate
+						}
+						bmp = gc.FrameAtSeconds(sec, loop)
+					}
+					if bmp == nil {
+						return fmt.Errorf("Gif: empty gif clip %d", id)
+					}
+					el = ui.Image(bmp)
+					applyImageFit(r, el, propsObj)
+				case "Path":
+					if el, err = vm.buildPathElement(r, propsObj); err != nil {
+						return err
+					}
+				case "Canvas":
+					if el, err = vm.buildCanvasElement(r, propsObj, wrapped); err != nil {
+						return err
+					}
+					isContainer = true
+				case "PixelCanvas":
+					if el, err = vm.buildPixelCanvasElement(r, propsObj); err != nil {
+						return err
+					}
+				case "ShaderFill":
+					if el, err = vm.buildShaderFillElement(r, propsObj); err != nil {
+						return err
+					}
+					isContainer = true
+				case "__Canvas3D":
+					var rtSlots []*hk.Bitmap
+					if el, rtSlots, err = vm.buildCanvas3DElement(r, propsObj); err != nil {
+						return err
+					}
+					if el.Key == "" {
+						vm.assignAnimKey(dst, el, tag, keyVal)
+					}
+					dst.Add(el)
+					if len(rtSlots) > 0 && !childrenVal.IsNullish() {
+						prevRT := vm.renderTexSlots
+						vm.renderTexSlots = rtSlots
+						var childErr error
+						vm.withTextStyle(childTextStyle, func() {
+							vm.withChildStack(false, func() {
+								childErr = vm.mountValue(el, childrenVal)
+							})
+						})
+						vm.renderTexSlots = prevRT
+						if childErr != nil {
+							return childErr
+						}
+					}
+					goto postAttach
+				case "__RenderTexture":
+					if el, err = vm.buildRenderTextureElement(r, propsObj); err != nil {
+						return err
+					}
+					isContainer = true
+				default:
+					return fmt.Errorf("anonmotion: unknown element <%s>", tag)
 				}
-				img := ui.Image(bmp)
-				applyImageFit(r, img, propsObj)
-				el = img.Element
-			case "Path":
-				if el, err = vm.buildPathElement(r, propsObj); err != nil {
-					return err
-				}
-			case "Canvas":
-				if el, err = vm.buildCanvasElement(r, propsObj, wrapped); err != nil {
-					return err
-				}
-				isContainer = true
-			case "PixelCanvas":
-				if el, err = vm.buildPixelCanvasElement(r, propsObj); err != nil {
-					return err
-				}
-			case "ShaderFill":
-				if el, err = vm.buildShaderFillElement(r, propsObj); err != nil {
-					return err
-				}
-				isContainer = true
-			default:
-				return fmt.Errorf("anonmotion: unknown element <%s>", tag)
 			}
 		}
 
+		if el.Key == "" {
+			vm.assignAnimKey(dst, el, tag, keyVal)
+		}
+		dst.Add(el)
+
+	postAttach:
 		var skip adt.Set[string]
 		if wrapped {
 			skip = wrappedOuterProps // the outer effect wrapper owns layout, transforms, and opacity
 			applyInnerFill(el, fillW, fillH)
 		} else {
 			if overlayFill {
-				el.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
+				applyOverlayFillStyle(el)
 				skip = skipFillProp
 			}
 			vm.assignSiblingZ(el, userZ, hasUserZ, isAbs)
@@ -786,15 +834,13 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 			return err
 		}
 		if singleEffect != nil {
-			el.Effect(*singleEffect)
+			el.Style.Effect = singleEffect
 		}
 		if isContainer && !childrenVal.IsNullish() {
 			var childErr error
-			el.Children(func() {
-				vm.withTextStyle(childTextStyle, func() {
-					vm.withChildStack(false, func() {
-						childErr = vm.mountValue(childrenVal)
-					})
+			vm.withTextStyle(childTextStyle, func() {
+				vm.withChildStack(false, func() {
+					childErr = vm.mountValue(el, childrenVal)
 				})
 			})
 			return childErr
@@ -803,25 +849,28 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 	}
 
 	if len(effectsChain) == 0 {
-		return mountInner(nil, false, false, false)
+		return mountInner(parent, nil, false, false, false)
 	}
-	if handled, err := vm.tryMountPooledLeafEffects(r, tag, propsObj, propsVal, childrenVal, effectsChain, overlayFill, isAbs, userZ, hasUserZ); handled || err != nil {
+	if handled, err := vm.tryMountPooledLeafEffects(parent, r, tag, propsObj, propsVal, childrenVal, effectsChain, overlayFill, isAbs, userZ, hasUserZ); handled || err != nil {
 		return err
 	}
 	if len(effectsChain) == 1 {
-		return mountInner(&effectsChain[0], false, false, false)
+		return mountInner(parent, effectsChain[0], false, false, false)
 	}
 	fillW, fillH := outerFillsAxes(r, propsObj, overlayFill)
-	var wrapChain func(idx int) error
-	wrapChain = func(idx int) error {
+	var wrapChain func(dst *ui.Element, idx int) error
+	wrapChain = func(dst *ui.Element, idx int) error {
 		if idx == 0 {
-			return mountInner(&effectsChain[0], true, fillW, fillH)
+			return mountInner(dst, effectsChain[0], true, fillW, fillH)
 		}
-		box := ui.Box().Effect(effectsChain[idx])
+		box := ui.Box()
+		box.Style.Effect = effectsChain[idx]
+		vm.assignAnimKey(dst, box, "EffectWrap", keyVal)
+		dst.Add(box)
 		if idx == len(effectsChain)-1 {
 			var outerSkip adt.Set[string]
 			if overlayFill {
-				box.Style(mygostyle.Position(mygostyle.Absolute), mygostyle.Top(0), mygostyle.Right(0), mygostyle.Bottom(0), mygostyle.Left(0))
+				applyOverlayFillStyle(box)
 				outerSkip = skipFillProp
 			}
 			if err := applyOuterProps(r, box, propsObj, wrappedOuterProps, outerSkip); err != nil {
@@ -831,23 +880,21 @@ func (vm *workerVM) mountValue(v engine.Value) error {
 		} else {
 			applyInnerFill(box, fillW, fillH)
 		}
-		var innerErr error
-		box.Children(func() { innerErr = wrapChain(idx - 1) })
-		return innerErr
+		return wrapChain(box, idx-1)
 	}
-	return wrapChain(len(effectsChain) - 1)
+	return wrapChain(parent, len(effectsChain)-1)
 }
 
-func (vm *workerVM) mountContextProvider(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
+func (vm *workerVM) mountContextProvider(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
 	if id, ok := propInt(r, propsObj, keyAssetID); ok {
 		val, _ := propsObj.Get(r, keyValue, engine.ObjectValue(propsObj))
 		vm.contextStack.Push(contextEntry{id: int64(id), val: val})
 		defer vm.contextStack.Pop()
 	}
-	return vm.mountValue(childrenVal)
+	return vm.mountValue(parent, childrenVal)
 }
 
-func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premountFor, postmountFor int, layoutNone bool, childrenVal engine.Value) error {
+func (vm *workerVM) mountSequenceWindow(parent *ui.Element, f hk.Frame, from, duration, premountFor, postmountFor int, layoutNone bool, keyVal, childrenVal engine.Value) error {
 	sub := f.Shift(from, duration)
 	active := sub.Shows()
 	fIdx := f.Index()
@@ -859,24 +906,24 @@ func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premount
 		if !active {
 			return nil
 		}
-		return vm.mountSubFrame(sub, childrenVal)
+		return vm.mountSubFrame(nil, sub, childrenVal)
 	}
 	if vm.precompOut != nil {
 		if !mounted {
 			return nil
 		}
-		return vm.mountSubFrame(sub, childrenVal)
+		return vm.mountSubFrame(nil, sub, childrenVal)
 	}
 
 	hidden := inPremount || inPostmount
-	mountChildren := func() error {
+	mountChildren := func(dst *ui.Element) error {
 		if !hidden {
-			return vm.mountSubFrame(sub, childrenVal)
+			return vm.mountSubFrame(dst, sub, childrenVal)
 		}
 		prevMute := vm.muteAudio
 		vm.muteAudio = true
 		defer func() { vm.muteAudio = prevMute }()
-		return vm.mountSubFrame(sub, childrenVal)
+		return vm.mountSubFrame(dst, sub, childrenVal)
 	}
 
 	if layoutNone {
@@ -884,12 +931,14 @@ func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premount
 			return nil
 		}
 		if !hidden {
-			return mountChildren()
+			return mountChildren(parent)
 		}
-		var childErr error
-		el := ui.Box().Style(mygostyle.Opacity(0))
-		el.Children(func() { childErr = mountChildren() })
-		return childErr
+		el := ui.Box()
+		el.Style.Opacity = 0
+		el.Style.OpacitySet = true
+		vm.assignAnimKey(parent, el, "Sequence", keyVal)
+		parent.Add(el)
+		return mountChildren(el)
 	}
 
 	var childErr error
@@ -898,23 +947,24 @@ func (vm *workerVM) mountSequenceWindow(f render.Frame, from, duration, premount
 		parentFull = st.fullViewport
 	}
 	// Always mount the Layer even while inactive to preserve sibling identity
-	// and Enter/Exit transitions (matching render.Frame.Sequence).
-	el := render.Layer()
+	// and Enter/Exit transitions.
+	el := ui.Layer()
 	if hidden {
-		el.Style(mygostyle.Opacity(0))
+		el.Style.Opacity = 0
+		el.Style.OpacitySet = true
 	}
+	vm.assignAnimKey(parent, el, "Sequence", keyVal)
+	parent.Add(el)
 	vm.assignSiblingZ(el, 0, false, true)
-	el.Children(func() {
-		if mounted {
-			vm.withViewportStack(true, parentFull, func() {
-				childErr = mountChildren()
-			})
-		}
-	})
+	if mounted {
+		vm.withViewportStack(true, parentFull, func() {
+			childErr = mountChildren(el)
+		})
+	}
 	return childErr
 }
 
-func (vm *workerVM) mountSequence(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
+func (vm *workerVM) mountSequence(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
 	f, ok := vm.currentFrame()
 	if !ok {
 		return fmt.Errorf("<Sequence> requires an active frame")
@@ -928,10 +978,10 @@ func (vm *workerVM) mountSequence(r *engine.Realm, propsObj *engine.Object, chil
 		postmountFor = max(0, propIntOr(r, propsObj, "postmountFor", 0))
 		layoutNone = propStrOr(r, propsObj, "layout", "") == "none"
 	}
-	return vm.mountSequenceWindow(f, from, duration, premountFor, postmountFor, layoutNone, childrenVal)
+	return vm.mountSequenceWindow(parent, f, from, duration, premountFor, postmountFor, layoutNone, keyVal, childrenVal)
 }
 
-func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error {
+func (vm *workerVM) mountSeries(parent *ui.Element, r *engine.Realm, childrenVal engine.Value) error {
 	f, ok := vm.currentFrame()
 	if !ok {
 		return fmt.Errorf("<Series> requires an active frame")
@@ -954,6 +1004,7 @@ func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error
 			return fmt.Errorf("<Series> children must be <Series.Sequence>")
 		}
 		pv, _ := obj.Get(r, keyProps, item)
+		kv, _ := obj.Get(r, keyKey, item)
 		var po *engine.Object
 		var subChildren engine.Value = moejs.Undefined()
 		if pv.IsObject() {
@@ -972,7 +1023,7 @@ func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error
 			layoutNone = propStrOr(r, po, "layout", "") == "none"
 		}
 		from := max(0, cursor+offset)
-		if err := vm.mountSequenceWindow(f, from, duration, premountFor, postmountFor, layoutNone, subChildren); err != nil {
+		if err := vm.mountSequenceWindow(parent, f, from, duration, premountFor, postmountFor, layoutNone, kv, subChildren); err != nil {
 			return err
 		}
 		if duration > 0 {
@@ -982,7 +1033,7 @@ func (vm *workerVM) mountSeries(r *engine.Realm, childrenVal engine.Value) error
 	return nil
 }
 
-func (vm *workerVM) mountLoop(r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
+func (vm *workerVM) mountLoop(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
 	f, ok := vm.currentFrame()
 	if !ok {
 		return fmt.Errorf("<Loop> requires an active frame")
@@ -1010,33 +1061,33 @@ func (vm *workerVM) mountLoop(r *engine.Realm, propsObj *engine.Object, children
 		if !active {
 			return nil
 		}
-		return vm.mountSubFrame(sub, childrenVal)
+		return vm.mountSubFrame(parent, sub, childrenVal)
 	}
 	var childErr error
-	el := render.Layer()
+	el := ui.Layer()
+	vm.assignAnimKey(parent, el, "Loop", keyVal)
+	parent.Add(el)
 	vm.assignSiblingZ(el, 0, false, true)
-	el.Children(func() {
-		if active {
-			vm.withChildStack(true, func() {
-				childErr = vm.mountSubFrame(sub, childrenVal)
-			})
-		}
-	})
+	if active {
+		vm.withChildStack(true, func() {
+			childErr = vm.mountSubFrame(el, sub, childrenVal)
+		})
+	}
 	return childErr
 }
 
-func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
-	canHoistRoot := vm.canUseRootShells
-	vm.canUseRootShells = false
+func (vm *workerVM) mountLayer(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
 	if vm.audioOnly || vm.precompOut != nil {
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(nil, childrenVal)
 	}
 	userZ, hasUserZ := 0, false
 	if propsObj != nil {
 		userZ, hasUserZ = effectivePropInt(r, propsObj, keyZIndex)
 	}
 	if isInvisibleStatic(r, propsObj) {
-		el := render.Layer()
+		el := ui.Layer()
+		vm.assignAnimKey(parent, el, "Layer", keyVal)
+		parent.Add(el)
 		vm.assignSiblingZ(el, userZ, hasUserZ, true)
 		return nil
 	}
@@ -1051,24 +1102,6 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 	}
 	isFullViewport := parentFull && canHoistRootLayerEffects(r, propsObj)
 	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
-	if canHoistRoot && vm.rootShells != nil && len(effectsChain) > 0 && len(effectsChain) <= maxRetainedRootEffects && canHoistRootLayerEffects(r, propsObj) {
-		vm.rootShells.apply(effectsChain)
-		vm.rootShellsUsed = true
-		el := render.Layer()
-		vm.assignSiblingZ(el, userZ, hasUserZ, true)
-		if err := applyProps(vm, el, propsObj); err != nil {
-			return err
-		}
-		var childErr error
-		el.Children(func() {
-			vm.withTextStyle(childTextStyle, func() {
-				vm.withViewportStack(isStage, isFullViewport, func() {
-					childErr = vm.mountValue(childrenVal)
-				})
-			})
-		})
-		return childErr
-	}
 	if isFullViewport && len(effectsChain) > 0 {
 		for k, fx := range effectsChain {
 			if fx != nil {
@@ -1078,23 +1111,23 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 			}
 		}
 	}
-	var mountLayered func(idx int) error
-	mountLayered = func(idx int) error {
-		el := render.Layer()
+	var mountLayered func(dst *ui.Element, idx int) error
+	mountLayered = func(dst *ui.Element, idx int) error {
+		el := ui.Layer()
+		vm.assignAnimKey(dst, el, "Layer", keyVal)
+		dst.Add(el)
 		if len(effectsChain) <= 1 {
 			vm.assignSiblingZ(el, userZ, hasUserZ, true)
 			if err := applyProps(vm, el, propsObj); err != nil {
 				return err
 			}
 			if len(effectsChain) == 1 {
-				el.Effect(effectsChain[0])
+				el.Style.Effect = effectsChain[0]
 			}
 			var childErr error
-			el.Children(func() {
-				vm.withTextStyle(childTextStyle, func() {
-					vm.withViewportStack(isStage, isFullViewport, func() {
-						childErr = vm.mountValue(childrenVal)
-					})
+			vm.withTextStyle(childTextStyle, func() {
+				vm.withViewportStack(isStage, isFullViewport, func() {
+					childErr = vm.mountValue(el, childrenVal)
 				})
 			})
 			return childErr
@@ -1104,38 +1137,36 @@ func (vm *workerVM) mountLayer(r *engine.Realm, propsObj *engine.Object, keyVal,
 				return err
 			}
 			vm.assignSiblingZ(el, userZ, hasUserZ, true)
-			el.Effect(effectsChain[idx])
+			el.Style.Effect = effectsChain[idx]
 		} else if idx > 0 {
-			el.Effect(effectsChain[idx])
+			el.Style.Effect = effectsChain[idx]
 		} else {
 			if err := applyPropsSkipping(vm, el, propsObj, wrappedOuterLayerProps); err != nil {
 				return err
 			}
-			el.Effect(effectsChain[0])
+			el.Style.Effect = effectsChain[0]
 			var childErr error
-			el.Children(func() {
-				vm.withTextStyle(childTextStyle, func() {
-					vm.withViewportStack(isStage, isFullViewport, func() {
-						childErr = vm.mountValue(childrenVal)
-					})
+			vm.withTextStyle(childTextStyle, func() {
+				vm.withViewportStack(isStage, isFullViewport, func() {
+					childErr = vm.mountValue(el, childrenVal)
 				})
 			})
 			return childErr
 		}
-		var childErr error
-		el.Children(func() { childErr = mountLayered(idx - 1) })
-		return childErr
+		return mountLayered(el, idx-1)
 	}
-	return mountLayered(max(0, len(effectsChain)-1))
+	return mountLayered(parent, max(0, len(effectsChain)-1))
 }
 
 // mountCamera renders a virtual viewport transform (x, y, zoom, rotation) over
 // its children — ideal for giant-canvas explainers and pen-following shots.
-func (vm *workerVM) mountCamera(r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
+func (vm *workerVM) mountCamera(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, keyVal, childrenVal engine.Value) error {
 	if vm.audioOnly || vm.precompOut != nil {
-		return vm.mountValue(childrenVal)
+		return vm.mountValue(nil, childrenVal)
 	}
-	el := render.Layer()
+	el := ui.Layer()
+	vm.assignAnimKey(parent, el, "Camera", keyVal)
+	parent.Add(el)
 	userZ, hasUserZ := 0, false
 	x, y, rot, zoom, ox, oy := 0.0, 0.0, 0.0, 1.0, 0.5, 0.5
 	if propsObj != nil {
@@ -1150,32 +1181,30 @@ func (vm *workerVM) mountCamera(r *engine.Realm, propsObj *engine.Object, keyVal
 		oy = propFloatOr(r, propsObj, "originY", 0.5)
 	}
 	vm.assignSiblingZ(el, userZ, hasUserZ, true)
-	var list []mygostyle.Transform
+	var list []ui.Transform
 	if zoom != 1 {
-		list = append(list, mygostyle.Transform{Scale: float32(zoom)})
+		list = append(list, ui.Transform{Scale: float32(zoom)})
 	}
 	if rot != 0 {
-		list = append(list, mygostyle.Transform{Rotate: float32(rot)})
+		list = append(list, ui.Transform{Rotate: float32(rot)})
 	}
 	if x != 0 || y != 0 {
-		list = append(list, mygostyle.Transform{X: float32(-x), Y: float32(-y)})
+		list = append(list, ui.Transform{X: float32(-x), Y: float32(-y)})
 	}
-	attrs := []mygostyle.Attr{mygostyle.Origin(float32(ox), float32(oy))}
+	el.Style.Pose.OriginX, el.Style.Pose.OriginXSet = float32(ox), true
+	el.Style.Pose.OriginY, el.Style.Pose.OriginYSet = float32(oy), true
 	if len(list) > 0 {
-		attrs = append(attrs, ui.Transforms(list))
+		el.Style.Transforms = list
 	}
-	el.Style(attrs...)
 	if err := applyProps(vm, el, propsObj); err != nil {
 		return err
 	}
 	isStage := !hasExplicitFlexLayoutProps(r, propsObj)
 	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
 	var childErr error
-	el.Children(func() {
-		vm.withTextStyle(childTextStyle, func() {
-			vm.withChildStack(isStage, func() {
-				childErr = vm.mountValue(childrenVal)
-			})
+	vm.withTextStyle(childTextStyle, func() {
+		vm.withChildStack(isStage, func() {
+			childErr = vm.mountValue(el, childrenVal)
 		})
 	})
 	return childErr
@@ -1183,7 +1212,7 @@ func (vm *workerVM) mountCamera(r *engine.Realm, propsObj *engine.Object, keyVal
 
 // buildPathElement creates a Box whose draw-only callback paints an SVG path
 // with optional Trim(from, to) stroke animation and fill.
-func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (ui.Element, error) {
+func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (*ui.Element, error) {
 	el := ui.Box()
 	if propsObj == nil {
 		return el, nil
@@ -1200,14 +1229,14 @@ func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (
 	pathToDraw := basePath
 	if tv, ok := propVal(r, propsObj, keyTrim); ok {
 		if nums, err := jsFloatSlice(r, tv); err == nil && len(nums) == 2 {
-			pathToDraw = basePath.Trim(float32(nums[0]), float32(nums[1]))
+			pathToDraw = basePath.Clone().Trim(float32(nums[0]), float32(nums[1]))
 		} else if n, err := r.ToNumber(tv); err == nil {
-			pathToDraw = basePath.Trim(0, float32(n))
+			pathToDraw = basePath.Clone().Trim(0, float32(n))
 		}
 	}
 
 	strokeWidth := float32(propFloatOr(r, propsObj, "strokeWidth", 2))
-	var strokeCol, fillCol mygostyle.Color
+	var strokeCol, fillCol hk.Color
 	hasStroke, hasFill := false, false
 	if sc, ok := propString(r, propsObj, keyStroke); ok && sc != "" {
 		if strokeCol, err = parseColor(sc); err != nil {
@@ -1226,7 +1255,7 @@ func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (
 		pathScale = float32(ps)
 	}
 
-	el.Draw(func(p *ui.Painter, rect ui.Rect) {
+	el.Draw = func(p *hk.Painter, rect hk.Rect) {
 		drawFn := func() {
 			if hasFill {
 				p.FillPath(pathToDraw, fillCol)
@@ -1236,11 +1265,11 @@ func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (
 			}
 		}
 		if pathScale != 1 || rect.X != 0 || rect.Y != 0 {
-			p.Transform(ui.Translation(rect.X, rect.Y).Then(ui.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
+			p.Transform(hk.Translation(rect.X, rect.Y).Then(hk.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
 		} else {
 			drawFn()
 		}
-	})
+	}
 	return el, nil
 }
 

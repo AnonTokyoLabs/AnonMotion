@@ -1,7 +1,6 @@
-import { useFrame } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
-import { Path2D } from "@anonmotion/canvas";
-import type { ImageHandle } from "@anonmotion/core";
+import { useFrame, type ImageHandle } from "anonmotion";
+import { Canvas, Path2D } from "@anonmotion/canvas";
+
 import cues from "./cues.json";
 import metaData from "./assets/stickers/meta.json";
 import { MAP_BOUNDS, drawWorldMap, projGeo } from "./map";

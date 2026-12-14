@@ -1,5 +1,5 @@
-import { Composition, AbsoluteFill, Sequence } from "@anonmotion/core";
-import { Canvas } from "@anonmotion/ui";
+import { Composition, AbsoluteFill, Sequence } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 
 const Main = () => (
   <AbsoluteFill>

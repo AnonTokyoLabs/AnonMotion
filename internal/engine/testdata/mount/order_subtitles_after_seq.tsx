@@ -1,9 +1,10 @@
-import { Composition, Layer, Sequence, Canvas } from "anonmotion";
+import { Composition, AbsoluteFill, Sequence } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 
 const Main = () => (
-  <Layer>
+  <AbsoluteFill>
     <Sequence from={0} duration={10}>
-      <Layer background="#0000ff" />
+      <AbsoluteFill background="#0000ff" />
     </Sequence>
     <Canvas
       fill
@@ -13,7 +14,7 @@ const Main = () => (
         ctx.fillRect(40, 80, 120, 24);
       }}
     />
-  </Layer>
+  </AbsoluteFill>
 );
 
 export default () => (

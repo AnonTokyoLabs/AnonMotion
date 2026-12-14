@@ -3,10 +3,34 @@
 
 import {
   shader,
-  vec2, vec3, vec4, float,
-  sin, cos, atan2, pow, exp, sqrt, inversesqrt, abs, floor, fract, mod,
-  min, max, clamp, mix, smoothstep, length, dot, normalize, reflect,
-  type Vec2, type Vec3, type Vec4, type Float,
+  vec2,
+  vec3,
+  vec4,
+  float,
+  sin,
+  cos,
+  atan2,
+  pow,
+  exp,
+  sqrt,
+  inversesqrt,
+  abs,
+  floor,
+  fract,
+  mod,
+  min,
+  max,
+  clamp,
+  mix,
+  smoothstep,
+  length,
+  dot,
+  normalize,
+  reflect,
+  type Vec2,
+  type Vec3,
+  type Vec4,
+  type Float,
 } from "@anonmotion/shader";
 
 const PI = 3.14159265;
@@ -137,27 +161,31 @@ function sdGlyphT(lp: Vec3): Float {
 function evalSweep(xy: Vec2, tf: Float): Vec2 {
   "use gpu";
   const u0 = dot(xy.sub(vec2(-1.8, 0.2)), vec2(0.34, -0.94)) - 3.4 * (tf - 0.12);
-  const s0 = exp(-(u0 * u0) / (0.80 * 0.80));
-  const t0 = exp(-(u0 * u0) / (0.72 * 0.72));
+  const q0 = -(u0 * u0);
+  const s0 = exp(q0 * 1.5625);
+  const t0 = exp(q0 * 1.9290123);
 
   const u1 = dot(xy, vec2(0.9709, 0.2395)) - 7.28 * (tf - 3.61);
-  const s1 = exp(-(u1 * u1) / (0.75 * 0.75));
-  const t1 = exp(-(u1 * u1) / (0.675 * 0.675));
+  const q1 = -(u1 * u1);
+  const s1 = exp(q1 * 1.7777778);
+  const t1 = exp(q1 * 2.1947874);
 
-  const rP = length(xy.sub(vec2(-1.81, 0.0)));
   const tauP = tf - 0.50;
   let s2 = 0.0;
   let t2 = 0.0;
   if (tauP > 0.0) {
+    const rP = length(xy.sub(vec2(-1.81, 0.0)));
     const u2 = rP - 3.0 * tauP;
-    const env = exp(-tauP / 1.1) * clamp(rP / 0.8, 0.0, 1.0);
-    s2 = exp(-(u2 * u2) / (0.80 * 0.80)) * env;
-    t2 = exp(-(u2 * u2) / (0.72 * 0.72)) * env;
+    const q2 = -(u2 * u2);
+    const env = exp(-tauP * 0.9090909) * clamp(rP * 1.25, 0.0, 1.0);
+    s2 = exp(q2 * 1.5625) * env;
+    t2 = exp(q2 * 1.9290123) * env;
   }
 
   const u3 = -(xy.y - 3.0) - 1.2 * (tf - 9.3);
-  const s3 = exp(-(u3 * u3) / (1.10 * 1.10));
-  const t3 = exp(-(u3 * u3) / (0.99 * 0.99));
+  const q3 = -(u3 * u3);
+  const s3 = exp(q3 * 0.8264463);
+  const t3 = exp(q3 * 1.0203041);
 
   const h = 0.26 * s0 + 0.10 * s1 + 0.30 * s2 + 0.06 * s3;
   const fx = clamp(1.0 * t0 + 0.55 * t1 + 0.85 * t2 + 0.19 * t3, 0.0, 1.0);
@@ -168,8 +196,8 @@ function evalRipple(r: Float, tau: Float, spd: Float, lam: Float, amp: Float, de
   "use gpu";
   if (tau <= 0.0) return 0.0;
   const rho = r - spd * tau;
-  const env = (exp(-(rho * rho) / (1.21 * lam * lam)) * exp(-tau / dec)) / sqrt(1.0 + r / 0.6);
-  return amp * env * cos((2.0 * PI * rho) / lam);
+  const env = exp(-(rho * rho) / (1.21 * lam * lam) - tau / dec) * inversesqrt(1.0 + r * 1.6666667);
+  return amp * env * cos((6.2831853 * rho) / lam);
 }
 
 function sampleStudioEnv(rd: Vec3): Vec3 {
@@ -272,10 +300,12 @@ export function soft3DShader(p: Soft3DShaderInput) {
 
     const rb0 = length(xy.sub(vec2(BALL_X, 0.0)));
     dz += evalRipple(rb0, u.FieldTime - 5.975, 4.4, 1.15, 0.16, 1.1);
-    dz += evalRipple(length(xy.sub(vec2(-1.844, 0.0))), u.Time - 0.50, 3.4, 0.95, 0.08, 0.85);
-    dz += evalRipple(length(xy.sub(vec2(-0.856, 0.0))), u.Time - 1.50, 3.4, 0.95, 0.08, 0.85);
-    dz += evalRipple(length(xy.sub(vec2(0.115, 0.0))), u.Time - 2.00, 3.4, 0.95, 0.08, 0.85);
-    dz += evalRipple(length(xy.sub(vec2(0.969, 0.0))), u.Time - 2.50, 3.4, 0.95, 0.08, 0.85);
+    if (u.Time > 0.50) {
+      dz += evalRipple(length(xy.sub(vec2(-1.844, 0.0))), u.Time - 0.50, 3.4, 0.95, 0.08, 0.85);
+      dz += evalRipple(length(xy.sub(vec2(-0.856, 0.0))), u.Time - 1.50, 3.4, 0.95, 0.08, 0.85);
+      dz += evalRipple(length(xy.sub(vec2(0.115, 0.0))), u.Time - 2.00, 3.4, 0.95, 0.08, 0.85);
+      dz += evalRipple(length(xy.sub(vec2(0.969, 0.0))), u.Time - 2.50, 3.4, 0.95, 0.08, 0.85);
+    }
 
     if (u.Time >= 5.0 && u.Time < 6.08) {
       const aTrem = smoothstep(5.0, 5.9, u.Time) * (1.0 - smoothstep(6.0, 6.04, u.Time));
@@ -449,15 +479,27 @@ export function soft3DShader(p: Soft3DShaderInput) {
       }
       if (pos.x > -13.0 && pos.x < 10.2 && pos.y > -8.1 && pos.y < 13.1) {
         if (pos.z < maxZ + 0.04 && pos.z > -0.65) {
-          const baseGy = floor(pos.y / ROW_DY + 0.5);
-          for (let dy = -1; dy <= 1; dy++) {
-            const gy = baseGy + float(dy);
-            const xShift = mod(abs(gy), 2.0) * 0.5 * PITCH;
-            const baseGx = floor((pos.x - xShift) / PITCH + 0.5);
-            for (let dx = -1; dx <= 1; dx++) {
-              const gx = baseGx + float(dx);
-              const cRes = evalCapsuleCell(pos, gx, gy);
-              if (cRes.x < res.x) res = cRes;
+          // Before impact (FieldTime < 5.96) and above the stray-pill strip (y > -3.1),
+          // upright capsules sit strictly inside their 2x2 enclosing hex neighborhood
+          // (4 cells instead of 9 -> 2.25x fewer capsule evaluations per raymarch step).
+          let nGrid = 3;
+          let gyStart = floor(pos.y / ROW_DY + 0.5) - 1.0;
+          if (u.FieldTime < 5.96 && pos.y > -3.1) {
+            nGrid = 2;
+            gyStart = floor(pos.y / ROW_DY);
+          }
+          for (let dy = 0; dy < 3; dy++) {
+            if (dy < nGrid) {
+              const gy = gyStart + float(dy);
+              const xShift = mod(abs(gy), 2.0) * 0.5 * PITCH;
+              let gxStart = floor((pos.x - xShift) / PITCH + 0.5) - 1.0;
+              if (nGrid == 2) gxStart = floor((pos.x - xShift) / PITCH);
+              for (let dx = 0; dx < 3; dx++) {
+                if (dx < nGrid) {
+                  const cRes = evalCapsuleCell(pos, gxStart + float(dx), gy);
+                  if (cRes.x < res.x) res = cRes;
+                }
+              }
             }
           }
         } else if (pos.z >= maxZ + 0.04) {
@@ -471,13 +513,17 @@ export function soft3DShader(p: Soft3DShaderInput) {
 
   function calcNormal(pos: Vec3, includePills: Float): Vec3 {
     "use gpu";
-    const e = 0.0032;
+    // 4-tap tetrahedron gradient (33% fewer sceneMap evaluations than 6-tap central diff).
+    const e = 0.0024;
+    const k1 = vec3(1.0, -1.0, -1.0);
+    const k2 = vec3(-1.0, -1.0, 1.0);
+    const k3 = vec3(-1.0, 1.0, -1.0);
+    const k4 = vec3(1.0, 1.0, 1.0);
     return normalize(
-      vec3(
-        sceneMap(pos.add(vec3(e, 0.0, 0.0)), includePills).x - sceneMap(pos.sub(vec3(e, 0.0, 0.0)), includePills).x,
-        sceneMap(pos.add(vec3(0.0, e, 0.0)), includePills).x - sceneMap(pos.sub(vec3(0.0, e, 0.0)), includePills).x,
-        sceneMap(pos.add(vec3(0.0, 0.0, e)), includePills).x - sceneMap(pos.sub(vec3(0.0, 0.0, e)), includePills).x,
-      ),
+      k1.mul(sceneMap(pos.add(k1.mul(e)), includePills).x)
+        .add(k2.mul(sceneMap(pos.add(k2.mul(e)), includePills).x))
+        .add(k3.mul(sceneMap(pos.add(k3.mul(e)), includePills).x))
+        .add(k4.mul(sceneMap(pos.add(k4.mul(e)), includePills).x)),
     );
   }
 
@@ -666,8 +712,13 @@ export function soft3DShader(p: Soft3DShaderInput) {
     let col = bgCol;
     if (matID >= 0.0) {
       const pt = ro.add(rd.mul(t));
-      const incPills = matID > 0.5 && matID < 3.5 ? 1.0 : 0.0;
-      const n = calcNormal(pt, incPills);
+      let n = vec3(0.0, 0.0, 1.0);
+      if (matID > 4.5) {
+        n = normalize(pt.sub(u.BallPos));
+      } else if (matID >= 0.5 || pt.y >= 14.4) {
+        const incPills = matID > 0.5 && matID < 3.5 ? 1.0 : 0.0;
+        n = calcNormal(pt, incPills);
+      }
       col = shadeHit(pt, n, rd, matID, extra);
       const mist = smoothstep(12.0, 26.0, t);
       col = mix(col, bgCol, mist * 0.72);

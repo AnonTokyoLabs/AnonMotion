@@ -14,16 +14,19 @@ effects, and synthesized audio:
 
 ```tsx
 import {
+  AbsoluteFill,
+  Column,
   Composition,
-  useFrame,
-  useAssets,
-  Layer,
+  Easing,
+  Text,
   audio,
+  interpolate,
+  interpolateColors,
+  spring,
+  useAssets,
+  useFrame,
   type SoundHandle,
-} from "@anonmotion/core";
-import { Column, Text } from "@anonmotion/ui";
-import { spring, interpolate, interpolateColor } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+} from "anonmotion";
 import { glow, vignette } from "@anonmotion/effects";
 
 function HelloScene({ title }: { title: string }) {
@@ -37,13 +40,13 @@ function HelloScene({ title }: { title: string }) {
   });
 
   return (
-    <Layer effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
+    <AbsoluteFill effects={[vignette({ amount: 0.35, radius: 0.55, softness: 0.65 })]}>
       <Column fill align="center" justify="center" gap={16}>
         <Text
           fontSize={84}
           bold
           scale={0.7 + 0.3 * pop}
-          color={interpolateColor(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
+          color={interpolateColors(f.exact, [20, 48], ["#f8fafc", "#f472b6"], { oklab: true })}
           effects={[glow({ radius: 18, intensity: 0.45, threshold: 0.5, color: "#f472b6" })]}
         >
           {title}
@@ -52,7 +55,7 @@ function HelloScene({ title }: { title: string }) {
           Pure Go · Native GPU · Zero Browser
         </Text>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -93,8 +96,8 @@ anonmotion render -o out.mp4 hello.tsx
 - [Compositions](compositions.md): `<Composition />`, `<Folder>`, pure component
   exports, props, dynamic `calculateMetadata`, `setup(assets)`, `useAssets()`,
   and determinism rules.
-- [Timeline and staging](timeline.md): `useFrame`, `useVideoConfig`,
-  `<Sequence>`, `<Series>`, `<Loop>`, `<Layer>` / `<AbsoluteFill>`, `<Freeze>`,
+- [Timeline and staging](timeline.md): `useFrame`, `useCurrentFrame`, `useVideoConfig`,
+  `<Sequence>`, `<Series>`, `<Loop>`, `<AbsoluteFill>`, `<Freeze>`,
   and `<Camera>`.
 - [Motion and transitions](motion.md): stateless frame math (`interpolate`,
   Oklab colors, `spring`, `Easing`, `stepFrame`), declarative transitions
@@ -110,13 +113,13 @@ anonmotion render -o out.mp4 hello.tsx
 ## Visual primitives and UI
 
 [Visual primitives and UI](ui/README.md) covers the drawing tiers and layout
-components built into `@anonmotion/ui`, `@anonmotion/canvas`,
+components built into `anonmotion`, `@anonmotion/canvas`,
 `@anonmotion/shapes`, `@anonmotion/paths`, and `@anonmotion/captions`:
 
-- [Layout, styling, and widgets](ui/layout-and-styling.md): flex containers,
+- [Layout and styling](ui/layout-and-styling.md): flex containers,
   HTML tags (`div`, `span`, `p`, `h1`–`h6`, `img`), `style={{ ... }}` and CSS
-  named colors, positioning, stacking order, gradients, Liquid Glass, 2D/3D
-  transforms, and native controls.
+  named colors, positioning, stacking order, gradients, Liquid Glass, and 2D/3D
+  transforms.
 - [Canvas, paths, and geometry](ui/canvas.md): vector `<Canvas>`, HTML5
   `<Canvas mode="2d">`, `Path2D`, virtual canvases, GPU `<Path>`, shapes,
   path utilities, Simplex noise, and text measurement.

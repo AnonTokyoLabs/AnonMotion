@@ -1,4 +1,4 @@
-// Animated GIF & WebP component ("@anonmotion/gif", "anonmotion/gif", "anon:gif").
+// Animated GIF & WebP component ("@anonmotion/gif").
 import { useFrame } from "./core";
 import { jsx } from "./jsx-runtime";
 

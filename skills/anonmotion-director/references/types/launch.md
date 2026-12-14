@@ -22,7 +22,7 @@ product beat as a clear spatial arc:
 2. **Isolate the action**: zoom (`<Camera>`) or isolate the single control,
    chart, terminal block, or result at `1.5–2×` scale so labels remain `≥ 28 px`
    at 1080p. Let the actual action happen on screen (typing via `<TypeWriter>`,
-   switch toggling via `<Switch>`, progress advancing, chart drawing via
+   toggles or progress bars advancing via `<Box>` + `interpolate`/`spring`, chart drawing via
    `<Path trim>`). Never tilt real product UI into 3D perspective.
 3. **Return the result**: pull back or carry the output into its destination
    (e.g., via Magic Move `transition={{ match, fly: true }}`).

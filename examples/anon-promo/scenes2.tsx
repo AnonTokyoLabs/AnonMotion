@@ -1,9 +1,10 @@
 // Scenes 6–8: visual layers (UI / drawing / shaders) → 77 effects rapid fire → three motion layers.
-import { Layer } from "@anonmotion/core";
-import { Canvas, Column, Row, Box, Text, Switch, Slider, Progress, Badge, PrimaryButton, Button, Path, ShaderFill, Image, Spacer } from "@anonmotion/ui";
-import { spring, interpolateColor } from "@anonmotion/animation";
+import { Box, Column, Img, AbsoluteFill, Row, Spacer, Text, spring, interpolateColors } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { Path } from "@anonmotion/paths";
+import { ShaderFill, shader, vec3, vec4, sin, cos, atan2, length, mix, smoothstep } from "@anonmotion/shader";
+
 import * as fx from "@anonmotion/effects";
-import { shader, vec3, vec4, sin, cos, atan2, length, mix, smoothstep } from "@anonmotion/shader";
 import {
   htext, box, line, arrow, burst, sparkle, stroke, star, marker, ellipse, img, measure,
   clamp, inv, E, hr, boil, threes, lerp, INK, INK2, PINK, PINK2, MINT, YEL, GREY,
@@ -38,7 +39,7 @@ export function TiersScene({ R, from }: SP) {
   const cardIn = E.out3(clamp(lp / 0.3));
   const stageBeat = beatPulse(t, 5);
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -55,9 +56,9 @@ export function TiersScene({ R, from }: SP) {
           }
           if (tier === 0) {
             codeCard(ctx, F, 120, 540, 640, [
-              { s: "<Switch checked={glowOn} />", c: "#E9E6FF" },
-              { s: "<Slider value={hue} />", c: "#E9E6FF" },
-              { s: "<Image effects={[", c: MINT },
+              { s: '<Column glass={{ style: "regular" }}>', c: "#E9E6FF" },
+              { s: "  <Row><Text>辉光 glow</Text></Row>", c: "#E9E6FF" },
+              { s: "<Img effects={[", c: MINT },
               { s: "  hue({ degrees: hue * 200 }),", c: PINK2 },
               { s: "  glowOn && glow(), blur({ radius }) ]} />", c: PINK2 },
             ], clamp(lp / 1.6), b, { size: 24, title: "StageUI.tsx" });
@@ -120,14 +121,15 @@ export function TiersScene({ R, from }: SP) {
         </Box>
       ) : null}
       {tier === 2 ? <Char src={R.I.face} x={1690} y={800} h={420} look="rim" alpha={cardIn} /> : null}
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
 function Tier0({ R, t, lp, beatN, cardIn }: { R: Res; t: number; lp: number; beatN: number; cardIn: number }) {
-  // The native widgets are wired to real GPU effects on the picture next to them:
+  // Pure layout primitives wired to real GPU effects on the picture next to them:
   // what you see the controls do is exactly what the image does.
   const glowOn = lp >= BEAT * 2; // flips on at beat 2
+  const glowProg = E.out3(clamp((lp - BEAT * 2) / 0.18));
   const hueV = E.io3(inv(BEAT, BEAT * 3.5, lp)) * (1 - E.io3(inv(BEAT * 4, BEAT * 6, lp))); // hue slider: out and back
   const blurV = E.io3(inv(BEAT * 5, BEAT * 7.4, lp)); // blur slider rises at the end
   const done = clamp(lp / (BEAT * 8));
@@ -136,6 +138,26 @@ function Tier0({ R, t, lp, beatN, cardIn }: { R: Res; t: number; lp: number; bea
   const fxList: any[] = [fx.hue({ degrees: deg })];
   if (glowOn) fxList.push(fx.glow({ radius: 20, intensity: 0.55, threshold: 0.82, color: "#FFD6EC" }));
   if (blurR > 0.3) fxList.push(fx.blur({ radius: blurR }));
+  const sliderBar = (val: number, col: string) => {
+    const f = clamp(val);
+    return (
+      <Box height={22} justify="center">
+        <Box height={8} radius={4} background="rgba(255,255,255,0.18)" clip>
+          <Box width={`${(f * 100).toFixed(2)}%`} height={8} radius={4} background={col} />
+        </Box>
+        <Box
+          absolute
+          top={2}
+          left={`${(f * 94).toFixed(2)}%`}
+          width={22}
+          height={18}
+          radius={9}
+          background="#ffffff"
+          shadow={{ x: 0, y: 2, blur: 6, color: "rgba(0,0,0,0.35)" }}
+        />
+      </Box>
+    );
+  };
   const row = (label: string, value: string, color: string, ctl: any) => (
     <Column gap={10}>
       <Row align="center">
@@ -147,7 +169,7 @@ function Tier0({ R, t, lp, beatN, cardIn }: { R: Res; t: number; lp: number; bea
     </Column>
   );
   return (
-    <Layer>
+    <AbsoluteFill>
       <Char src={R.I.face} x={1130} y={560} h={860} look="color" extra={fxList} />
       <Column absolute left={1430} top={250 + (1 - cardIn) * 80} width={440} padding={30} gap={22} radius={30}
         glass={{ style: "regular", tint: "rgba(120,110,255,0.22)", clarity: 0.5 }} opacity={cardIn}
@@ -155,18 +177,28 @@ function Tier0({ R, t, lp, beatN, cardIn }: { R: Res; t: number; lp: number; bea
         <Row align="center">
           <Text fontSize={28} bold color="#FFFFFF" font={R.F.bold}>辉光 glow</Text>
           <Spacer />
-          <Switch checked={glowOn} />
+          <Box width={52} height={28} radius={14} background={interpolateColors(glowProg, [0, 1], ["rgba(255,255,255,0.22)", PINK2])} flexShrink={0}>
+            <Box absolute top={3} left={3 + glowProg * 24} width={22} height={22} radius={11} background="#ffffff" shadow={{ x: 0, y: 1, blur: 4, color: "rgba(0,0,0,0.3)" }} />
+          </Box>
         </Row>
-        {row("色相 hue", `+${deg}°`, PINK2, <Slider value={hueV} />)}
-        {row("模糊 blur", `${blurR.toFixed(0)}px`, MINT, <Slider value={blurV} />)}
-        {row("导出 export", `${Math.round(done * 100)}%`, YEL, <Progress value={done} />)}
+        {row("色相 hue", `+${deg}°`, PINK2, sliderBar(hueV, PINK2))}
+        {row("模糊 blur", `${blurR.toFixed(0)}px`, MINT, sliderBar(blurV, MINT))}
+        {row("导出 export", `${Math.round(done * 100)}%`, YEL, (
+          <Box height={8} radius={4} background="rgba(255,255,255,0.18)" clip>
+            <Box width={`${(done * 100).toFixed(2)}%`} height={8} radius={4} background={YEL} />
+          </Box>
+        ))}
         <Row gap={12} align="center">
-          <Badge>LIVE</Badge>
+          <Box padding={[4, 12]} radius={999} background="rgba(255,255,255,0.16)" flexShrink={0}>
+            <Text fontSize={14} bold color="#FFFFFF">LIVE</Text>
+          </Box>
           <Spacer />
-          <PrimaryButton>Export MP4</PrimaryButton>
+          <Box padding={[10, 18]} radius={12} background="#3b82f6" flexShrink={0}>
+            <Text fontSize={16} bold color="#FFFFFF">Export MP4</Text>
+          </Box>
         </Row>
       </Column>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -205,7 +237,7 @@ export function EffectsScene({ R, from }: SP) {
   const num = idx === FX_LIST.length - 1 ? 77 : idx + 1;
   const pulse = beatPulse(t, 8);
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -231,9 +263,9 @@ export function EffectsScene({ R, from }: SP) {
       <Box absolute left={W / 2 - 330} top={140} width={660} height={800} radius={20} clip
         scale={1 + pulse * 0.04} border={{ width: 3, color: "rgba(255,255,255,0.7)" }} background="#16124A"
         effects={cur.f(t, bp)}>
-        <Image src={R.I.face} width={660} height={800} fit="cover" />
+        <Img src={R.I.face} width={660} height={800} fit="cover" />
       </Box>
-    </Layer>
+    </AbsoluteFill>
   );
 }
 
@@ -280,7 +312,7 @@ export function MotionScene({ R, from }: SP) {
   ];
 
   return (
-    <Layer>
+    <AbsoluteFill>
       <Canvas
         fill
         mode="2d"
@@ -378,7 +410,7 @@ export function MotionScene({ R, from }: SP) {
         }}
       />
       {panelsIn > 0 ? (
-        <Layer opacity={panelsIn}>
+        <AbsoluteFill opacity={panelsIn}>
           {/* ② Keynote-style per-glyph morph: only the text changes, the transition is automatic */}
           <Column absolute left={700} top={380} width={520} height={260} align="center" justify="center">
             <Text key="morph" font={F.title} fontSize={curMorph.size} color={curMorph.color} contentTransition={{ morph: true, animation: { spring: { durationMs: 420, bounce: 0.14 }, oklab: true } }}>{curMorph.text}</Text>
@@ -397,10 +429,10 @@ export function MotionScene({ R, from }: SP) {
               const fadeIn = tl.tween({ from: 0, to: 1, durationMs: 200 }, { atMs: 0 });
               return { translateX: inX + outX, translateY: up + down, rotate: tiltA + tiltB, opacity: fade * fadeIn };
             }}>
-            <Image src={R.I.face} width={180} height={180} fit="cover" />
+            <Img src={R.I.face} width={180} height={180} fit="cover" />
           </Box>
-        </Layer>
+        </AbsoluteFill>
       ) : null}
-    </Layer>
+    </AbsoluteFill>
   );
 }

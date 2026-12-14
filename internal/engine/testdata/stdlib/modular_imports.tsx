@@ -1,12 +1,29 @@
-import { Composition, useCurrentFrame, AbsoluteFill, Freeze, staticFile } from "anonmotion/core";
-import { Easing } from "anon:easing";
-import { interpolate, interpolateColors, spring, measureSpring, makeTransform, translateX, rotate } from "@anonmotion/animation";
-import { Column, Text, Path, Canvas } from "anonmotion/ui";
+import {
+  Composition,
+  useCurrentFrame,
+  AbsoluteFill,
+  Column,
+  Text,
+  Freeze,
+  OffthreadVideo,
+  staticFile,
+  Easing,
+  interpolate,
+  interpolateColors,
+  spring,
+  measureSpring,
+  makeTransform,
+  translateX,
+  rotate,
+} from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
 import { TransitionSeries, linearTiming, springTiming, slide, fade } from "@anonmotion/transitions";
 import { makeStar, makePie, makeRect } from "@anonmotion/shapes";
-import { getLength, getPointAtLength, evolvePath, reversePath } from "@anonmotion/paths";
-import { noise2D, noise3D, noise4D } from "anon:noise";
-import { fitText, fillTextBox, measureText } from "@anonmotion/layout";
+import { Path, getLength, getPointAtLength, evolvePath, reversePath } from "@anonmotion/paths";
+import { noise2D, noise3D, noise4D } from "@anonmotion/noise";
+import { fitText, fillTextBox, measureText } from "@anonmotion/layout-utils";
+import { loadGoogleFont } from "@anonmotion/google-fonts";
+import { ThreeCanvas } from "@anonmotion/three";
 
 function FrozenCounter() {
   const f = useCurrentFrame();
@@ -61,6 +78,9 @@ const Main = () => {
     if (!(fitted.fontSize > 6 && fitted.width <= 325)) throw new Error("fitText failed: " + JSON.stringify(fitted));
     const box = fillTextBox({ maxBoxWidth: 160, fontSize: 18, text: "Modular standard library built on MyGo and MoeJS" });
     if (box.lines.length < 2) throw new Error("fillTextBox expected wrap");
+    if (typeof OffthreadVideo !== "function") throw new Error("OffthreadVideo missing");
+    if (typeof loadGoogleFont !== "function") throw new Error("loadGoogleFont missing");
+    if (typeof ThreeCanvas !== "function") throw new Error("ThreeCanvas missing");
     const m = measureText({ text: "Hi", fontSize: 20 });
     if (m.width <= 0) throw new Error("measureText width <= 0");
 

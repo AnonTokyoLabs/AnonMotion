@@ -1,18 +1,20 @@
-# Layout, styling, and widgets
+# Layout and styling
 
-All Tier-0 primitives live in `@anonmotion/ui` (and the umbrella `anonmotion`
-module) and map directly to MyGo's GPU-accelerated native UI elements.
+All Tier-0 primitives live in `"anonmotion"` and map directly to AnonMotion's
+GPU-accelerated layout engine.
 
 ## Layout containers
 
 ```tsx
-import { Column, Row, Box, Spacer, Text } from "@anonmotion/ui";
+import { Column, Row, Box, Spacer, Text } from "anonmotion";
 
 <Column fill padding={48} gap={24} justify="center" align="center" background="#0b1120">
   <Row fillWidth align="center" gap={16}>
     <Text fontSize={40} bold color="#f8fafc">Release 2.0</Text>
     <Spacer />
-    <Badge>NEW</Badge>
+    <Box padding={[4, 12]} radius={999} background="rgba(248,250,252,0.12)">
+      <Text fontSize={12} bold color="#e2e8f0">NEW</Text>
+    </Box>
   </Row>
   <Box width={640} padding={[24, 32]} radius={20} glass={{ style: "regular", clarity: 0.7 }}>
     <Text fontSize={20} color="#e2e8f0">Zero-browser native GPU rendering.</Text>
@@ -30,7 +32,7 @@ import { Column, Row, Box, Spacer, Text } from "@anonmotion/ui";
 
 ## HTML tags and `style={{ ... }}` objects
 
-In addition to `@anonmotion/ui` primitives and direct props, AnonMotion supports
+In addition to `"anonmotion"` layout primitives and direct props, AnonMotion supports
 basic HTML elements and CSS-style `style={{ ... }}` objects natively on the GPU:
 
 ```tsx
@@ -51,7 +53,7 @@ basic HTML elements and CSS-style `style={{ ... }}` objects natively on the GPU:
 - **HTML tags**: container tags (`div`, `section`, `main`, `article`, `header`,
   `footer`, `nav`, `aside`), text tags (`span`, `p`, `h1`–`h6`, `strong`, `b`,
   `em`, `i`, `label`, `code`, `pre`, `br`), and `img` (equivalent to
-  `<Image>` / `<Img>`).
+  `<Img>`).
 - **`style={{ ... }}` objects**: accepted on every native and HTML element
   alongside or instead of direct props, including CSS aliases such as
   `backgroundColor`, `borderRadius`, `flexDirection`, `justifyContent`,
@@ -140,25 +142,3 @@ Every element supports GPU transforms without triggering layout recalculation:
 | `perspective` | `number` | 3D perspective distance in DIPs. |
 | `transformOrigin` | `[number, number]` | Normalized pivot `[ox, oy]` (`[0.5, 0.5]` = center). |
 | `backfaceHidden` | `boolean` | Hide the element when rotated past 90° in 3D. |
-
-## Native widgets
-
-Product demos and UI walkthroughs can animate real MyGo native controls
-directly on the timeline:
-
-```tsx
-import { Row, Switch, Slider, Progress, Badge, Button, PrimaryButton } from "@anonmotion/ui";
-
-<Row align="center" gap={16}>
-  <Switch checked={f.index >= 30} />
-  <Slider value={interpolate(f.exact, [0, 60], [0.2, 0.9])} min={0} max={1} width={180} />
-  <Progress value={f.progress} width={160} />
-  <Badge>GPU</Badge>
-  <Button>Cancel</Button>
-  <PrimaryButton>Export</PrimaryButton>
-</Row>
-```
-
-Because widgets follow MyGo's deterministic video clock, toggling `checked`
-on `<Switch>` at frame 30 animates the switch thumb smoothly across the
-subsequent frames automatically.

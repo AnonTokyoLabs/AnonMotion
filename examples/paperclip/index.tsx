@@ -1,4 +1,4 @@
-import { Composition, useAssets, audio, type SoundHandle } from "@anonmotion/core";
+import { Composition, useAssets, audio, type SoundHandle } from "anonmotion";
 import { loadImages } from "../shared/assets";
 import { PC_PALETTE, PaperClipBoard, type PaperClipAssets } from "./board";
 import { buildPaperClipAudio } from "./audio";

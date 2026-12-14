@@ -5,7 +5,7 @@ the cleanest and fastest primitive for the job:
 
 | Tier | Primitives | Best for |
 |---|---|---|
-| **Tier 0 · Native UI & Liquid Glass** | `Column`, `Row`, `Box`, `Spacer`, `Text`, `Image`, `Video`, `Gif`, `Switch`, `Slider`, `Progress`, `Badge`, `Button`, `PrimaryButton`, `glass`, `backdropBlur` | Title cards, typography, product demos, dashboards, glassmorphic cards, native control animations. |
+| **Tier 0 · Layout, Media & Liquid Glass** | `Column`, `Row`, `Box`, `Spacer`, `Text`, HTML tags (`div`, `span`, `p`, `h1`–`h6`, `img`), `Img`, `Video`, `OffthreadVideo`, `AnimatedImage`, `glass`, `backdropBlur` | Title cards, typography, product demos, dashboards, glassmorphic cards, subtitle bars. |
 | **Tier 1 · Vector & Canvas 2D** | `<Canvas>`, `<Canvas mode="2d">`, `Path2D`, `createVirtualCanvas`, `<Path>`, `<Lottie>`, `@anonmotion/shapes`, `@anonmotion/paths` | Motion graphics, generative diagrams, charts, flat-vector / line-art / cel-boil / isometric scenes, trimmed SVG strokes. |
 | **Tier 2 · Pixel Art & CRT** | `<PixelCanvas>`, `PixelContext`, `rasterizeGlyph` | Retro 8-bit/16-bit scenes, crisp integer-scaled pixel art, pixel sprites and CJK pixel typography, CRT monitors. |
 | **Tier 3 · Custom GPU Shaders** | `shader`, `shader.color`, `shader.layer`, `shader.distort`, `"use gpu"`, `<ShaderFill>`, shader-backed `<PixelCanvas>` | Raymarching, fluid/aurora backgrounds, procedural lighting, custom distortions, CRT curvature and phosphor bloom. |
@@ -13,9 +13,9 @@ the cleanest and fastest primitive for the job:
 
 ## Guides
 
-- [Layout, styling, and widgets](layout-and-styling.md): flex layout,
+- [Layout and styling](layout-and-styling.md): flex layout,
   absolute positioning, backgrounds, gradients, shadows, Liquid Glass, 2D/3D
-  transforms, typography, and native MyGo widgets.
+  transforms, typography, and HTML/CSS tags.
 - [Canvas, paths, and geometry](canvas.md): vector `<Canvas>`, HTML5
   `<Canvas mode="2d">`, `Path2D`, virtual canvases, GPU `<Path>`, SVG shape
   and path utilities, Simplex noise, and text measurement.

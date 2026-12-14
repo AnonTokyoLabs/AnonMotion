@@ -1,4 +1,4 @@
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import { F, FR, T } from "./theme";
 
 const NOTE: Record<string, number> = {

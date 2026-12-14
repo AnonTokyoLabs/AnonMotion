@@ -1,4 +1,4 @@
-import type { AssetsLoader, SoundHandle } from "@anonmotion/core";
+import type { AssetsLoader, SoundHandle } from "anonmotion";
 import cues from "./cues.json";
 
 // Bouncy 120 BPM F-major variety-show soundtrack + cartoon SFX locked 1:1 to cues.json

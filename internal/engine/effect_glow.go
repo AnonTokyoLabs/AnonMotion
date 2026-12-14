@@ -8,8 +8,8 @@ import (
 
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 var (
@@ -215,15 +215,15 @@ type glowEffect struct {
 	hasLightLeak bool
 	leak         lightLeakParams
 	params       glowParams
-	maxOffset    ui.Point
-	fallback     ui.ElementEffect
+	maxOffset    hk.Point
+	fallback     hk.LayerEffect
 	compShader   *shader.Shader
 	compUniforms map[string]any
 }
 
-func (fx *glowEffect) EffectMargin() ui.Point { return fx.maxOffset }
+func (fx *glowEffect) EffectMargin() hk.Point { return fx.maxOffset }
 
-func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+func (fx *glowEffect) PaintEffect(p *hk.Painter, box hk.Rect, content *hk.Bitmap, inset hk.Point) {
 	if content == nil {
 		return
 	}
@@ -243,7 +243,7 @@ func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 		for k, v := range fx.compUniforms {
 			u[k] = v
 		}
-		var imgs [4]*ui.Bitmap
+		var imgs [4]*hk.Bitmap
 		if fx.hasLightLeak {
 			leakBmp, warpSize := fx.leak.drawWarp(fx.vm, p, fx.leakSlot, sw, sh)
 			imgs[1] = leakBmp
@@ -295,13 +295,13 @@ func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 	w0x, w1x, w2x, w3x, off1x, off2x, off3x := gaussianLinear7(sigFull / scaleX)
 	w0y, w1y, w2y, w3y, off1y, off2y, off3y := gaussianLinear7(sigFull / scaleY)
 
-	dstRect := ui.Rect{W: float32(dw), H: float32(dh)}
+	dstRect := hk.Rect{W: float32(dw), H: float32(dh)}
 
 	// Pass 1: bright-pass 4-tap bilinear downsample into cvA.
 	cvA := fx.vm.acquireOffscreenCanvas(fx.slots[0], dw, dh)
-	cvA.Draw(p, func(cp *ui.Painter) {
+	cvA.Draw(p, func(cp *hk.Painter) {
 		brightSh.Draw(cp, dstRect, shader.Options{
-			Images: [4]*ui.Bitmap{content},
+			Images: [4]*hk.Bitmap{content},
 			Uniforms: map[string]any{
 				"SrcSize":   [2]float32{float32(sw), float32(sh)},
 				"Scale":     [2]float32{scaleX, scaleY},
@@ -313,9 +313,9 @@ func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 
 	// Pass 2: horizontal 7-tap bilinear Gaussian blur into cvB.
 	cvB := fx.vm.acquireOffscreenCanvas(fx.slots[1], dw, dh)
-	cvB.Draw(p, func(cp *ui.Painter) {
+	cvB.Draw(p, func(cp *hk.Painter) {
 		blurSh.Draw(cp, dstRect, shader.Options{
-			Images: [4]*ui.Bitmap{cvA.Bitmap()},
+			Images: [4]*hk.Bitmap{cvA.Bitmap()},
 			Uniforms: map[string]any{
 				"Dir":  [2]float32{1, 0},
 				"W0":   w0x,
@@ -331,9 +331,9 @@ func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 
 	// Pass 3: vertical 7-tap bilinear Gaussian blur into cvC.
 	cvC := fx.vm.acquireOffscreenCanvas(fx.slots[2], dw, dh)
-	cvC.Draw(p, func(cp *ui.Painter) {
+	cvC.Draw(p, func(cp *hk.Painter) {
 		blurSh.Draw(cp, dstRect, shader.Options{
-			Images: [4]*ui.Bitmap{cvB.Bitmap()},
+			Images: [4]*hk.Bitmap{cvB.Bitmap()},
 			Uniforms: map[string]any{
 				"Dir":  [2]float32{0, 1},
 				"W0":   w0y,
@@ -352,7 +352,7 @@ func (fx *glowEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap
 	for k, v := range fx.compUniforms {
 		u[k] = v
 	}
-	imgs := [4]*ui.Bitmap{cvC.Bitmap()}
+	imgs := [4]*hk.Bitmap{cvC.Bitmap()}
 	if fx.hasLightLeak {
 		leakBmp, warpSize := fx.leak.drawWarp(fx.vm, p, fx.leakSlot, sw, sh)
 		imgs[1] = leakBmp
@@ -406,7 +406,7 @@ func extractGlowParams(r *engine.Realm, v engine.Value) (glowParams, bool) {
 	}, true
 }
 
-func buildGlowUIEffect(vm *workerVM, baseVal engine.Value, gp glowParams, trailing []rawEffectStage, leak *lightLeakParams) (ui.ElementEffect, bool, error) {
+func buildGlowUIEffect(vm *workerVM, baseVal engine.Value, gp glowParams, trailing []rawEffectStage, leak *lightLeakParams) (hk.LayerEffect, bool, error) {
 	cd, ok := vm.resolveShaderDesc(baseVal)
 	if !ok || !cd.enabled {
 		return nil, false, nil
@@ -414,7 +414,7 @@ func buildGlowUIEffect(vm *workerVM, baseVal engine.Value, gp glowParams, traili
 
 	var compSh *shader.Shader
 	var compUniforms map[string]any
-	var fallback ui.ElementEffect
+	var fallback hk.LayerEffect
 	hasLeak := leak != nil && len(trailing) == 1
 
 	if len(trailing) == 0 {

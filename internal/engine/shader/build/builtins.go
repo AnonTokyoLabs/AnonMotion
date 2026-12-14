@@ -33,7 +33,7 @@ var unaryFloatBuiltins = adt.NewSet(
 	"sin", "cos", "tan", "asin", "acos", "atan",
 	"exp", "exp2", "log", "log2", "sqrt", "inversesqrt",
 	"abs", "sign", "floor", "ceil", "trunc", "fract",
-	"normalize", "dfdx", "dfdy", "fwidth",
+	"saturate", "normalize", "dfdx", "dfdy", "fwidth",
 )
 
 var binaryBroadcastBuiltins = adt.NewSet(

@@ -128,7 +128,7 @@ func TestStdlibCLI(t *testing.T) {
 			t.Fatalf("stdlib %v failed: %v", args, err)
 		}
 		out := listBuf.String()
-		for _, want := range []string{"types/effects.d.ts", "types/ui.d.ts", "src/easing.ts", "src/effects/blur.ts"} {
+		for _, want := range []string{"types/effects.d.ts", "types/anonmotion.d.ts", "types/canvas.d.ts", "types/three.d.ts", "src/easing.ts", "src/effects/blur.ts"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("expected %q in list output:\n%s", want, out)
 			}
@@ -171,11 +171,11 @@ func TestStdlibCLI(t *testing.T) {
 
 	// Search default scope (types/) and explicit src scope
 	var searchBuf bytes.Buffer
-	if err := runStdlibTo(&searchBuf, []string{"-search", "Scene3D"}); err != nil {
+	if err := runStdlibTo(&searchBuf, []string{"-search", "ThreeCanvas"}); err != nil {
 		t.Fatalf("stdlib -search failed: %v", err)
 	}
-	if !strings.Contains(searchBuf.String(), "types/3d.d.ts:") {
-		t.Fatalf("expected types/3d.d.ts hit in search output:\n%s", searchBuf.String())
+	if !strings.Contains(searchBuf.String(), "types/three.d.ts:") {
+		t.Fatalf("expected types/three.d.ts hit in search output:\n%s", searchBuf.String())
 	}
 
 	var srcSearch bytes.Buffer

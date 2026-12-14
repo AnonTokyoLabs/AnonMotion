@@ -1,5 +1,5 @@
 // Text measurement, glyph rasterization, and timing utilities
-// ("@anonmotion/layout", "anonmotion/layout", "anon:layout").
+// ("@anonmotion/layout-utils").
 declare const globalThis: any;
 
 export function measureText(opts: any): { width: number; height: number } {

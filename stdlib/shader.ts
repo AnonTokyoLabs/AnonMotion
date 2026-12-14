@@ -1,4 +1,4 @@
-// GPU Shader Standard Library ("@anonmotion/shader", "anonmotion/shader", "anon:shader").
+// GPU Shader Standard Library ("@anonmotion/shader").
 // Runtime exports only construct GPU uniform values (`vec*`, `mat*`, `comptime`) and
 // delegate shader compilation/descriptor construction to the Go host (`__am.buildShader`).
 declare const globalThis: any;
@@ -66,10 +66,19 @@ function makeShaderEntry(entryKind: string): any {
   return fn;
 }
 
+function makeMaterial3DEntry(): any {
+  const fn: any = (target: any, opts?: any) => globalThis.__am.buildMaterial3D(target, opts);
+  fn.__ast = (meta: any, opts?: any) => globalThis.__am.buildMaterial3D(meta, opts);
+  return fn;
+}
+
+export const ShaderFill = "ShaderFill";
+
 export const shader: any = Object.assign(makeShaderEntry("Fragment"), {
   color: makeShaderEntry("ColorEffect"),
   layer: makeShaderEntry("LayerEffect"),
   distort: makeShaderEntry("DistortionEffect"),
+  material: makeMaterial3DEntry(),
 });
 
 // GPU-only built-in stubs (lowered directly to Kage in Go; never executed on CPU).
@@ -82,6 +91,6 @@ export const
   sin = gpuStub, cos = gpuStub, tan = gpuStub, asin = gpuStub, acos = gpuStub, atan = gpuStub, atan2 = gpuStub,
   pow = gpuStub, exp = gpuStub, exp2 = gpuStub, log = gpuStub, log2 = gpuStub, sqrt = gpuStub, inversesqrt = gpuStub,
   abs = gpuStub, sign = gpuStub, floor = gpuStub, ceil = gpuStub, trunc = gpuStub, fract = gpuStub, mod = gpuStub,
-  min = gpuStub, max = gpuStub, clamp = gpuStub, mix = gpuStub, step = gpuStub, smoothstep = gpuStub,
+  min = gpuStub, max = gpuStub, clamp = gpuStub, saturate = gpuStub, mix = gpuStub, step = gpuStub, smoothstep = gpuStub,
   length = gpuStub, distance = gpuStub, dot = gpuStub, cross = gpuStub, normalize = gpuStub,
   reflect = gpuStub, refract = gpuStub, dfdx = gpuStub, dfdy = gpuStub, fwidth = gpuStub, discard = gpuStub;

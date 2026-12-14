@@ -45,6 +45,13 @@ func (sc *funcScope) tryResolveSampler(e syntax.Expr) (types.SamplerSlot, bool, 
 		propID, isPropID := mem.Prop.(*syntax.Ident)
 		if isObjID && isPropID {
 			if sym, ok := sc.lookup(objID.Name); ok && sym.isContext {
+				if sc.stage == stage3DSurf && propID.Name == "map" {
+					slot, err := sc.b.bindImageSlot("__map__", sc.nodeSpan(e))
+					if err != nil {
+						return types.SamplerNone, true, err
+					}
+					return slot, true, nil
+				}
 				switch propID.Name {
 				case "backdrop":
 					return types.SamplerBackdrop, true, nil
@@ -283,6 +290,42 @@ func (sc *funcScope) compileExpr(e syntax.Expr, preferInt bool) (ir.Expr, error)
 }
 
 func (sc *funcScope) compileContextProp(prop string, span types.Span) (ir.Expr, error) {
+	if sc.stage == stage3DVert {
+		ctxIdent := &ir.Ident{Name: sc.ctxParamName, Typ: types.TypeContext}
+		switch prop {
+		case "localPos", "worldPos", "localNormal", "worldNormal":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec3}, nil
+		case "uv":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec2}, nil
+		case "instanceIndex":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeInt}, nil
+		case "instanceColor", "instanceEmissive":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec4}, nil
+		default:
+			return nil, span.Errorf("unknown 3D vertex context property %q", prop)
+		}
+	}
+	if sc.stage == stage3DSurf {
+		ctxIdent := &ir.Ident{Name: sc.ctxParamName, Typ: types.TypeContext}
+		switch prop {
+		case "localPos", "worldPos", "localNormal", "worldNormal", "worldTangent", "viewDir", "cameraPos",
+			"keyLightDir", "keyLightColor", "ambientColor":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec3}, nil
+		case "uv", "fragCoord":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec2}, nil
+		case "frontFacing":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeBool}, nil
+		case "instanceIndex":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeInt}, nil
+		case "instanceColor", "instanceEmissive":
+			return &ir.Swizzle{X: ctxIdent, Fields: prop, Typ: types.TypeVec4}, nil
+		case "shadow":
+			sc.b.mod.UsesShadow = true
+			return &ir.Call{Callee: "_amEvalShadow", Args: []ir.Expr{ctxIdent}, Typ: types.TypeFloat}, nil
+		default:
+			return nil, span.Errorf("unknown 3D surface context property %q", prop)
+		}
+	}
 	switch prop {
 	case "size":
 		return &ir.Call{Callee: "rectSize", Typ: types.TypeVec2}, nil
@@ -588,12 +631,15 @@ func (sc *funcScope) compileCall(e *syntax.CallExpr, span types.Span) (ir.Expr, 
 			}
 			return sc.compileBuiltinCall(method, args, span)
 		}
-		if method == "sample" || method == "at" {
+		if method == "sample" || method == "sampleRaw" || method == "at" {
 			slot, ok, err := sc.tryResolveSampler(mem.Object)
 			if err != nil {
 				return nil, err
 			}
 			if ok {
+				if method == "sampleRaw" && sc.b.mod.EntryKind != "Material3D" {
+					return nil, span.Errorf(".sampleRaw() is only supported in 3D material shaders")
+				}
 				if len(e.Args) != 1 {
 					return nil, span.Errorf("%s.%s expects 1 argument (pos: Vec2)", slot.Key(), method)
 				}
@@ -607,20 +653,32 @@ func (sc *funcScope) compileCall(e *syntax.CallExpr, span types.Span) (ir.Expr, 
 				if slot == types.SamplerBackdrop {
 					sc.b.mod.UsesBackdrop = true
 				}
+				if sc.stage == stage3DVert {
+					sc.b.mod.UsesVSTex = true
+				}
 				callee := slot.SampleFn()
-				if method == "at" {
+				if method == "sampleRaw" {
+					callee = slot.SampleRawFn()
+				} else if method == "at" {
 					callee = slot.AtFn()
 				}
 				return &ir.Call{Callee: callee, Args: []ir.Expr{posArg}, Typ: types.TypeVec4}, nil
 			}
 		}
 		if objID, ok := mem.Object.(*syntax.Ident); ok {
-			if sym, ok := sc.lookup(objID.Name); ok && sym.isContext && method == "instanceData" {
-				args, err := sc.compileArgList(e.Args)
-				if err != nil {
-					return nil, err
+			if sym, ok := sc.lookup(objID.Name); ok && sym.isContext {
+				if method == "instanceData" {
+					args, err := sc.compileArgList(e.Args)
+					if err != nil {
+						return nil, err
+					}
+					return sc.compileBuiltinCall("instanceData", args, span)
 				}
-				return sc.compileBuiltinCall("instanceData", args, span)
+				if sc.stage == stage3DSurf || sc.stage == stage3DVert {
+					if res, handled, err := sc.compile3DCtxMethod(method, e.Args, span); handled {
+						return res, err
+					}
+				}
 			}
 		}
 		if op, isVecOp := vecMethodOps[method]; isVecOp {
@@ -689,12 +747,19 @@ func (sc *funcScope) compileCall(e *syntax.CallExpr, span types.Span) (ir.Expr, 
 		return sc.compileExpr(e.Args[0], true)
 	}
 
-	if sym, ok := sc.lookup(fnName); ok && sym.ctxProp == "instanceData" {
-		args, err := sc.compileArgList(e.Args)
-		if err != nil {
-			return nil, err
+	if sym, ok := sc.lookup(fnName); ok && sym.ctxProp != "" {
+		if sym.ctxProp == "instanceData" {
+			args, err := sc.compileArgList(e.Args)
+			if err != nil {
+				return nil, err
+			}
+			return sc.compileBuiltinCall("instanceData", args, span)
 		}
-		return sc.compileBuiltinCall("instanceData", args, span)
+		if sc.stage == stage3DSurf || sc.stage == stage3DVert {
+			if res, handled, err := sc.compile3DCtxMethod(sym.ctxProp, e.Args, span); handled {
+				return res, err
+			}
+		}
 	}
 
 	if ext, ok := sc.externals[fnName]; ok && ext.Kind == capture.ExtFunc {
@@ -743,6 +808,11 @@ func (sc *funcScope) compileHelperCall(callName string, ext capture.ExtVal, rawA
 	}
 
 	specSig := strings.Join(specSigParts, ",")
+	if sc.stage == stage3DVert {
+		specSig = "V:" + specSig
+	} else if sc.stage == stage3DSurf {
+		specSig = "S:" + specSig
+	}
 	extKey := ""
 	if len(ext.Externals) > 0 {
 		extSig := capture.ExternalsSignature(hFn, ext.Externals)
@@ -761,7 +831,7 @@ func (sc *funcScope) compileHelperCall(callName string, ext capture.ExtVal, rawA
 		}
 		sc.b.inProgress.Add(hk)
 		var err error
-		emittedName, err = sc.b.compileHelper(hFn, callName, ext.Externals, sc.extPrefix+callName+".", paramSpecs, specSig, hk)
+		emittedName, err = sc.b.compileHelper(hFn, callName, ext.Externals, sc.extPrefix+callName+".", sc.stage, paramSpecs, specSig, hk)
 		sc.b.inProgress.Delete(hk)
 		if err != nil {
 			return nil, err

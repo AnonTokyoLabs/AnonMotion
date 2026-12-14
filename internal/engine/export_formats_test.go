@@ -5,10 +5,11 @@ import (
 	"context"
 	"image/gif"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 )
 
@@ -71,6 +72,9 @@ func TestGifDecodeRenderAndFormatExport(t *testing.T) {
 	}
 
 	// Export animated GIF via FFmpeg palettegen for sub-range [0, 3).
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("skipping FFmpeg GIF export: ffmpeg not found on PATH")
+	}
 	gifOut := filepath.Join(dir, "out.gif")
 	if err := eng.RenderVideoWithOptions(context.Background(), gifOut, VideoEncodeOptions{
 		Options: render.Options{From: 0, To: 3},

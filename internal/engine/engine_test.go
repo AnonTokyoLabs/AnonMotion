@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func TestTSXSequenceAndFrameContext(t *testing.T) {

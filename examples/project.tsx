@@ -1,4 +1,4 @@
-import { Folder } from "@anonmotion/core";
+import { Folder } from "anonmotion";
 import FlatVector from "./flat-vector/index";
 import LineArt from "./line-art/index";
 import Isometric from "./isometric/index";

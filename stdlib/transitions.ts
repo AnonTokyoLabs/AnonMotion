@@ -1,5 +1,5 @@
-// Scene transition engine in pure JS ("@anonmotion/transitions", "anonmotion/transitions", "anon:transitions").
-import { Layer, Sequence, useFrame, useVideoConfig } from "./core";
+// Scene transition engine in pure JS ("@anonmotion/transitions").
+import { AbsoluteFill, Sequence, useFrame, useVideoConfig } from "./core";
 import { interpolate, measureSpring, spring } from "./animation";
 import { resolveEasing } from "./easing";
 import { jsx } from "./jsx-runtime";
@@ -136,7 +136,7 @@ function TransitionSeriesRoot(props: { children?: any }) {
       const style: any = { children: s.children };
       applyTrans(style, s.enterTrans, "entering");
       applyTrans(style, s.exitTrans, "exiting");
-      return jsx(Sequence, { from: s.from, duration: s.duration, children: jsx(Layer, style) }, "ts-seq-" + i);
+      return jsx(Sequence, { from: s.from, duration: s.duration, children: jsx(AbsoluteFill, style) }, "ts-seq-" + i);
     }),
     ...overlays.map((ov, i) => jsx(Sequence, { from: ov.from, duration: ov.duration, children: ov.children }, "ts-ov-" + i)),
   ];

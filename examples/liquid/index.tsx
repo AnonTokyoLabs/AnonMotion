@@ -1,6 +1,8 @@
-import { Composition, useAssets, useFrame, Layer, audio, type ImageHandle, type SoundHandle } from "@anonmotion/core";
-import { ShaderFill, Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, AbsoluteFill, audio, type ImageHandle, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { ShaderFill } from "@anonmotion/shader";
 import { glow } from "@anonmotion/effects";
+
 import { W, H, FPS, liquidFilmState, packLiquidUniforms } from "./scene";
 import { liquidSceneShader } from "./shaders";
 import { drawLiquidType } from "./type";
@@ -18,7 +20,7 @@ function LiquidFilm({
   const uniforms = packLiquidUniforms(S);
 
   return (
-    <Layer>
+    <AbsoluteFill>
       <ShaderFill
         fill
         shader={liquidSceneShader(sdfDRO, sdfP, uniforms)}
@@ -42,7 +44,7 @@ function LiquidFilm({
           drawLiquidType(ctx, S);
         }}
       />
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

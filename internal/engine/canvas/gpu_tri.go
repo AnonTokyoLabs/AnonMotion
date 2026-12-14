@@ -3,13 +3,11 @@ package canvas
 import (
 	_ "embed"
 	"math"
-	"sort"
 	"sync"
 
-	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	mygostyle "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 const triInstanceStride = 16
@@ -25,7 +23,7 @@ var (
 	getGPUTriGradShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(gpuTriGradShaderSrc) })
 )
 
-func colorToVec4(c mygostyle.Color) [4]float32 {
+func colorToVec4(c hk.Color) [4]float32 {
 	s := c.SRGB()
 	return [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0}
 }
@@ -42,7 +40,7 @@ type GradSpec struct {
 	Mode           GradMode
 	X0, Y0, X1, Y1 float32 // linear: x1, radial: x1, conic: startAngleRad
 	R0, R1         float32
-	Stops          []ui.GradientStop
+	Stops          []hk.GradientStop
 }
 
 func (s GradSpec) isOpaque() bool {
@@ -54,11 +52,11 @@ func (s GradSpec) isOpaque() bool {
 	return true
 }
 
-func gradDummyColor(grad GradSpec) mygostyle.Color {
+func gradDummyColor(grad GradSpec) hk.Color {
 	if grad.isOpaque() {
-		return mygostyle.RGB(255, 255, 255)
+		return hk.RGB(255, 255, 255)
 	}
-	return mygostyle.RGBA(255, 255, 255, 0.5)
+	return hk.RGBA(255, 255, 255, 0.5)
 }
 
 type TriGradBatch struct {
@@ -66,11 +64,11 @@ type TriGradBatch struct {
 	grad GradSpec
 }
 
-func sampleStopList(stops []ui.GradientStop, maxN int) []ui.GradientStop {
+func sampleStopList(stops []hk.GradientStop, maxN int) []hk.GradientStop {
 	if len(stops) <= maxN {
 		return stops
 	}
-	out := make([]ui.GradientStop, maxN)
+	out := make([]hk.GradientStop, maxN)
 	out[0], out[maxN-1] = stops[0], stops[len(stops)-1]
 	for i := 1; i < maxN-1; i++ {
 		out[i] = stops[int(math.Round(float64(i)*float64(len(stops)-1)/float64(maxN-1)))]
@@ -78,7 +76,7 @@ func sampleStopList(stops []ui.GradientStop, maxN int) []ui.GradientStop {
 	return out
 }
 
-func (g *TriGradBatch) Draw(p *ui.Painter) {
+func (g *TriGradBatch) Draw(p *hk.Painter) {
 	if len(g.Tris.Quads) == 0 || len(g.grad.Stops) == 0 {
 		return
 	}
@@ -149,7 +147,7 @@ func (g *TriGradBatch) Draw(p *ui.Painter) {
 			rG1 = [2]float32{g.grad.X1 - theta, 0}
 		}
 		opts := baseUniforms(rG0, rG1)
-		p.Transform(ui.Matrix{A: c, B: s, C: -s, D: c}, func() {
+		p.Transform(hk.Matrix{A: c, B: s, C: -s, D: c}, func() {
 			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, opts)
 		})
 	}
@@ -160,7 +158,7 @@ type triStyle struct {
 	opaque bool
 }
 
-func makeTriStyle(c mygostyle.Color) triStyle {
+func makeTriStyle(c hk.Color) triStyle {
 	s := c.SRGB()
 	return triStyle{
 		rgba:   [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0},
@@ -246,7 +244,7 @@ func nearestOBBBucket(uy float32) [2]float32 {
 }
 
 type TriBatch struct {
-	Quads []ui.Rect
+	Quads []hk.Rect
 	data  []float32
 	runs  []triRun
 }
@@ -260,7 +258,7 @@ func (b *TriBatch) reserve(extraTris int) {
 		if newCap < 64 {
 			newCap = 64
 		}
-		nq := make([]ui.Rect, len(b.Quads), newCap)
+		nq := make([]hk.Rect, len(b.Quads), newCap)
 		copy(nq, b.Quads)
 		b.Quads = nq
 	}
@@ -369,7 +367,7 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 	opaque := style.opaque
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		nx0, ny0, c0,
 		nx1, ny1, c1,
@@ -513,7 +511,7 @@ func (b *TriBatch) addStrokeQuad(p0, l0, r0, r1, l1 [2]float32, dx, dy, nx, ny, 
 	}
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		rn[0], rn[1], cCenter,
 		snx, sny, sc,
@@ -554,7 +552,7 @@ func (b *TriBatch) addRoundDot(p [2]float32, hw float32, style triStyle) {
 	col := style.rgba
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, ui.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	// d0 = pos.y - cy, d1 = pos.x - cx, d2 = -(pos.x - cx) => ax = -abs(pos.x - cx).
 	b.data = append(b.data,
 		0, 1, -cy,
@@ -573,7 +571,7 @@ func (b *TriBatch) addRoundDot(p [2]float32, hw float32, style triStyle) {
 	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
 }
 
-func (b *TriBatch) Draw(p *ui.Painter) {
+func (b *TriBatch) Draw(p *hk.Painter) {
 	if len(b.Quads) == 0 {
 		return
 	}
@@ -586,7 +584,7 @@ func (b *TriBatch) Draw(p *ui.Painter) {
 			continue
 		}
 		c, s := run.cos, run.sin
-		p.Transform(ui.Matrix{A: c, B: s, C: -s, D: c}, func() {
+		p.Transform(hk.Matrix{A: c, B: s, C: -s, D: c}, func() {
 			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, shader.Options{})
 		})
 	}
@@ -600,575 +598,28 @@ func appendTriGradBatchCmd(cmds *[]DrawCmd, tmp TriBatch, grad GradSpec) {
 
 type ringBBox struct{ minX, minY, maxX, maxY float32 }
 
-func (b ringBBox) overlaps(o ringBBox) bool {
-	return b.minX < o.maxX && b.maxX > o.minX && b.minY < o.maxY && b.maxY > o.minY
-}
-
-func (b ringBBox) contains(pt [2]float32) bool {
-	return pt[0] >= b.minX && pt[0] <= b.maxX && pt[1] >= b.minY && pt[1] <= b.maxY
-}
-
 func computeRingBBox(r [][2]float32) ringBBox {
-	b := ringBBox{r[0][0], r[0][1], r[0][0], r[0][1]}
-	for _, pt := range r[1:] {
-		b.minX, b.maxX = min(b.minX, pt[0]), max(b.maxX, pt[0])
-		b.minY, b.maxY = min(b.minY, pt[1]), max(b.maxY, pt[1])
-	}
-	return b
+	rb := geom.RingBounds(r)
+	return ringBBox{rb.X, rb.Y, rb.X + rb.W, rb.Y + rb.H}
 }
 
-func RingsBounds(rings [][][2]float32) ui.Rect {
-	b := ringBBox{math.MaxFloat32, math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32}
-	for _, r := range rings {
-		if len(r) == 0 {
-			continue
-		}
-		rb := computeRingBBox(r)
-		b.minX, b.maxX = min(b.minX, rb.minX), max(b.maxX, rb.maxX)
-		b.minY, b.maxY = min(b.minY, rb.minY), max(b.maxY, rb.maxY)
-	}
-	if b.maxX <= b.minX || b.maxY <= b.minY {
-		return ui.Rect{}
-	}
-	return ui.Rect{X: b.minX, Y: b.minY, W: b.maxX - b.minX, H: b.maxY - b.minY}
-}
+func RingsBounds(rings [][][2]float32) hk.Rect { return geom.RingsBounds(rings) }
 
-func makeAllTrue(n int) []bool {
-	out := make([]bool, n)
-	for i := range out {
-		out[i] = true
-	}
-	return out
-}
-
-func cross2D(a, b, c [2]float32) float32 { return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]) }
-
-func pointInTriCCW(p, a, b, c [2]float32) bool {
-	return cross2D(a, b, p) >= -1e-5 && cross2D(b, c, p) >= -1e-5 && cross2D(c, a, p) >= -1e-5
-}
-
-func ringSignedArea2(ring [][2]float32) float64 {
-	var area2 float64
-	for i, a := range ring {
-		b := ring[(i+1)%len(ring)]
-		area2 += float64(a[0])*float64(b[1]) - float64(b[0])*float64(a[1])
-	}
-	return area2
-}
-
-func reverseRingCopy(ring [][2]float32) [][2]float32 {
-	n := len(ring)
-	out := make([][2]float32, n)
-	for i := range n {
-		out[i] = ring[n-1-i]
-	}
-	return out
-}
-
-func pointInRing(pt [2]float32, ring [][2]float32) bool {
-	inside := false
-	for i, j := 0, len(ring)-1; i < len(ring); j, i = i, i+1 {
-		yi, yj := ring[i][1], ring[j][1]
-		if (yi > pt[1]) != (yj > pt[1]) && pt[0] < ring[i][0]+(pt[1]-yi)*(ring[j][0]-ring[i][0])/(yj-yi) {
-			inside = !inside
-		}
-	}
-	return inside
-}
-
-func bridgeHoleIntoContour(outer [][2]float32, outerExt []bool, hole [][2]float32) ([][2]float32, []bool, bool) {
-	if len(outer) < 3 || len(hole) < 3 {
-		return outer, outerExt, false
-	}
-	if ringSignedArea2(hole) > 0 {
-		hole = reverseRingCopy(hole)
-	}
-	on := len(outer)
-	if len(outerExt) != on {
-		outerExt = makeAllTrue(on)
-	}
-	mIdx := 0
-	for i := 1; i < len(hole); i++ {
-		if hole[i][0] > hole[mIdx][0] {
-			mIdx = i
-		}
-	}
-	M := hole[mIdx]
-
-	bestX, bestEdge, bestExactVert := float32(math.MaxFloat32), -1, -1
-	for i := range on {
-		a, b := outer[i], outer[(i+1)%on]
-		if math.Abs(float64(a[1]-M[1])) < 1e-4 && a[0] >= M[0]-1e-4 {
-			if a[0] < bestX {
-				bestX, bestEdge, bestExactVert = a[0], i, i
-			}
-			continue
-		}
-		if (a[1] <= M[1] && b[1] >= M[1]) || (b[1] <= M[1] && a[1] >= M[1]) {
-			if dy := b[1] - a[1]; math.Abs(float64(dy)) >= 1e-6 {
-				if ix := a[0] + (M[1]-a[1])/dy*(b[0]-a[0]); ix >= M[0]-1e-4 && ix < bestX {
-					bestX, bestEdge, bestExactVert = ix, i, -1
-				}
-			}
-		}
-	}
-	if bestEdge < 0 {
-		return outer, outerExt, false
-	}
-	pIdx := bestExactVert
-	if pIdx < 0 {
-		pIdx = bestEdge
-		if e1 := (bestEdge + 1) % on; outer[e1][0] > outer[bestEdge][0] {
-			pIdx = e1
-		}
-	}
-	P, I := outer[pIdx], [2]float32{bestX, M[1]}
-	if bestCos := float32(-2); math.Abs(float64(cross2D(M, I, P))) > 1e-4 {
-		tA, tB, tC := M, I, P
-		if cross2D(tA, tB, tC) < 0 {
-			tB, tC = tC, tB
-		}
-		for i, v := range outer {
-			if i == pIdx || !pointInTriCCW(v, tA, tB, tC) {
-				continue
-			}
-			dx, dy := v[0]-M[0], v[1]-M[1]
-			if l := float32(math.Hypot(float64(dx), float64(dy))); l > 1e-5 && dx/l > bestCos {
-				bestCos, pIdx = dx/l, i
-			}
-		}
-	}
-
-	hn := len(hole)
-	combined := make([][2]float32, 0, on+hn+2)
-	edgeExt := make([]bool, 0, on+hn+2)
-	for i := 0; i <= pIdx; i++ {
-		combined = append(combined, outer[i])
-		edgeExt = append(edgeExt, i < pIdx && outerExt[i])
-	}
-	for k := 0; k <= hn; k++ {
-		combined = append(combined, hole[(mIdx+k)%hn])
-		edgeExt = append(edgeExt, k < hn)
-	}
-	for i := pIdx; i < on; i++ {
-		combined = append(combined, outer[i])
-		edgeExt = append(edgeExt, outerExt[i])
-	}
-	return combined, edgeExt, true
-}
-
-type triScratch struct {
-	pts      [][2]float32
-	edgeExt  []bool
-	prev     []int
-	next     []int
-	cr       []float32
-	earArea  []float32
-	blocked  []bool
-	reflex   []int
-	inReflex []bool
-	alive    []bool
-}
-
-var triScratchPool = adt.NewPool(func() *triScratch {
-	return &triScratch{}
-})
-
-func growSlice[T any](s []T, n int) []T {
-	if cap(s) < n {
-		return make([]T, n)
-	}
-	return s[:n]
-}
-
-func stepMonotone(delta float32, dir, first, rev *int) {
-	if delta == 0 {
-		return
-	}
-	d := 1
-	if delta < 0 {
-		d = -1
-	}
-	if *dir != 0 && *dir != d {
-		*rev++
-	}
-	if *first == 0 {
-		*first = d
-	}
-	*dir = d
-}
-
-func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col mygostyle.Color) bool {
-	return triangulateRingWithFlagsInto(dst, ring, nil, makeTriStyle(col))
-}
-
-func triangulateRingWithFlagsInto(dst *TriBatch, ring [][2]float32, initEdgeExt []bool, style triStyle) bool {
-	n := len(ring)
-	if n < 3 {
-		return true
-	}
-	if n == 3 {
-		e0, e1, e2 := true, true, true
-		if len(initEdgeExt) == 3 {
-			e0, e1, e2 = initEdgeExt[0], initEdgeExt[1], initEdgeExt[2]
-		}
-		dst.addTriangle(ring[0], ring[1], ring[2], e0, e1, e2, style)
-		return true
-	}
-	area2 := ringSignedArea2(ring)
-	if math.Abs(area2) < 1e-4 {
-		return true
-	}
-	if n == 4 && initEdgeExt == nil {
-		p0, p1, p2, p3 := ring[0], ring[1], ring[2], ring[3]
-		if area2 < 0 {
-			p1, p3 = p3, p1
-		}
-		if cross2D(p0, p1, p2) >= 0 && cross2D(p1, p2, p3) >= 0 && cross2D(p2, p3, p0) >= 0 && cross2D(p3, p0, p1) >= 0 {
-			dst.addTriangle(p0, p1, p2, true, true, false, style)
-			dst.addTriangle(p0, p2, p3, false, true, true, style)
-			return true
-		}
-	}
-
-	dst.reserve(n - 2)
-	sc := triScratchPool.Get()
-	sc.pts = growSlice(sc.pts, n)
-	sc.edgeExt = growSlice(sc.edgeExt, n)
-	sc.prev = growSlice(sc.prev, n)
-	sc.next = growSlice(sc.next, n)
-	sc.cr = growSlice(sc.cr, n)
-	sc.earArea = growSlice(sc.earArea, n)
-	sc.blocked = growSlice(sc.blocked, n)
-	sc.inReflex = growSlice(sc.inReflex, n)
-	sc.alive = growSlice(sc.alive, n)
-	defer func() {
-		if cap(sc.pts) <= 4096 {
-			triScratchPool.Put(sc)
-		}
-	}()
-
-	pts, edgeExt := sc.pts, sc.edgeExt
-	prev, next := sc.prev, sc.next
-	crArr, earArea := sc.cr, sc.earArea
-	blocked, inReflex, alive := sc.blocked, sc.inReflex, sc.alive
-
-	if area2 > 0 {
-		copy(pts, ring)
-		if len(initEdgeExt) == n {
-			copy(edgeExt, initEdgeExt)
-		} else {
-			for i := range n {
-				edgeExt[i] = true
-			}
-		}
-	} else {
-		for i := range n {
-			pts[i] = ring[n-1-i]
-			if len(initEdgeExt) == n {
-				edgeExt[i] = initEdgeExt[(n-2-i+n)%n]
-			} else {
-				edgeExt[i] = true
-			}
-		}
-	}
-
-	for i := range n {
-		prev[i], next[i] = i-1, i+1
-		alive[i], inReflex[i], blocked[i] = true, false, false
-	}
-	prev[0], next[n-1] = n-1, 0
-
-	m, head := n, 0
-	reflex := sc.reflex[:0]
-	reflexDirty := false
-
-	unlink := func(v int, newPrevExt bool) {
-		p, q := prev[v], next[v]
-		next[p], prev[q], edgeExt[p] = q, p, newPrevExt
-		alive[v] = false
-		if head == v {
-			head = q
-		}
-		m--
-	}
-
-	isCollinearExt := func(v int, cr float32) bool {
-		p, q := prev[v], next[v]
-		if cr > 1e-5 || cr < -1e-5 || !edgeExt[p] || !edgeExt[v] {
-			return false
-		}
-		pa, pb, pc := pts[p], pts[v], pts[q]
-		return (pb[0]-pa[0])*(pc[0]-pb[0])+(pb[1]-pa[1])*(pc[1]-pb[1]) > 0
-	}
-
-	updateVert := func(v int) {
-		pa, pb, pc := pts[prev[v]], pts[v], pts[next[v]]
-		cr := cross2D(pa, pb, pc)
-		crArr[v], blocked[v] = cr, false
-		if cr <= 1e-5 {
-			earArea[v] = float32(math.MaxFloat32)
-			if !inReflex[v] {
-				inReflex[v] = true
-				reflex = append(reflex, v)
-			}
-			return
-		}
-		if inReflex[v] {
-			inReflex[v] = false
-			reflexDirty = true
-		}
-		minX, maxX := min(pa[0], pb[0], pc[0]), max(pa[0], pb[0], pc[0])
-		minY, maxY := min(pa[1], pb[1], pc[1]), max(pa[1], pb[1], pc[1])
-		earArea[v] = (maxX - minX + 3) * (maxY - minY + 3)
-	}
-
-	clipVert := func(v int) {
-		p, q := prev[v], next[v]
-		dst.addTriangle(pts[p], pts[v], pts[q], edgeExt[p], edgeExt[v], false, style)
-		unlink(v, false)
-		updateVert(p)
-		updateVert(q)
-		for _, nb := range [2]int{p, q} {
-			if m > 3 && alive[nb] && isCollinearExt(nb, crArr[nb]) {
-				np, nq := prev[nb], next[nb]
-				unlink(nb, true)
-				updateVert(np)
-				updateVert(nq)
-			}
-		}
-	}
-
-	// Single-pass collinear exterior vertex collapse before classification.
-	for v, steps := head, 0; m > 3 && steps < m; {
-		p, q := prev[v], next[v]
-		if isCollinearExt(v, cross2D(pts[p], pts[v], pts[q])) {
-			unlink(v, true)
-			v, steps = p, 0
-			continue
-		}
-		v, steps = q, steps+1
-	}
-
-	// Classify vertices and test strict simple convexity (all CCW + <=2 X/Y reversals).
-	xDir, yDir, firstX, firstY, xRev, yRev := 0, 0, 0, 0, 0, 0
-	allConvex := m > 3
-	for v, i := head, 0; i < m; v, i = next[v], i+1 {
-		updateVert(v)
-		if inReflex[v] {
-			allConvex = false
-		} else if allConvex {
-			pb, pc := pts[v], pts[next[v]]
-			stepMonotone(pc[0]-pb[0], &xDir, &firstX, &xRev)
-			stepMonotone(pc[1]-pb[1], &yDir, &firstY, &yRev)
-		}
-	}
-	if allConvex {
-		if xDir != 0 && firstX != 0 && xDir != firstX {
-			xRev++
-		}
-		if yDir != 0 && firstY != 0 && yDir != firstY {
-			yRev++
-		}
-	}
-	skipInsideCheck := allConvex && xRev <= 2 && yRev <= 2
-
-	// Lazy minimum-area ear clipping: pick minimum earArea among unblocked convex
-	// vertices and verify against reflex vertices only (skip check if simple convex).
-	for guard := m * 3; m > 3 && guard > 0; guard-- {
-		if reflexDirty {
-			w := 0
-			for _, rv := range reflex {
-				if alive[rv] && inReflex[rv] {
-					reflex[w] = rv
-					w++
-				}
-			}
-			reflex, reflexDirty = reflex[:w], false
-		}
-		clipped := false
-		for retry := range 2 {
-			for {
-				best, bestArea := -1, float32(math.MaxFloat32)
-				for v, i := head, 0; i < m; v, i = next[v], i+1 {
-					if !blocked[v] && earArea[v] < bestArea {
-						best, bestArea = v, earArea[v]
-					}
-				}
-				if best < 0 {
-					break
-				}
-				if !skipInsideCheck {
-					p, q := prev[best], next[best]
-					pa, pb, pc := pts[p], pts[best], pts[q]
-					tb := ringBBox{min(pa[0], pb[0], pc[0]), min(pa[1], pb[1], pc[1]), max(pa[0], pb[0], pc[0]), max(pa[1], pb[1], pc[1])}
-					hasInside := false
-					if len(reflex) > 0 {
-						for _, rv := range reflex {
-							if !alive[rv] || !inReflex[rv] || rv == p || rv == best || rv == q {
-								continue
-							}
-							if pt := pts[rv]; pt != pa && pt != pb && pt != pc && tb.contains(pt) && pointInTriCCW(pt, pa, pb, pc) {
-								hasInside = true
-								break
-							}
-						}
-					} else {
-						for u := next[q]; u != p; u = next[u] {
-							if pt := pts[u]; pt != pa && pt != pb && pt != pc && tb.contains(pt) && pointInTriCCW(pt, pa, pb, pc) {
-								hasInside = true
-								break
-							}
-						}
-					}
-					if hasInside {
-						blocked[best] = true
-						continue
-					}
-				}
-				clipVert(best)
-				clipped = true
-				break
-			}
-			if clipped || retry == 1 {
-				break
-			}
-			anyReset := false
-			for v, i := head, 0; i < m; v, i = next[v], i+1 {
-				if blocked[v] {
-					blocked[v], anyReset = false, true
-				}
-			}
-			if !anyReset {
-				break
-			}
-		}
-		if !clipped {
-			bestRelax, bestCr := head, float32(-math.MaxFloat32)
-			for v, i := head, 0; i < m; v, i = next[v], i+1 {
-				if crArr[v] > bestCr {
-					bestRelax, bestCr = v, crArr[v]
-				}
-			}
-			clipVert(bestRelax)
-		}
-	}
-	sc.reflex = reflex[:0]
-	if m == 3 {
-		a := head
-		b := next[a]
-		c := next[b]
-		dst.addTriangle(pts[a], pts[b], pts[c], edgeExt[a], edgeExt[b], edgeExt[c], style)
-	}
-	return true
-}
-
-func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col mygostyle.Color, evenOdd bool) bool {
+func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col hk.Color) bool {
 	style := makeTriStyle(col)
-	if len(rawRings) <= 1 {
-		if len(rawRings) == 1 {
-			return triangulateRingWithFlagsInto(dst, rawRings[0], nil, style)
-		}
-		return true
+	if len(ring) > 3 {
+		dst.reserve(len(ring) - 2)
 	}
-	type ringMeta struct {
-		pts           [][2]float32
-		area, absArea float64
-		box           ringBBox
-	}
-	metas := make([]ringMeta, 0, len(rawRings))
-	for _, r := range rawRings {
-		if len(r) < 3 {
-			continue
-		}
-		if a := ringSignedArea2(r); math.Abs(a) >= 1e-4 {
-			metas = append(metas, ringMeta{pts: r, area: a, absArea: math.Abs(a), box: computeRingBBox(r)})
-		}
-	}
-	if len(metas) <= 1 {
-		if len(metas) == 1 {
-			return triangulateRingWithFlagsInto(dst, metas[0].pts, nil, style)
-		}
-		return true
-	}
+	return geom.EarClip(ring, nil, func(a, b, c [2]float32, e0, e1, e2 bool) {
+		dst.addTriangle(a, b, c, e0, e1, e2, style)
+	})
+}
 
-	triAll := func() bool {
-		for _, m := range metas {
-			triangulateRingWithFlagsInto(dst, m.pts, nil, style)
-		}
-		return true
-	}
-	disjoint := true
-	for i := 0; i < len(metas) && disjoint; i++ {
-		for j := i + 1; j < len(metas); j++ {
-			if metas[i].box.overlaps(metas[j].box) {
-				disjoint = false
-				break
-			}
-		}
-	}
-	if disjoint {
-		return triAll()
-	}
-	if !evenOdd {
-		posCount, negCount := 0, 0
-		for _, m := range metas {
-			if m.area > 0 {
-				posCount++
-			} else {
-				negCount++
-			}
-		}
-		if posCount == 0 || negCount == 0 {
-			return triAll()
-		}
-	}
-
-	sort.Slice(metas, func(i, j int) bool { return metas[i].absArea > metas[j].absArea })
-	parent, depth, isHole := make([]int, len(metas)), make([]int, len(metas)), make([]bool, len(metas))
-	holesByParent := make(map[int][]int)
-	for i := range metas {
-		parent[i] = -1
-		pt := metas[i].pts[0]
-		for j := i - 1; j >= 0; j-- {
-			if metas[j].box.contains(pt) && pointInRing(pt, metas[j].pts) {
-				parent[i], depth[i] = j, depth[j]+1
-				break
-			}
-		}
-		if p := parent[i]; p >= 0 {
-			if evenOdd {
-				isHole[i] = depth[i]%2 == 1
-			} else if !isHole[p] && (metas[i].area > 0) != (metas[p].area > 0) {
-				isHole[i] = true
-			}
-			if isHole[i] {
-				holesByParent[p] = append(holesByParent[p], i)
-			}
-		}
-	}
-
-	for i := range metas {
-		if isHole[i] {
-			continue
-		}
-		holes := holesByParent[i]
-		if len(holes) == 0 {
-			triangulateRingWithFlagsInto(dst, metas[i].pts, nil, style)
-			continue
-		}
-		outer := metas[i].pts
-		if metas[i].area < 0 {
-			outer = reverseRingCopy(outer)
-		}
-		outerExt := makeAllTrue(len(outer))
-		sort.Slice(holes, func(a, b int) bool { return metas[holes[a]].box.maxX > metas[holes[b]].box.maxX })
-		for _, hi := range holes {
-			outer, outerExt, _ = bridgeHoleIntoContour(outer, outerExt, metas[hi].pts)
-		}
-		triangulateRingWithFlagsInto(dst, outer, outerExt, style)
-	}
-	return true
+func TriangulateRingsInto(dst *TriBatch, rawRings [][][2]float32, col hk.Color, evenOdd bool) bool {
+	style := makeTriStyle(col)
+	return geom.TriangulateRings(rawRings, evenOdd, func(a, b, c [2]float32, e0, e1, e2 bool) {
+		dst.addTriangle(a, b, c, e0, e1, e2, style)
+	})
 }
 
 func estimateRingTris(rings [][][2]float32) int {
@@ -1181,7 +632,7 @@ func estimateRingTris(rings [][][2]float32) int {
 	return est
 }
 
-func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col mygostyle.Color, evenOdd bool) bool {
+func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col hk.Color, evenOdd bool) bool {
 	if len(rings) == 0 {
 		return true
 	}

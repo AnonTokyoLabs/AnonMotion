@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:embed *.ts effects/*.ts
+//go:embed *.ts effects/*.ts 3d/*.ts
 var FS embed.FS
 
 // ModuleInfo describes one built-in standard library module.
@@ -25,61 +25,75 @@ func pubMod(name, summary string) ModuleInfo {
 	return ModuleInfo{
 		Canonical: "@anonmotion/" + name,
 		File:      name + ".ts",
-		Aliases:   []string{"anonmotion/" + name, "anon:" + name},
 		Summary:   summary,
 	}
 }
 
-func fxMod(name string, withAlias bool) ModuleInfo {
-	m := ModuleInfo{Canonical: "@anonmotion/effects/" + name, File: "effects/" + name + ".ts", Internal: true}
-	if withAlias {
-		m.Aliases = []string{"anonmotion/effects/" + name}
+func fxMod(name string) ModuleInfo {
+	return ModuleInfo{
+		Canonical: "@anonmotion/effects/" + name,
+		File:      "effects/" + name + ".ts",
+		Internal:  true,
 	}
-	return m
 }
 
 // Modules lists every built-in AnonMotion standard library module.
 var Modules = []ModuleInfo{
 	{
-		Canonical: "anonmotion", File: "index.ts",
-		Aliases: []string{"@anonmotion", "anon:index"},
-		Summary: "Umbrella barrel re-exporting core, easing, animation, ui, player, canvas, shader, shapes & layout",
+		Canonical: "anonmotion",
+		File:      "index.ts",
+		Summary:   "Core Remotion-aligned API: Composition, Still, Folder, Sequence, Series, Loop, Freeze, AbsoluteFill, Camera, Box, Row, Column, Text, Spacer, Img, Video, OffthreadVideo, Audio, AnimatedImage, hooks, Easing, interpolate, interpolateColors, spring, measureSpring, random, staticFile",
 	},
 	{
-		Canonical: "@anonmotion/jsx-runtime", File: "jsx-runtime.ts",
-		Aliases: []string{"@anonmotion/jsx-dev-runtime", "anonmotion/jsx-runtime", "anonmotion/jsx-dev-runtime", "anon:jsx-runtime"},
-		Summary: "Automatic JSX runtime (Fragment, jsx, jsxs, jsxDEV)",
+		Canonical: "anonmotion/jsx-runtime",
+		File:      "jsx-runtime.ts",
+		Aliases:   []string{"anonmotion/jsx-dev-runtime"},
+		Summary:   "Automatic JSX runtime (Fragment, jsx, jsxs, jsxDEV)",
 	},
-	pubMod("core", "Composition, Still, Folder, Context, frame/asset/input/static hooks, Sequence, Series, Loop, Layer, AbsoluteFill, Freeze, Camera, audio, prefetch, random"),
-	pubMod("easing", "Easing curves & combinators (bezier, cubic, elastic, back, bounce, in/out/inOut)"),
-	pubMod("animation", "interpolate, interpolateColor(s), spring, springIn, measureSpring, stepFrame, transform builders, useMotionTiming, StaggeredMotion, AnimatedText, TypeWriter, AnimatedCounter, GradientTransition"),
-	{Canonical: "@anonmotion/animation/motion", File: "motion.ts", Internal: true},
-	pubMod("ui", "Native MyGo UI & drawing primitives (Column, Row, Box, Text, Image, Img, Path, Canvas, PixelCanvas, ShaderFill)"),
-	pubMod("canvas", "Pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas backed by flat Float32Array command buffer"),
-	pubMod("shader", "Write GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR Kage compiler)"),
+	{Canonical: "@anonmotion/_internal/core", File: "core.ts", Internal: true},
+	{Canonical: "@anonmotion/_internal/easing", File: "easing.ts", Internal: true},
+	{Canonical: "@anonmotion/_internal/animation", File: "animation.ts", Internal: true},
+	{Canonical: "@anonmotion/_internal/motion", File: "motion.ts", Internal: true},
+	pubMod("canvas", "Canvas & PixelCanvas drawing primitives, pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas"),
+	pubMod("shader", "ShaderFill and GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR Kage compiler)"),
 	pubMod("effects", "79 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform"),
 	pubMod("player", "Embeddable <Player> component for nested composition previews"),
 	pubMod("transitions", "TransitionSeries, linearTiming, springTiming, fade, slide, wipe, flip, clockWipe"),
-	pubMod("shapes", "SVG shape generators (makeRect, makeCircle, makeTriangle, makePolygon, makeStar, makeEllipse, makePie) & geometry helpers"),
-	pubMod("paths", "SVG path measurement & manipulation (getLength, getPointAtLength, getTangentAtLength, evolvePath, reversePath, scalePath, translatePath)"),
+	pubMod("shapes", "SVG shape generators (makeRect, makeCircle, makeTriangle, makePolygon, makeStar, makeEllipse, makePie), <Path>, & geometry helpers"),
+	pubMod("paths", "SVG <Path> primitive, path measurement & manipulation (getLength, getPointAtLength, getTangentAtLength, evolvePath, reversePath, scalePath, translatePath)"),
 	pubMod("noise", "Deterministic seeded Simplex noise (noise2D, noise3D, noise4D)"),
-	pubMod("layout", "Text measurement & layout utilities (measureText, fitText, fillTextBox, rasterizeGlyph, framesFromSeconds)"),
+	{
+		Canonical: "@anonmotion/layout-utils",
+		File:      "layout.ts",
+		Summary:   "Text measurement & layout utilities (measureText, fitText, fillTextBox, rasterizeGlyph, framesFromSeconds)",
+	},
 	pubMod("gif", "Frame-accurate animated GIF & WebP playback (<Gif>, getGifFrameIndex)"),
-	pubMod("fonts", "Local, remote HTTP(S), and cached Google Fonts loaders (loadFont, loadGoogleFont)"),
+	pubMod("fonts", "Local and remote HTTP(S) font loader (loadFont)"),
+	pubMod("google-fonts", "Cached Google Fonts loader (loadGoogleFont)"),
 	pubMod("motion-blur", "Per-element motion trail & local shutter blur (<Trail>, <CameraMotionBlur>)"),
 	pubMod("lottie", "Pure-TS Lottie JSON vector animation player rendered on GPU Canvas 2D (<Lottie>, getLottieDurationInFrames)"),
 	pubMod("media-utils", "Audio/video metadata, pure-Go FFT visualizeAudio, visualizeAudioWaveform, and createSmoothSvgPath"),
 	pubMod("captions", "SRT/VTT subtitle parsing, serialization, and word-level TikTok/karaoke caption paging"),
-	pubMod("3d", "Three.js-style 3D transforms with quaternion SLERP (Transform3D, interpolateTransform) and virtual camera stage (Scene3D, Step, Object3D, useScene3D)"),
+	{
+		Canonical: "@anonmotion/three",
+		File:      "3d/index.ts",
+		Summary:   "Unified 2.5D & Hardware GPU 3D engine (ThreeCanvas, useThree, Three.js math, Object3D scene graph, 17 Go-built procedural geometries, Basic/PBR/ShaderMaterial, Transform3D, Step camera choreography, Element3D, RenderTexture, static GLB/HDRI)",
+	},
+	{Canonical: "@anonmotion/three/math", File: "3d/math.ts", Internal: true},
+	{Canonical: "@anonmotion/three/object3d", File: "3d/object3d.ts", Internal: true},
+	{Canonical: "@anonmotion/three/geom", File: "3d/geom.ts", Internal: true},
+	{Canonical: "@anonmotion/three/camera", File: "3d/camera.ts", Internal: true},
+	{Canonical: "@anonmotion/three/skinning", File: "3d/skinning.ts", Internal: true},
+	{Canonical: "@anonmotion/three/scene", File: "3d/scene.ts", Internal: true},
 	pubMod("particles", "Deterministic declarative particle system (Particles, Spawner, Behavior, simulateParticles, physics & lifecycle behaviors)"),
-	fxMod("common", false),
-	fxMod("color", true),
-	fxMod("blur", true),
-	fxMod("reveal", true),
-	fxMod("distort", true),
-	fxMod("stylize", true),
-	fxMod("generate", true),
-	fxMod("transform", true),
+	fxMod("common"),
+	fxMod("color"),
+	fxMod("blur"),
+	fxMod("reveal"),
+	fxMod("distort"),
+	fxMod("stylize"),
+	fxMod("generate"),
+	fxMod("transform"),
 }
 
 var (
@@ -88,7 +102,7 @@ var (
 )
 
 func init() {
-	aliasToInfo = make(map[string]ModuleInfo, len(Modules)*3)
+	aliasToInfo = make(map[string]ModuleInfo, len(Modules)*2)
 	fileToInfo = make(map[string]ModuleInfo, len(Modules))
 	for _, m := range Modules {
 		aliasToInfo[m.Canonical] = m
@@ -99,16 +113,14 @@ func init() {
 	}
 }
 
-// Resolve maps any bare specifier to its canonical ModuleInfo.
+// Resolve maps a bare module specifier to its canonical ModuleInfo.
 func Resolve(specifier string) (ModuleInfo, bool) {
 	if m, ok := aliasToInfo[specifier]; ok {
 		return m, true
 	}
-	for _, prefix := range []string{"@anonmotion/effects/", "anonmotion/effects/", "anon:effects/"} {
-		if strings.HasPrefix(specifier, prefix) {
-			m, ok := aliasToInfo["@anonmotion/effects"]
-			return m, ok
-		}
+	if strings.HasPrefix(specifier, "@anonmotion/effects/") {
+		m, ok := aliasToInfo["@anonmotion/effects"]
+		return m, ok
 	}
 	return ModuleInfo{}, false
 }

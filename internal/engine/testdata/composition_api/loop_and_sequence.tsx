@@ -1,4 +1,15 @@
-import { Composition, AbsoluteFill, Box, Loop, Sequence, Series, Row, audio, useAssets, useCurrentFrame } from "anonmotion";
+import {
+  Composition,
+  AbsoluteFill,
+  Box,
+  Loop,
+  Sequence,
+  Series,
+  Row,
+  audio,
+  useAssets,
+  useCurrentFrame,
+} from "anonmotion";
 
 const LoopBlock = () => {
   const f = useCurrentFrame();

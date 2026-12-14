@@ -8,10 +8,11 @@ import (
 	"strings"
 
 	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 var bayer4x4 = [4][4]uint8{
@@ -31,8 +32,8 @@ func pixelDims(r *engine.Realm, propsObj *engine.Object) (int, int) {
 	return pw, ph
 }
 
-// buildPixelBitmap evaluates PixelCanvas pixels/draw into an immutable *ui.Bitmap.
-func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (*ui.Bitmap, int, int, error) {
+// buildPixelBitmap evaluates PixelCanvas pixels/draw into an immutable *hk.Bitmap.
+func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (*hk.Bitmap, int, int, error) {
 	pw, ph := pixelDims(r, propsObj)
 	hasShader := false
 	img := image.NewRGBA(image.Rect(0, 0, pw, ph))
@@ -63,7 +64,7 @@ func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (
 		}
 	}
 
-	bmp := ui.NewBitmap(img)
+	bmp := hk.NewBitmap(img)
 	if !hasShader {
 		bmp = bmp.Pixelated()
 	}
@@ -73,7 +74,7 @@ func (vm *workerVM) buildPixelBitmap(r *engine.Realm, propsObj *engine.Object) (
 // buildPixelCanvasElement renders an integer-resolution pixel buffer with
 // nearest-neighbor scaling or an optional user-supplied GPU shader pass
 // (binding the pixel buffer as image0 with SrcW/SrcH uniforms).
-func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Object) (ui.Element, error) {
+func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Object) (*ui.Element, error) {
 	if vm.audioOnly || vm.skipCanvas {
 		return ui.Box(), nil
 	}
@@ -91,7 +92,7 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Ob
 			var sh *shader.Shader
 			uniforms := initUniforms(vm)
 			uniforms["SrcW"], uniforms["SrcH"] = float32(pw), float32(ph)
-			imgs := [4]*ui.Bitmap{bmp}
+			imgs := [4]*hk.Bitmap{bmp}
 
 			if cd, isCD := vm.resolveShaderDesc(sv); isCD {
 				if !cd.enabled {
@@ -120,12 +121,12 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Ob
 				}
 				opts := shader.Options{Uniforms: uniforms, Images: imgs}
 				el := ui.Box()
-				el.Draw(func(p *ui.Painter, rect ui.Rect) { sh.Draw(p, rect, opts) })
+				el.Draw = func(p *hk.Painter, rect hk.Rect) { sh.Draw(p, rect, opts) }
 				return el, nil
 			}
 		}
 	}
-	return ui.Image(bmp).Element, nil
+	return ui.Image(bmp), nil
 }
 
 func runPixelDraw(vm *workerVM, img *image.RGBA, drawFn engine.Value) error {

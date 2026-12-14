@@ -1,4 +1,4 @@
-import type { ImageHandle } from "@anonmotion/core";
+import type { ImageHandle } from "anonmotion";
 import {
   clamp,
   lerp,

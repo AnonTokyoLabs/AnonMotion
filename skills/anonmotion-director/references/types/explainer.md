@@ -14,7 +14,7 @@ that resolves the question, then return to the concrete answer at the end.
 
 - **The object is the explanation**: draw the real mechanism (pipeline, memory
   layout, state machine, physical model) with clear anatomy; let `<Camera>` or
-  `<Scene3D>` tour through its working parts.
+  `<ThreeCanvas>` tour through its working parts.
 - **One diagram that grows**: start with the simplest true core and add one
   piece per beat (`<Path trim>` / staggered reveal) as it is named — never drop
   a finished spaghetti diagram on screen all at once.

@@ -1,9 +1,9 @@
-import { Composition, Layer, Box } from "anonmotion";
+import { Composition, AbsoluteFill, Box } from "anonmotion";
 
 const Main = () => (
   <>
     <Box width={80} height={60} background="#ff0000" />
-    <Layer background="#0000ff" />
+    <AbsoluteFill background="#0000ff" />
   </>
 );
 

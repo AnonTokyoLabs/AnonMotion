@@ -1,6 +1,6 @@
 // 07-liquid soundtrack: glossy future-bass (150 bpm, D major) + liquid SFX locked to cues.json.
 // Faithful port of 07-liquid/audio.py.
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import cues from "./cues.json";
 
 const NOTE_FREQ: Record<string, number> = {

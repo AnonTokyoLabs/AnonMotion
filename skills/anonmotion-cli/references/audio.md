@@ -10,7 +10,7 @@ Inspect exact `TrackBuilder`, `AssetsLoader`, `AudioPlayOptions`, ducking, and
 FFT visualizer signatures live from the virtual stdlib FS:
 
 ```sh
-anonmotion stdlib core           # AssetsLoader, TrackBuilder, audio(), Audio, ducking options
+anonmotion stdlib anonmotion     # AssetsLoader, TrackBuilder, audio(), Audio, ducking options
 anonmotion stdlib media-utils    # getAudioData, visualizeAudio, visualizeAudioWaveform
 anonmotion stdlib -search duck   # search specific audio/ducking types
 ```
@@ -30,7 +30,7 @@ Synthesize (`assets.track`, `assets.pluck`) or decode (`assets.sound`) all
 audio once in `setup(assets)` — never inside frame components:
 
 ```tsx
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import cues from "./cues.json";
 
 export function buildSoundtrack(assets: AssetsLoader) {
@@ -47,7 +47,7 @@ export function buildSoundtrack(assets: AssetsLoader) {
 
 - **Rule that bites**: Never save `t` (`TrackBuilder`) or call it after the
   `assets.track` callback returns — the builder expires immediately and throws.
-- Check `anonmotion stdlib core` for all `TrackBuilder` synthesis methods and
+- Check `anonmotion stdlib anonmotion` for all `TrackBuilder` synthesis methods and
   `assets.duck(...)` options.
 
 ## Triggering audio & sidechain ducking in components
@@ -60,7 +60,7 @@ Trigger sounds with `audio(sound, opts?)` or `<Audio src={sound} ... />`
   linearly sample-by-sample, so per-frame `volume: (frame) => interpolate(...)`
   callbacks produce smooth fades.
 - **Trimming & speed**: Supports frame or time trim bounds, `playbackRate`, and
-  `loop` (see `AudioPlayOptions` via `anonmotion stdlib core`).
+  `loop` (see `AudioPlayOptions` via `anonmotion stdlib anonmotion`).
 - **`<Video>` synced audio**: Videos with audio automatically emit synced
   `audio()` cues unless `muted` is set on `<Video>` or `noAudio: true` on
   `assets.video()`.

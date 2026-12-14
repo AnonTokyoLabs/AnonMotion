@@ -1,5 +1,4 @@
-import { Composition } from "@anonmotion/core";
-import { Box } from "@anonmotion/ui";
+import { Composition, Box } from "anonmotion";
 import {
   parseSrt,
   parseVtt,

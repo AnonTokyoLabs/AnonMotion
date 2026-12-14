@@ -6,28 +6,35 @@ import (
 	"math"
 	"time"
 
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
-// matchID is a private typed key for ui.Transition.Match.
-type matchID string
+const (
+	motionExpiredErr = "anonmotion: element handle used after motion() callback returned"
+	repeatForever    = -1
+)
 
-const motionExpiredErr = "anonmotion: element handle used after motion() callback returned"
+type motionKeyframe struct {
+	at    time.Duration
+	value float32
+	ease  hk.Easing
+}
 
 type motionValueState struct {
 	from, to  float32
 	startTime time.Duration
-	anim      ui.Animation
+	anim      ui.AnimationOptions
 	init      bool
 }
 
 type motionColorState struct {
-	from, to  s.Color
+	from, to  hk.Color
 	startTime time.Duration
-	anim      ui.Animation
+	anim      ui.AnimationOptions
 	init      bool
 }
 
@@ -36,32 +43,8 @@ type motionStartEntry struct {
 	run       uint64
 }
 
-func evalAnimProgress(anim ui.Animation, elapsed time.Duration) (float32, bool) {
-	if anim.Delay > 0 {
-		elapsed -= anim.Delay
-		if elapsed <= 0 {
-			return 0, false
-		}
-	}
-	if anim.Duration > 0 {
-		if elapsed >= anim.Duration {
-			return 1, true
-		}
-		u := float32(elapsed) / float32(anim.Duration)
-		if anim.Ease != nil {
-			u = anim.Ease(u)
-		}
-		return u, false
-	}
-	sp := anim.Spring
-	if sp == (ui.SpringOptions{}) {
-		sp = ui.Snappy.Spring
-	}
-	settle := sp.SettleTime()
-	if settle > 0 && elapsed >= settle {
-		return 1, true
-	}
-	return float32(sp.Progress(elapsed)), false
+func evalAnimProgress(anim ui.AnimationOptions, elapsed time.Duration) (float32, bool) {
+	return curve.AnimProgress(elapsed, anim.Delay, anim.Duration, anim.Ease, anim.Spring)
 }
 
 func (st *motionValueState) eval(now time.Duration) (float32, bool) {
@@ -79,7 +62,7 @@ func (st *motionValueState) eval(now time.Duration) (float32, bool) {
 	return st.from + (st.to-st.from)*u, false
 }
 
-func (st *motionColorState) eval(now time.Duration) (s.Color, bool) {
+func (st *motionColorState) eval(now time.Duration) (hk.Color, bool) {
 	if !st.init {
 		return st.to, true
 	}
@@ -99,43 +82,10 @@ func (st *motionColorState) eval(now time.Duration) (s.Color, bool) {
 }
 
 func evalRepeatClock(elapsed, total time.Duration, repeat int, alternate bool, delay, repDelay time.Duration) (time.Duration, bool) {
-	if total <= 0 {
-		return 0, true
-	}
-	if delay > 0 {
-		if elapsed < delay {
-			return 0, false
-		}
-		elapsed -= delay
-	}
-	cycle := total + repDelay
-	if cycle <= 0 {
-		return total, true
-	}
-	if repeat == 0 {
-		if elapsed >= total {
-			return total, true
-		}
-		return elapsed, false
-	}
-	idx := int(elapsed / cycle)
-	if repeat > 0 && idx > repeat {
-		if alternate && repeat%2 == 1 {
-			return 0, true
-		}
-		return total, true
-	}
-	rem := elapsed - time.Duration(idx)*cycle
-	if rem > total {
-		rem = total
-	}
-	if alternate && idx%2 == 1 {
-		rem = total - rem
-	}
-	return rem, false
+	return curve.RepeatClock(elapsed, total, repeat, alternate, delay, repDelay)
 }
 
-func parseAnimField(r *engine.Realm, o *engine.Object, allowInline bool) *ui.Animation {
+func parseAnimField(r *engine.Realm, o *engine.Object, allowInline bool) *ui.AnimationOptions {
 	if av, ok := propVal(r, o, engine.InternKey("animation")); ok {
 		a := parseAnimationVal(r, av)
 		return &a
@@ -153,35 +103,40 @@ func parseAnimField(r *engine.Realm, o *engine.Object, allowInline bool) *ui.Ani
 	return nil
 }
 
-func motionStateAttrs(r *engine.Realm, o *engine.Object) []s.Attr {
-	var attrs []s.Attr
+func parseMotionState(r *engine.Realm, o *engine.Object) (tf *ui.Transform, opacity *float32, blur float32) {
+	var t ui.Transform
+	hasTF := false
 	x := float32(propFloatOr(r, o, "x", 0))
 	y := float32(propFloatOr(r, o, "y", 0))
 	if x != 0 || y != 0 {
-		attrs = append(attrs, s.Translate(x, y))
+		t.X, t.Y, hasTF = x, y, true
 	}
 	xp := float32(propFloatOr(r, o, "xPercent", 0))
 	yp := float32(propFloatOr(r, o, "yPercent", 0))
 	if xp != 0 || yp != 0 {
-		attrs = append(attrs, s.TranslatePercent(xp, yp))
+		t.XPercent, t.YPercent, hasTF = xp, yp, true
 	}
 	if op, ok := propFloat(r, o, engine.InternKey("opacity")); ok {
-		attrs = append(attrs, s.Opacity(float32(op)))
+		v := float32(op)
+		opacity = &v
 	}
 	if sc, ok := propFloat(r, o, engine.InternKey("scale")); ok && sc != 0 {
-		attrs = append(attrs, s.Scale(float32(sc)))
+		t.Scale, hasTF = float32(sc), true
 	}
 	if rot, ok := propFloat(r, o, engine.InternKey("rotate")); ok && rot != 0 {
-		attrs = append(attrs, s.Rotate(float32(rot)))
+		t.Rotate, hasTF = float32(rot), true
 	}
 	if bl, ok := propFloat(r, o, engine.InternKey("blur")); ok && bl != 0 {
-		attrs = append(attrs, s.Blur(float32(bl)))
+		blur = float32(bl)
 	}
-	return attrs
+	if hasTF {
+		tf = &t
+	}
+	return tf, opacity, blur
 }
 
-func applyTransitionProp(r *engine.Realm, el ui.Element, o *engine.Object) {
-	anim := ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+func applyTransitionProp(r *engine.Realm, el *ui.Element, o *engine.Object) {
+	anim := ui.AnimationOptions{Duration: 200 * time.Millisecond, Ease: hk.EaseOut}
 	if a := parseAnimField(r, o, false); a != nil {
 		anim = *a
 	} else {
@@ -194,57 +149,43 @@ func applyTransitionProp(r *engine.Realm, el ui.Element, o *engine.Object) {
 			}
 		}
 	}
-	tr := &ui.Transition{
-		Animation:    anim,
-		ExitDuration: propDurMs(r, o, "exitDurationMs", 0),
-		ExitDelay:    propDurMs(r, o, "exitDelayMs", 0),
-		Position:     propBoolOr(r, o, "position", false),
-		Size:         propBoolOr(r, o, "size", false),
-		Colors:       propBoolOr(r, o, "colors", false),
-		Shadow:       propBoolOr(r, o, "shadows", false),
-		Width:        propBoolOr(r, o, "width", false),
-		Height:       propBoolOr(r, o, "height", false),
-		AfterExits:   propBoolOr(r, o, "afterExits", false),
-		Fly:          propBoolOr(r, o, "fly", false),
-		ScaleContent: propBoolOr(r, o, "scaleContent", false),
+	tr := &ui.TransitionOptions{
+		Animation: anim,
+		Position:  propBoolOr(r, o, "position", false),
+		Size:      propBoolOr(r, o, "size", false),
+		Colors:    propBoolOr(r, o, "colors", false),
+		Shadows:   propBoolOr(r, o, "shadows", false),
+		Width:     propBoolOr(r, o, "width", false),
+		Height:    propBoolOr(r, o, "height", false),
+		Fly:       propBoolOr(r, o, "fly", false),
+		Match:     propStrOr(r, o, "match", ""),
 	}
-	if !tr.Position && !tr.Size && !tr.Colors && !tr.Shadow && !tr.Width && !tr.Height {
-		tr.Position, tr.Size, tr.Colors, tr.Shadow, tr.Opacity, tr.Pose = true, true, true, true, true, true
+	if !tr.Position && !tr.Size && !tr.Colors && !tr.Shadows && !tr.Width && !tr.Height {
+		tr.Position, tr.Size, tr.Colors, tr.Shadows, tr.Opacity, tr.Pose = true, true, true, true, true, true
 	}
-	if ev, ok := propVal(r, o, engine.InternKey("exitEase")); ok {
-		tr.ExitEase, _ = parseEasingVal(r, ev)
-	}
-	if id := propStrOr(r, o, "match", ""); id != "" {
-		tr.Match = matchID(id)
-	}
-	attrs := []s.Attr{ui.Animate(tr)}
 	if em, ok := propVal(r, o, engine.InternKey("enter")); ok && em.IsObject() {
-		if ea := motionStateAttrs(r, em.AsObject()); len(ea) > 0 {
-			attrs = append(attrs, s.Enter(ea...))
-		}
+		tr.Enter, tr.EnterOpacity, tr.EnterBlur = parseMotionState(r, em.AsObject())
 	}
 	if em, ok := propVal(r, o, engine.InternKey("exit")); ok && em.IsObject() {
-		if ea := motionStateAttrs(r, em.AsObject()); len(ea) > 0 {
-			attrs = append(attrs, s.Exit(ea...))
-		}
+		tr.Exit, tr.ExitOpacity, tr.ExitBlur = parseMotionState(r, em.AsObject())
 	}
-	el.Style(attrs...)
+	el.Transition = tr
 }
 
-func applyContentTransitionProp(r *engine.Realm, el ui.Element, o *engine.Object) {
-	var anim ui.Animation
+func applyContentTransitionProp(r *engine.Realm, el *ui.Element, o *engine.Object) {
+	var anim ui.AnimationOptions
 	if a := parseAnimField(r, o, true); a != nil {
 		anim = *a
 	}
-	el.ContentTransition(ui.ContentTransition{
+	el.ContentTransition = &ui.ContentTransitionOptions{
 		Morph:     propBoolOr(r, o, "morph", false),
 		Numeric:   propBoolOr(r, o, "numeric", false),
 		Animation: anim,
-	})
+	}
 }
 
-func applyPoseProp(r *engine.Realm, el ui.Element, o *engine.Object) {
-	pose := s.Transform{
+func applyPoseProp(r *engine.Realm, el *ui.Element, o *engine.Object) {
+	pose := ui.Transform{
 		X:        float32(propFloatOr(r, o, "x", 0)),
 		Y:        float32(propFloatOr(r, o, "y", 0)),
 		XPercent: float32(propFloatOr(r, o, "xPercent", 0)),
@@ -252,15 +193,15 @@ func applyPoseProp(r *engine.Realm, el ui.Element, o *engine.Object) {
 		Scale:    float32(propFloatOr(r, o, "scale", 0)),
 		Rotate:   float32(propFloatOr(r, o, "rotate", 0)),
 	}
-	anim := ui.Snappy
+	anim := ui.AnimationOptions{Spring: hk.Snappy}
 	if a := parseAnimField(r, o, true); a != nil {
 		anim = *a
 	}
-	attrs := []s.Attr{s.Pose(pose), ui.Animate(&ui.Transition{Pose: true, Opacity: true, Animation: anim})}
+	el.Pose = &ui.PoseOptions{Target: pose, Animation: anim}
 	if fade, ok := propFloat(r, o, engine.InternKey("fade")); ok && fade != 0 {
-		attrs = append(attrs, s.Opacity(float32(max(0, min(1, 1-fade)))))
+		el.Style.Opacity = float32(max(0, min(1, 1-fade)))
+		el.Style.OpacitySet = true
 	}
-	el.Style(attrs...)
 }
 
 type repeatOpts struct {
@@ -278,7 +219,7 @@ func parseRepeatOpts(r *engine.Realm, o *engine.Object) repeatOpts {
 	}
 	if rv, ok := propVal(r, o, engine.InternKey("repeat")); ok {
 		if rv.IsString() && rv.AsString().GoString() == "forever" {
-			ro.repeat = ui.RepeatForever
+			ro.repeat = repeatForever
 		} else if rep, err := r.ToNumber(rv); err == nil {
 			ro.repeat = int(rep)
 		}
@@ -309,9 +250,9 @@ func (vm *workerVM) getMotionStart(fullKey string, run uint64, now time.Duration
 }
 
 // runMotionCallback executes motion={(el) => stylePatch} with a strictly
-// frame-scoped Element handle. Once the callback returns, the handle expires
-// immediately so JS can never dereference a stale ui.Element across frames.
-func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
+// frame-scoped handle. Once the callback returns, the handle expires
+// immediately so JS can never dereference a stale handle across frames.
+func runMotionCallback(vm *workerVM, el *ui.Element, fn engine.Value) error {
 	alive := true
 	defer func() { alive = false }()
 	slot := vm.motionSlot
@@ -324,7 +265,7 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 		return guardedFunc(&alive, motionExpiredErr, fn)
 	}
 
-	evalAnimateTo := func(keyStr string, target float32, anim ui.Animation) float32 {
+	evalAnimateTo := func(keyStr string, target float32, anim ui.AnimationOptions) float32 {
 		if vm.motionAnims == nil {
 			vm.motionAnims = make(map[string]*motionValueState)
 		}
@@ -356,7 +297,7 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			anim := ui.Snappy
+			anim := ui.AnimationOptions{Spring: hk.Snappy}
 			if aVal := moejs.Arg(args, 2); !aVal.IsNullish() {
 				anim = parseAnimationVal(r, aVal)
 			}
@@ -372,13 +313,13 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			sp := ui.Snappy.Spring
+			sp := hk.Snappy
 			if oVal := moejs.Arg(args, 2); oVal.IsObject() {
 				sp = parseSpringObj(r, oVal.AsObject(), sp)
 			} else if oVal.IsString() {
 				sp = presetSpring(oVal.AsString().GoString())
 			}
-			return moejs.Number(float64(evalAnimateTo(keyStr.GoString(), float32(target), ui.Animation{Spring: sp}))), nil
+			return moejs.Number(float64(evalAnimateTo(keyStr.GoString(), float32(target), ui.AnimationOptions{Spring: sp}))), nil
 		}),
 
 		"animateColor": g(func(r *engine.Realm, args []engine.Value) (engine.Value, error) {
@@ -390,7 +331,7 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			anim := ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut, Oklab: true}
+			anim := ui.AnimationOptions{Duration: 250 * time.Millisecond, Ease: hk.EaseOut, Oklab: true}
 			if aVal := moejs.Arg(args, 2); !aVal.IsNullish() {
 				anim = parseAnimationVal(r, aVal)
 			}
@@ -429,7 +370,7 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 			if err != nil || n == 0 {
 				return moejs.Undefined(), errors.New("keyframes() requires a non-empty array of { atMs, value, ease? }")
 			}
-			kfs := make([]ui.Keyframe, n)
+			kfs := make([]motionKeyframe, n)
 			var prev time.Duration = -1
 			for i := range n {
 				iv, err := arr.Get(r, engine.IndexKey(uint32(i)), kfArg)
@@ -445,11 +386,11 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 					return moejs.Undefined(), fmt.Errorf("keyframes[%d].atMs must strictly increase", i)
 				}
 				prev = at
-				var ease ui.Easing
+				var ease hk.Easing
 				if ev, ok := propVal(r, ko, keyEase); ok {
 					ease, _ = parseEasingVal(r, ev)
 				}
-				kfs[i] = ui.Keyframe{At: at, Value: float32(propFloatOr(r, ko, "value", 0)), Ease: ease}
+				kfs[i] = motionKeyframe{at: at, value: float32(propFloatOr(r, ko, "value", 0)), ease: ease}
 			}
 
 			var ro repeatOpts
@@ -457,23 +398,23 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 				ro = parseRepeatOpts(r, oVal.AsObject())
 			}
 			start := vm.getMotionStart(scopedKey("kf:"+keyStr.GoString()), ro.run, now)
-			total := kfs[len(kfs)-1].At
+			total := kfs[len(kfs)-1].at
 			pos, _ := evalRepeatClock(now-start, total, ro.repeat, ro.alternate, ro.delay, ro.repDelay)
-			val := kfs[len(kfs)-1].Value
+			val := kfs[len(kfs)-1].value
 			if len(kfs) == 1 || pos <= 0 {
-				val = kfs[0].Value
+				val = kfs[0].value
 			} else {
 				for i := 0; i < len(kfs)-1; i++ {
-					if pos <= kfs[i+1].At {
-						span := kfs[i+1].At - kfs[i].At
+					if pos <= kfs[i+1].at {
+						span := kfs[i+1].at - kfs[i].at
 						u := float32(0)
 						if span > 0 {
-							u = float32(pos-kfs[i].At) / float32(span)
+							u = float32(pos-kfs[i].at) / float32(span)
 						}
-						if kfs[i+1].Ease != nil {
-							u = kfs[i+1].Ease(u)
+						if kfs[i+1].ease != nil {
+							u = kfs[i+1].ease(u)
 						}
-						val = kfs[i].Value + (kfs[i+1].Value-kfs[i].Value)*u
+						val = kfs[i].value + (kfs[i+1].value-kfs[i].value)*u
 						break
 					}
 				}
@@ -552,7 +493,7 @@ func runMotionCallback(vm *workerVM, el ui.Element, fn engine.Value) error {
 		}),
 
 		"transitioning": g(func(_ *engine.Realm, _ []engine.Value) (engine.Value, error) {
-			return moejs.Bool(el.Transitioning().Peek()), nil
+			return moejs.Bool(vm.anim.IsTransitioning(el.Key, now)), nil
 		}),
 	}
 
@@ -650,7 +591,7 @@ func makeTimelineJS(vm *workerVM, tl *motionTimeline, alive *bool) (engine.Value
 			if durMs < 0 {
 				return moejs.Undefined(), errors.New("timeline.tween durationMs must not be negative")
 			}
-			var ease ui.Easing
+			var ease hk.Easing
 			if ev, ok := propVal(r, tm, keyEase); ok {
 				ease, _ = parseEasingVal(r, ev)
 			}

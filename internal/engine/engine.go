@@ -13,11 +13,10 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	"github.com/egoist/mygo/plugins/render"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 )
 
 // Spec describes the parsed composition metadata from a <Composition /> entry.
@@ -29,14 +28,14 @@ type Spec struct {
 	Frames      int
 	Scale       float32
 	Dark        bool
-	Background  style.Color
+	Background  hk.Color
 	Transparent bool
-	MotionBlur  render.MotionBlur
+	MotionBlur  hk.MotionBlur
 	Locale      string
 }
 
 // Engine owns a compiled composition bundle, its shared read-only assets, and a
-// per-session (per *ui.Context) map of isolated moejs Runtimes.
+// per-session (per haruhikage paintRuntime key) map of isolated moejs Runtimes.
 type Engine struct {
 	bundle        *LoadedBundle
 	compositionID string
@@ -48,8 +47,13 @@ type Engine struct {
 	propsGen      atomic.Uint64
 	assetsJSON    []byte
 
-	vms        adt.SyncMap[*ui.Context, *workerVM]
+	vms        adt.SyncMap[uintptr, *workerVM]
+	audioMu    sync.Mutex
+	audioVM    *workerVM
 	activePass atomic.Pointer[videoPassState]
+
+	captureTexts atomic.Bool
+	lastTexts    atomic.Pointer[[]string]
 
 	errMu    sync.Mutex
 	firstErr error
@@ -248,18 +252,33 @@ func (e *Engine) currentProps() ([]byte, uint64) {
 	return raw, gen
 }
 
-// RenderFrame mounts a single composition frame directly into a live MyGo ui.Context.
-func (e *Engine) RenderFrame(frame int) error {
-	frame = max(0, frame)
-	if e.spec.Frames > 0 && frame >= e.spec.Frames {
-		frame = e.spec.Frames - 1
+// SetCaptureTexts enables recording visible text strings on each rendered frame
+// (used by embeddable preview players for accessibility/testing).
+func (e *Engine) SetCaptureTexts(on bool) {
+	e.captureTexts.Store(on)
+}
+
+// LastFrameTexts returns the text strings captured during the most recent frame render.
+func (e *Engine) LastFrameTexts() []string {
+	if p := e.lastTexts.Load(); p != nil {
+		return *p
 	}
-	vm, err := e.vmForContext()
-	if err != nil {
-		return err
+	return nil
+}
+
+func collectNodeTexts(n *ui.Element, dst *[]string) {
+	if n == nil || n.Style.Hidden {
+		return
 	}
-	vm.audioOnly, vm.precomp, vm.audioCollector = false, nil, nil
-	return vm.render(render.FrameAt(frame, e.spec.Frames, e.spec.FPS))
+	if n.Style.OpacitySet && n.Style.Opacity <= 0 {
+		return
+	}
+	if n.Kind == ui.KindText && n.Text != "" {
+		*dst = append(*dst, n.Text)
+	}
+	for _, c := range n.Children {
+		collectNodeTexts(c, dst)
+	}
 }
 
 func (e *Engine) Err() error {
@@ -285,105 +304,71 @@ func (e *Engine) recordErr(err error) {
 	e.errMu.Unlock()
 }
 
-const maxRetainedRootEffects = 8
-
-type rootEffectShells struct {
-	layers [maxRetainedRootEffects]ui.Element
-	active int
-}
-
-func (s *rootEffectShells) clear() {
-	if s == nil || s.active == 0 {
-		return
-	}
-	for k := 0; k < s.active; k++ {
-		s.layers[maxRetainedRootEffects-1-k].Effect(nil)
-	}
-	s.active = 0
-}
-
-// zeroMarginEffect wraps a root-level ui.ElementEffect to clamp its offscreen
+// zeroMarginEffect wraps a full-viewport hk.LayerEffect to clamp its offscreen
 // margin to (0, 0). Pixels beyond the composition's viewport are clipped by
 // the output frame anyway, so avoiding margin expansion eliminates unnecessary
 // overscan offscreen surfaces (e.g. 1984x1152 instead of 1920x1080).
 type zeroMarginEffect struct {
-	inner ui.ElementEffect
+	inner hk.LayerEffect
 }
 
-func (z zeroMarginEffect) EffectMargin() ui.Point { return ui.Point{} }
-func (z zeroMarginEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+func (z zeroMarginEffect) EffectMargin() hk.Point { return hk.Point{} }
+func (z zeroMarginEffect) PaintEffect(p *hk.Painter, box hk.Rect, content *hk.Bitmap, inset hk.Point) {
 	z.inner.PaintEffect(p, box, content, inset)
 }
 
-func (s *rootEffectShells) apply(chain []ui.ElementEffect) {
-	n := len(chain)
-	for k := 0; k < n; k++ {
-		fx := chain[k]
-		if fx != nil {
-			if m := fx.EffectMargin(); m.X > 0 || m.Y > 0 {
-				fx = zeroMarginEffect{inner: fx}
-			}
-		}
-		s.layers[maxRetainedRootEffects-1-k].Effect(fx)
+func (e *Engine) effectiveBackground() hk.Color {
+	if e.spec.Transparent {
+		return hk.Color{}
 	}
-	for k := n; k < s.active; k++ {
-		s.layers[maxRetainedRootEffects-1-k].Effect(nil)
+	if e.spec.Background.IsSet() {
+		return e.spec.Background
 	}
-	s.active = n
+	return ui.ThemeFor(e.spec.Dark).Background
 }
 
-// mountRetainedRootShells wraps ui.Dynamic in a fixed stack of retained
-// render.Layer elements so a root <Layer effects={[...]}> updates its
-// ElementEffects in place across frames instead of destroying and reallocating
-// full-screen offscreen GPU canvases on every frame.
-func mountRetainedRootShells(body func(shells *rootEffectShells)) {
-	shells := &rootEffectShells{}
-	var build func(depth int)
-	build = func(depth int) {
-		if depth == maxRetainedRootEffects {
-			ui.Dynamic(func() {
-				body(shells)
-			})
-			return
-		}
-		el := render.Layer()
-		shells.layers[depth] = el
-		el.Children(func() {
-			build(depth + 1)
-		})
-	}
-	build(0)
-}
-
-// Composition builds a mygo render.Composition backed by this Engine.
-func (e *Engine) Composition() render.Composition {
-	return render.Composition{
-		Width: e.spec.Width, Height: e.spec.Height, FPS: e.spec.FPS, Frames: e.spec.Frames,
-		Scale: e.spec.Scale, Dark: e.spec.Dark, Background: e.spec.Background,
-		Transparent: e.spec.Transparent, Locale: e.spec.Locale, MotionBlur: e.spec.MotionBlur,
-		View: func(f render.Frame) {
-			if ps := e.activePass.Load(); ps != nil && ps.isAudioPass() {
-				if !e.HasAudio() {
-					return
-				}
-				if ps.hasPremixed {
-					if ps.premixedAudio != nil {
-						f.Audio(ps.premixedAudio, render.AudioOptions{Volume: 1})
-					}
-					return
-				}
-			}
-			mountRetainedRootShells(func(shells *rootEffectShells) {
-				_ = f.Exact()
-				e.renderFrameWithShells(f, shells, false)
-			})
+// Composition builds a haruhikage.Composition backed by this Engine.
+func (e *Engine) Composition() hk.Composition {
+	comp := hk.Composition{
+		Width:       e.spec.Width,
+		Height:      e.spec.Height,
+		FPS:         e.spec.FPS,
+		Frames:      e.spec.Frames,
+		Scale:       e.spec.Scale,
+		Dark:        e.spec.Dark,
+		Background:  e.effectiveBackground(),
+		Transparent: e.spec.Transparent,
+		Locale:      e.spec.Locale,
+		MotionBlur:  e.spec.MotionBlur,
+		Draw: func(p *hk.Painter, f hk.Frame) {
+			e.renderFrame(p, f, false)
 		},
 	}
+	if e.HasAudio() {
+		comp.AudioTrack = func(f hk.Frame) {
+			e.renderAudioFrame(f)
+		}
+	}
+	return comp
 }
 
 func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAudioPass bool, fn func() error) error {
+	return e.withVideoPassMode(ctx, from, to, workers, hasAudioPass, true, fn)
+}
+
+func (e *Engine) withVideoPassMode(ctx context.Context, from, to, workers int, hasAudioPass, enablePrefetch bool, fn func() error) error {
+	from, to = e.clampFrameRange(from, to)
 	ps := &videoPassState{
-		parentCtx: ctx, from: from, to: to, poolWorkers: workers, hasAudioPass: hasAudioPass,
+		parentCtx: ctx, from: from, to: to, poolWorkers: workers, hasAudioPass: hasAudioPass, enablePrefetch: enablePrefetch,
+	}
+	defer func() {
+		e.activePass.Store(nil)
+		ps.close()
+	}()
+	// Overlap worker 0's JS VM boot and first-frame scene build with audio
+	// mixing and GPU/encoder initialization.
+	if enablePrefetch && e.NeedsPrefetchPool() && from < to {
+		ps.ensurePool(e)
 	}
 	if hasAudioPass && e.HasAudio() {
 		mixed, err := e.mixSoundtrackFloat32(from, to)
@@ -405,93 +390,177 @@ func (e *Engine) withVideoPass(ctx context.Context, from, to, workers int, hasAu
 					samples = padded
 				}
 			}
-			ps.premixedAudio = render.SoundOf(playerSampleRate, 2, samples)
+			ps.premixedAudio = hk.SoundOf(playerSampleRate, 2, samples)
 		}
 	}
 	e.activePass.Store(ps)
-	defer func() {
-		e.activePass.Store(nil)
-		ps.close()
-	}()
 	return fn()
 }
 
-func (e *Engine) renderFrame(f render.Frame) {
-	e.renderFrameWithShells(f, nil, false)
+func (e *Engine) renderAudioFrame(f hk.Frame) {
+	if e.Err() != nil || !e.HasAudio() {
+		return
+	}
+	if ps := e.activePass.Load(); ps != nil && ps.hasPremixed {
+		idx := f.Index()
+		if ps.premixedAudio != nil && idx >= ps.from && idx < ps.to {
+			f.Audio(ps.premixedAudio, hk.AudioOptions{Volume: 1})
+		}
+		return
+	}
+	e.audioMu.Lock()
+	defer e.audioMu.Unlock()
+	if e.audioVM == nil {
+		vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
+		if err != nil {
+			e.recordErr(err)
+			return
+		}
+		e.audioVM = vm
+	}
+	vm := e.audioVM
+	vm.audioOnly, vm.precomp, vm.audioCollector, vm.muteAudio = true, nil, nil, false
+	defer func() { vm.audioOnly = false }()
+	e.recordErr(vm.render(f))
 }
 
-func (e *Engine) renderFrameWithShells(f render.Frame, shells *rootEffectShells, muteAudio bool) {
+func (e *Engine) paintRootNode(p *hk.Painter, vm *workerVM, root *ui.Element, f hk.Frame) {
+	w, h := p.Size()
+	ui.Layout(root, p, vm.theme, w, h)
+	bg := e.effectiveBackground()
+	rootOpaque := !e.spec.Transparent && bg.A == 255
+	ui.Paint(p, root, vm.theme, vm.anim, f.Time(), rootOpaque)
+	if vm.anim != nil {
+		vm.anim.LastFrame = f.Index()
+	}
+	if e.captureTexts.Load() {
+		var texts []string
+		collectNodeTexts(root, &texts)
+		e.lastTexts.Store(&texts)
+	}
+	if p.GlyphAtlasFull() {
+		vm.retryRoot = root
+		vm.retryFrameIdx = f.Index()
+		vm.retryExact = f.Exact()
+		vm.retryActive = true
+	} else {
+		vm.retryRoot = nil
+		vm.retryActive = false
+	}
+}
+
+func (e *Engine) renderFrame(p *hk.Painter, f hk.Frame, muteAudio bool) {
 	if e.Err() != nil {
 		return
 	}
-	if ps := e.activePass.Load(); ps != nil && ps.isAudioPass() {
-		if !e.HasAudio() {
-			return
-		}
-		if ps.hasPremixed {
-			idx := f.Index()
-			if ps.premixedAudio != nil && idx >= ps.from && idx < ps.to {
-				f.Audio(ps.premixedAudio, render.AudioOptions{Volume: 1})
-			}
-			return
-		}
-	}
-	vm, err := e.vmForContext()
+	vm, err := e.vmForPainter(p)
 	if err != nil {
 		e.recordErr(err)
 		return
 	}
-	vm.rootShells = shells
-	defer func() { vm.rootShells = nil }()
+	if vm.retryActive && vm.retryRoot != nil && vm.retryFrameIdx == f.Index() && vm.retryExact == f.Exact() {
+		vm.retryActive = false
+		e.paintRootNode(p, vm, vm.retryRoot, f)
+		return
+	}
+	vm.retryActive = false
+	vm.retryRoot = nil
+
 	if muteAudio {
 		prevMute := vm.muteAudio
 		vm.muteAudio = true
 		defer func() { vm.muteAudio = prevMute }()
 	}
-	if ps := e.activePass.Load(); ps != nil {
-		if ps.isAudioPass() {
-			if !e.HasAudio() {
-				return
-			}
-			vm.audioOnly, vm.precomp = true, nil
-			defer func() { vm.audioOnly = false }()
-			e.recordErr(vm.render(f))
-			return
+
+	// Stateful UI preroll: if jumping ahead on a composition with transition/
+	// contentTransition/pose/motion, advance frames sequentially up to f.Index()-1.
+	if e.HasStatefulUI() {
+		targetIdx := f.Index()
+		if vm.anim != nil && targetIdx < vm.anim.LastFrame {
+			vm.resetAnimState()
 		}
-		fIdx := f.Index()
-		if fIdx < ps.from {
-			vm.audioOnly, vm.skipCanvas, vm.precomp = false, true, nil
-			defer func() { vm.skipCanvas = false }()
-			e.recordErr(vm.render(f))
-			return
-		}
-		if e.spec.MotionBlur.Samples <= 1 {
-			pf := ps.takePrecomp(e, fIdx)
-			if pf != nil && pf.err != nil {
-				e.recordErr(pf.err)
-				return
+		if targetIdx > 0 && (vm.anim == nil || vm.anim.LastFrame != targetIdx-1) {
+			startIdx := 0
+			if vm.anim != nil && vm.anim.LastFrame >= 0 {
+				startIdx = vm.anim.LastFrame + 1
 			}
-			vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, pf
-			defer func() { vm.precomp = nil }()
-			e.recordErr(vm.render(f))
-			return
+			w, h := p.Size()
+			prevSkip, prevMute := vm.skipCanvas, vm.muteAudio
+			vm.skipCanvas, vm.muteAudio, vm.audioOnly, vm.precomp = true, true, false, nil
+			for i := startIdx; i < targetIdx; i++ {
+				pf := hk.FrameAt(i, f.Count, f.FPS)
+				root, berr := vm.buildTree(pf)
+				if berr != nil {
+					vm.skipCanvas, vm.muteAudio = prevSkip, prevMute
+					e.recordErr(berr)
+					return
+				}
+				ui.Layout(root, p, vm.theme, w, h)
+				ui.StepAnimations(p, root, vm.theme, vm.anim, pf.Time())
+				if vm.anim != nil {
+					vm.anim.LastFrame = i
+				}
+			}
+			vm.skipCanvas, vm.muteAudio = prevSkip, prevMute
 		}
 	}
-	vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, nil
-	e.recordErr(vm.render(f))
+
+	if ps := e.activePass.Load(); ps != nil && ps.enablePrefetch {
+		fIdx := f.Index()
+		sub := f.Exact() - float64(fIdx)
+		pf := ps.takePrecomp(e, fIdx, sub)
+		if pf != nil && pf.err != nil {
+			e.recordErr(pf.err)
+			return
+		}
+		vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, pf
+		defer func() { vm.precomp = nil }()
+	} else {
+		vm.audioOnly, vm.skipCanvas, vm.precomp = false, false, nil
+	}
+
+	root, err := vm.buildTree(f)
+	if err != nil {
+		e.recordErr(err)
+		return
+	}
+	e.paintRootNode(p, vm, root, f)
 }
 
-func (e *Engine) renderChunkFrameWithVM(vm *workerVM, frameIdx int, skipCanvas bool, pf *precompFrame, shells *rootEffectShells) {
+func (e *Engine) renderChunkFrameWithVM(p *hk.Painter, vm *workerVM, frameIdx int, skipCanvas bool, pf *precompFrame) {
 	if e.Err() != nil {
 		return
 	}
-	vm.audioOnly, vm.skipCanvas, vm.precomp, vm.rootShells = false, skipCanvas, pf, shells
+	f := hk.FrameAt(frameIdx, e.spec.Frames, e.spec.FPS)
+	if vm.retryActive && vm.retryRoot != nil && vm.retryFrameIdx == frameIdx && vm.retryExact == f.Exact() {
+		vm.retryActive = false
+		e.paintRootNode(p, vm, vm.retryRoot, f)
+		return
+	}
+	vm.retryActive = false
+	vm.retryRoot = nil
+
+	vm.audioOnly, vm.skipCanvas, vm.precomp, vm.muteAudio = false, skipCanvas, pf, true
 	defer func() {
 		vm.skipCanvas = false
 		vm.precomp = nil
-		vm.rootShells = nil
+		vm.muteAudio = false
 	}()
-	e.recordErr(vm.render(render.FrameAt(frameIdx, e.spec.Frames, e.spec.FPS)))
+	root, err := vm.buildTree(f)
+	if err != nil {
+		e.recordErr(err)
+		return
+	}
+	if skipCanvas {
+		w, h := p.Size()
+		ui.Layout(root, p, vm.theme, w, h)
+		ui.StepAnimations(p, root, vm.theme, vm.anim, f.Time())
+		if vm.anim != nil {
+			vm.anim.LastFrame = frameIdx
+		}
+		return
+	}
+	e.paintRootNode(p, vm, root, f)
 }
 
 func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
@@ -507,16 +576,16 @@ func (e *Engine) newBoundVM(memLimit int64) (*workerVM, error) {
 	return vm, nil
 }
 
-func (e *Engine) vmForContext() (*workerVM, error) {
-	c := ui.Current()
-	if vm, ok := e.vms.Load(c); ok {
+func (e *Engine) vmForPainter(p *hk.Painter) (*workerVM, error) {
+	key := p.SessionKey()
+	if vm, ok := e.vms.Load(key); ok {
 		return vm, nil
 	}
 	vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
 	if err != nil {
 		return nil, err
 	}
-	actual, _ := e.vms.LoadOrStore(c, vm)
+	actual, _ := e.vms.LoadOrStore(key, vm)
 	return actual, nil
 }
 
@@ -525,7 +594,7 @@ type contextEntry struct {
 	val engine.Value
 }
 
-// workerVM holds one isolated moejs.Runtime and its per-frame Immediate-mode stack.
+// workerVM holds one isolated moejs.Runtime and its per-frame immediate-mode stack.
 type workerVM struct {
 	eng *Engine
 	rt  *moejs.Runtime
@@ -536,7 +605,14 @@ type workerVM struct {
 	propsGen  uint64
 	assetsVal moejs.Value
 
-	frameStack        adt.Stack[render.Frame]
+	theme         *ui.Theme
+	anim          *ui.AnimStore
+	retryRoot     *ui.Element
+	retryFrameIdx     int
+	retryExact        float64
+	retryActive       bool
+
+	frameStack        adt.Stack[hk.Frame]
 	stacks            adt.Stack[siblingStack]
 	motionSlot        int
 	motionAnims       map[string]*motionValueState
@@ -552,19 +628,34 @@ type workerVM struct {
 	precomp           *precompFrame
 	precompOut        *precompFrame
 	strokeCache       *amcanvas.TextStrokeCache
-	offscreenCanvases []*ui.Canvas
+	offscreenCanvases []*hk.Canvas
 	offscreenSlot     int
-	rootShells        *rootEffectShells
-	canUseRootShells  bool
-	rootShellsUsed    bool
+	canvases3D        []*hk.Canvas3D
+	canvas3DSlot      int
+	vcBitmapCache     map[uint64]*vcCacheEntry
+	vcCacheFrame      uint64
+	renderTexSlots    []*hk.Bitmap
 	shaderPadFn       *engine.Object
 	audioDummyShader  *engine.Object
 	frameShaderDescs  []*compiledShaderDesc
 	frameShaderGen    uint64
 	permShaderDescs   []*compiledShaderDesc
+	frameMat3Ds       []*compiledMaterial3D
+	permMat3Ds        []*compiledMaterial3D
+	audioDummyMat3D   *engine.Object
+	mat3DProto        *engine.Object
 }
 
-func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *ui.Canvas {
+func (vm *workerVM) resetAnimState() {
+	if vm.anim != nil {
+		vm.anim.Reset()
+	}
+	clear(vm.motionAnims)
+	clear(vm.motionColorAnims)
+	clear(vm.motionStartTimes)
+}
+
+func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *hk.Canvas {
 	for len(vm.offscreenCanvases) <= slot {
 		vm.offscreenCanvases = append(vm.offscreenCanvases, nil)
 	}
@@ -573,7 +664,7 @@ func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *ui.Canvas {
 			return cv
 		}
 	}
-	cv := ui.NewCanvas(w, h)
+	cv := hk.NewCanvas(w, h)
 	vm.offscreenCanvases[slot] = cv
 	return cv
 }
@@ -583,7 +674,13 @@ func (e *Engine) createVM(memLimit int64) (*workerVM, error) {
 		memLimit = defaultWorkerMemoryLimit
 	}
 	rt := moejs.NewRuntime(moejs.Options{MemoryLimit: memLimit, Importer: e.bundle.Importer})
-	vm := &workerVM{eng: e, rt: rt, strokeCache: amcanvas.NewTextStrokeCache()}
+	vm := &workerVM{
+		eng:         e,
+		rt:          rt,
+		theme:       ui.ThemeFor(e.spec.Dark),
+		anim:        ui.NewAnimStore(),
+		strokeCache: amcanvas.NewTextStrokeCache(),
+	}
 	if err := rt.SetGlobal("__am", vm.hostBridge()); err != nil {
 		return nil, fmt.Errorf("anonmotion: install __am bridge: %w", err)
 	}
@@ -849,20 +946,27 @@ func (vm *workerVM) bindComposition(propsJSON, assetsJSON []byte) error {
 	return nil
 }
 
-func (vm *workerVM) render(f render.Frame) error {
+func (vm *workerVM) render(f hk.Frame) error {
+	_, err := vm.buildTree(f)
+	return err
+}
+
+func (vm *workerVM) buildTree(f hk.Frame) (*ui.Element, error) {
 	if latestGen := vm.eng.propsGen.Load(); latestGen != vm.propsGen {
 		raw, gen := vm.eng.currentProps()
 		pv, err := vm.rt.ParseJSON(raw)
 		if err != nil {
-			return fmt.Errorf("anonmotion: parse updated props: %w", err)
+			return nil, fmt.Errorf("anonmotion: parse updated props: %w", err)
 		}
 		vm.propsVal, vm.propsGen = pv, gen
 	}
 
 	fIdx := f.Index()
-	vm.rootFrameIdx, vm.offscreenSlot = fIdx, 0
+	vm.rootFrameIdx, vm.offscreenSlot, vm.canvas3DSlot = fIdx, 0, 0
+	vm.renderTexSlots = nil
 	vm.frameShaderGen++
 	vm.frameShaderDescs = vm.frameShaderDescs[:0]
+	vm.frameMat3Ds = vm.frameMat3Ds[:0]
 	vm.motionSlot = 0
 	vm.frameStack.Reset()
 	vm.frameStack.Push(f)
@@ -870,33 +974,33 @@ func (vm *workerVM) render(f render.Frame) error {
 	vm.stacks.Push(siblingStack{layerStage: true, fullViewport: true})
 	vm.textStyles.Reset()
 	vm.contextStack.Reset()
-	vm.canUseRootShells = vm.rootShells != nil && !vm.audioOnly && vm.precompOut == nil
-	vm.rootShellsUsed = false
 	defer func() {
 		vm.frameStack.Reset()
 		vm.stacks.Reset()
 		vm.textStyles.Reset()
 		vm.contextStack.Reset()
-		vm.canUseRootShells = false
-		vm.rootShellsUsed = false
 	}()
 
 	rootVal, err := vm.rt.CallFunction(vm.renderFn, vm.defVal, vm.propsVal, vm.assetsVal)
 	if err != nil {
-		return fmt.Errorf("frame %d: %w", fIdx, err)
+		return nil, fmt.Errorf("frame %d: %w", fIdx, err)
 	}
-	if err := vm.mountValue(rootVal); err != nil {
-		return fmt.Errorf("frame %d: %w", fIdx, err)
+	var root *ui.Element
+	if !vm.audioOnly && vm.precompOut == nil {
+		root = ui.Box()
+		root.Key = "root"
+		root.Style.Width = ui.Fill()
+		root.Style.Height = ui.Fill()
 	}
-	if vm.rootShells != nil && !vm.rootShellsUsed {
-		vm.rootShells.clear()
+	if err := vm.mountValue(root, rootVal); err != nil {
+		return nil, fmt.Errorf("frame %d: %w", fIdx, err)
 	}
-	return nil
+	return root, nil
 }
 
-func (vm *workerVM) currentFrame() (render.Frame, bool) { return vm.frameStack.Peek() }
-func (vm *workerVM) pushFrame(f render.Frame)           { vm.frameStack.Push(f) }
-func (vm *workerVM) popFrame()                          { vm.frameStack.Pop() }
+func (vm *workerVM) currentFrame() (hk.Frame, bool) { return vm.frameStack.Peek() }
+func (vm *workerVM) pushFrame(f hk.Frame)           { vm.frameStack.Push(f) }
+func (vm *workerVM) popFrame()                      { vm.frameStack.Pop() }
 
 func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 	strArgFn := func(fn func(*engine.Realm, string, []engine.Value) (engine.Value, error)) any {
@@ -1088,6 +1192,43 @@ func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 				return moejs.Undefined(), err
 			}
 			return moejs.String(name), nil
+		}),
+		"geometry": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
+			return vm.jsAssetsGeometry(r, moejs.Arg(args, 0))
+		}),
+		"gltf": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, model, err := e.assets.LoadGLTF(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			minArr, _ := vm.rt.FromGo([]float64{float64(model.BoundsMin[0]), float64(model.BoundsMin[1]), float64(model.BoundsMin[2])})
+			maxArr, _ := vm.rt.FromGo([]float64{float64(model.BoundsMax[0]), float64(model.BoundsMax[1]), float64(model.BoundsMax[2])})
+			bounds := newJSObj(r, map[string]engine.Value{"min": minArr, "max": maxArr})
+			animNames := make([]string, len(model.Animations))
+			for i, an := range model.Animations {
+				animNames[i] = an.Name
+			}
+			animArr, _ := vm.rt.FromGo(animNames)
+			return newJSObj(r, map[string]engine.Value{
+				"__amAsset":  moejs.String("gltf"),
+				"id":         moejs.Int(id),
+				"meshCount":  moejs.Int(int64(len(model.Parts))),
+				"bounds":     bounds,
+				"animations": animArr,
+				"isRigged":   moejs.Bool(model.IsRigged),
+			}), nil
+		}),
+		"hdri": strArgFn(func(r *engine.Realm, p string, _ []engine.Value) (engine.Value, error) {
+			id, w, h, err := e.assets.LoadHDRI(p)
+			if err != nil {
+				return moejs.Undefined(), err
+			}
+			return newJSObj(r, map[string]engine.Value{
+				"__amAsset": moejs.String("hdri"),
+				"id":        moejs.Int(id),
+				"width":     moejs.Int(int64(w)),
+				"height":    moejs.Int(int64(h)),
+			}), nil
 		}),
 	}
 	val, err := vm.rt.FromGo(apiMap)

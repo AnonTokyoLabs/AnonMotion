@@ -4,37 +4,38 @@ import (
 	"context"
 	"fmt"
 	"image"
-	"sync/atomic"
 
 	amencoder "github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
-	"github.com/egoist/mygo/plugins/render"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // VideoEncodeOptions is an alias for encoder.Options.
 type VideoEncodeOptions = amencoder.Options
 
-func (e *Engine) RenderVideo(ctx context.Context, path string, opts render.Options) error {
+func (e *Engine) RenderVideo(ctx context.Context, path string, opts hk.Options) error {
 	return e.RenderVideoWithOptions(ctx, path, VideoEncodeOptions{Options: opts, HWEncoder: "auto"})
 }
 
 // RenderVideoWithOptions renders the composition to a video/animated-image/audio file.
 func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts VideoEncodeOptions) error {
 	comp := e.Composition()
+	singlePass := opts.Renderer != hk.CPU || e.spec.MotionBlur.Samples <= 1
 	return amencoder.Render(ctx, amencoder.Source{
 		Composition:     comp,
 		SampleRate:      playerSampleRate,
 		CanChunk:        e.spec.MotionBlur.Samples <= 1 && e.assets.VideoCount() == 0,
-		SinglePassOnly:  e.spec.MotionBlur.Samples <= 1,
+		SinglePassOnly:  singlePass,
 		HasStatefulUI:   e.HasStatefulUI(),
 		HasAudio:        e.HasAudio(),
 		PrefetchCapable: e.NeedsPrefetchPool(),
 		WarmImages:      e.assets.WarmImages,
 		WarmVideos:      e.assets.WarmVideos,
 		MixAudio:        e.MixSoundtrackPCM,
-		WithPass:        e.withVideoPass,
-		NewChunkWorker:  func(prefetchCount int) (amencoder.ChunkFunc, error) { return e.newChunkWorker(comp, prefetchCount) },
-		Err:             e.Err,
+		WithPass: func(pctx context.Context, from, to, workers int, hasAudioPass bool, fn func() error) error {
+			return e.withVideoPassMode(pctx, from, to, workers, hasAudioPass, singlePass, fn)
+		},
+		NewChunkWorker: func(prefetchCount int) (amencoder.ChunkFunc, error) { return e.newChunkWorker(comp, prefetchCount) },
+		Err:            e.Err,
 	}, path, opts)
 }
 
@@ -45,7 +46,7 @@ func (e *Engine) RenderVideoWithOptions(ctx context.Context, path string, opts V
 func (e *Engine) RenderStills(
 	ctx context.Context,
 	frames []int,
-	opts render.Options,
+	opts hk.Options,
 	fn func(frame int, img *image.RGBA) error,
 ) error {
 	if len(frames) == 0 {
@@ -57,60 +58,40 @@ func (e *Engine) RenderStills(
 		}
 	}
 	e.assets.WarmImages()
-	if e.HasStatefulUI() {
-		comp := e.Composition()
-		ro := opts
-		ro.Workers = 1
-		for _, idx := range frames {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			img, err := render.Still(comp, idx, ro)
-			if err != nil {
-				return err
-			}
-			if jsErr := e.Err(); jsErr != nil {
-				return fmt.Errorf("JS error during still render: %w", jsErr)
-			}
-			if err := fn(idx, img); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
 
 	vcomp := e.Composition()
 	vcomp.Frames = len(frames)
-	vcomp.View = func(f render.Frame) {
-		mountRetainedRootShells(func(shells *rootEffectShells) {
-			_ = f.Exact()
-			slot := f.Index()
-			if slot < 0 || slot >= len(frames) {
-				return
-			}
-			realIdx := frames[slot]
-			mapped := f.Shift(slot-realIdx, e.spec.Frames)
-			e.renderFrameWithShells(mapped, shells, true)
-		})
+	vcomp.Audio = nil
+	vcomp.AudioTrack = nil
+	vcomp.Draw = func(p *hk.Painter, f hk.Frame) {
+		slot := f.Index()
+		if slot < 0 || slot >= len(frames) {
+			return
+		}
+		realIdx := frames[slot]
+		mapped := f.Shift(slot-realIdx, e.spec.Frames)
+		e.renderFrame(p, mapped, true)
 	}
 	ro := opts
 	ro.From = 0
 	ro.To = len(frames)
 	if ro.Progress != nil {
 		origProg := ro.Progress
-		ro.Progress = func(p render.Progress) {
+		ro.Progress = func(p hk.Progress) {
 			if p.Frame >= 0 && p.Frame < len(frames) {
 				p.Frame = frames[p.Frame]
 			}
 			origProg(p)
 		}
 	}
-	if ro.Workers <= 0 && ro.Renderer != render.CPU {
+	if e.HasStatefulUI() {
+		ro.Workers = 1
+	} else if ro.Workers <= 0 && ro.Renderer != hk.CPU {
 		// Reuse a single GPU device + VM across all stills instead of paying
 		// multi-device initialization cost for a small batch of frames.
 		ro.Workers = 1
 	}
-	err := render.Frames(ctx, vcomp, ro, func(slot int, img *image.RGBA) error {
+	err := hk.Frames(ctx, vcomp, ro, func(slot int, img *image.RGBA) error {
 		if jsErr := e.Err(); jsErr != nil {
 			return fmt.Errorf("JS error during still render: %w", jsErr)
 		}
@@ -125,7 +106,7 @@ func (e *Engine) RenderStills(
 	return nil
 }
 
-func (e *Engine) newChunkWorker(base render.Composition, prefetchCount int) (amencoder.ChunkFunc, error) {
+func (e *Engine) newChunkWorker(base hk.Composition, prefetchCount int) (amencoder.ChunkFunc, error) {
 	vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
 	if err != nil {
 		return nil, err
@@ -141,38 +122,32 @@ func (e *Engine) newChunkWorker(base render.Composition, prefetchCount int) (ame
 			prefetchVMs[k] = pvm
 		}
 	}
-	return func(ctx context.Context, cFrom, cTo, cWarmup int) (render.Composition, func()) {
+	return func(ctx context.Context, cFrom, cTo, cWarmup int) (hk.Composition, func()) {
 		var pool *prefetchPool
 		if len(prefetchVMs) > 0 {
 			pool = startPrefetchPoolWithVMs(ctx, cFrom, cTo, prefetchVMs)
 		}
 		vm.offscreenCanvases = nil
-		var audioCtx atomic.Pointer[ui.Context]
+		vm.canvases3D = nil
+		vm.vcBitmapCache = nil
+		vm.resetAnimState()
 		subComp := base
 		subComp.Frames = cWarmup + (cTo - cFrom)
-		subComp.View = func(f render.Frame) {
-			c := ui.Current()
-			if cur := audioCtx.Load(); cur == nil {
-				if audioCtx.CompareAndSwap(nil, c) {
+		subComp.Audio = nil
+		subComp.AudioTrack = nil
+		subComp.Draw = func(p *hk.Painter, f hk.Frame) {
+			fIdx := f.Index()
+			realIdx := (cFrom - cWarmup) + fIdx
+			isWarmup := fIdx < cWarmup
+			var pf *precompFrame
+			if !isWarmup && pool != nil {
+				pf = pool.take(realIdx, 0)
+				if pf != nil && pf.err != nil {
+					e.recordErr(pf.err)
 					return
 				}
-			} else if cur == c {
-				return
 			}
-			mountRetainedRootShells(func(shells *rootEffectShells) {
-				fIdx := f.Index()
-				realIdx := (cFrom - cWarmup) + fIdx
-				isWarmup := fIdx < cWarmup
-				var pf *precompFrame
-				if !isWarmup && pool != nil {
-					pf = pool.take(realIdx)
-					if pf != nil && pf.err != nil {
-						e.recordErr(pf.err)
-						return
-					}
-				}
-				e.renderChunkFrameWithVM(vm, realIdx, isWarmup, pf, shells)
-			})
+			e.renderChunkFrameWithVM(p, vm, realIdx, isWarmup, pf)
 		}
 		return subComp, func() {
 			if pool != nil {

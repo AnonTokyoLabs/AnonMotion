@@ -3,11 +3,9 @@ package canvas
 import (
 	"image"
 	"math"
-	"sync"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	"github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 type fontKey struct {
@@ -21,104 +19,17 @@ func makeFontKey(family string, size float32, weight int, italic bool) fontKey {
 	return fontKey{family: family, sizeBits: math.Float32bits(size), weight: weight, italic: italic}
 }
 
-type whiteSpanRequest struct {
-	active    bool
-	span      ui.Span
-	pad       int
-	maxW      float32
-	measuredW float32
+// WarmBitmaps pre-builds lazy mipmaps synchronously so parallel workers never stall.
+func WarmBitmaps(bmps []*hk.Bitmap) {
+	for _, b := range bmps {
+		if b != nil {
+			b.WarmMipmaps()
+		}
+	}
 }
 
-var (
-	rasterTesterMu sync.Mutex
-	rasterTester   *ui.Tester
-	rasterBox      ui.Element
-	rasterTesterW  int
-	rasterTesterH  int
-	rasterReq      whiteSpanRequest
-	rasterWarmBmps []*ui.Bitmap
-)
-
-func nextRasterDim(need, cur int) int {
-	dim := max(cur, 256)
-	for dim < need && dim < 2048 {
-		dim *= 2
-	}
-	return min(dim, 2048)
-}
-
-func ensureRasterTesterLocked(cw, ch int) {
-	if rasterTester != nil && cw <= rasterTesterW && ch <= rasterTesterH {
-		return
-	}
-	rasterTesterW = nextRasterDim(cw, rasterTesterW)
-	rasterTesterH = nextRasterDim(ch, rasterTesterH)
-	rasterReq.active = false
-	rasterTester = ui.NewTester(func() {
-		ui.Box().Ref(&rasterBox).Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(0, 0, 0))).Draw(func(p *ui.Painter, _ ui.Rect) {
-			if len(rasterWarmBmps) > 0 {
-				for _, b := range rasterWarmBmps {
-					p.Image(b, ui.Rect{W: 1, H: 1}, ui.FillBox)
-				}
-				return
-			}
-			if !rasterReq.active {
-				return
-			}
-			if mw, _ := p.RichText(float32(rasterReq.pad), float32(rasterReq.pad), rasterReq.maxW, rasterReq.span); mw > 0 {
-				rasterReq.measuredW = mw
-			}
-		})
-	}, float32(rasterTesterW), float32(rasterTesterH))
-	rasterTester.SetScale(1)
-}
-
-// WarmBitmaps pre-builds lazy mipmaps synchronously on the shared ui.Tester.
-func WarmBitmaps(bmps []*ui.Bitmap) {
-	if len(bmps) == 0 {
-		return
-	}
-	rasterTesterMu.Lock()
-	defer rasterTesterMu.Unlock()
-
-	ensureRasterTesterLocked(4, 4)
-	rasterReq.active = false
-	rasterWarmBmps = bmps
-	rasterBox.Repaint()
-	rasterTester.Frame()
-	rasterWarmBmps = nil
-}
-
-func rasterizeWhiteSpan(span ui.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
-	if cw <= 0 || ch <= 0 || cw > 2048 || ch > 2048 {
-		return nil, 0
-	}
-	span.Style = style.Of(span.Style, style.TextColor(style.RGB(255, 255, 255)))
-
-	rasterTesterMu.Lock()
-	defer rasterTesterMu.Unlock()
-
-	ensureRasterTesterLocked(cw, ch)
-	rasterWarmBmps = nil
-	rasterReq = whiteSpanRequest{active: true, span: span, pad: pad, maxW: maxW}
-	rasterBox.Repaint()
-	rasterTester.Frame()
-	measuredW := rasterReq.measuredW
-	src := rasterTester.Image()
-	rasterReq.active = false
-	if src == nil {
-		return nil, measuredW
-	}
-	b := src.Bounds()
-	w := min(cw, b.Dx())
-	h := min(ch, b.Dy())
-	out := image.NewRGBA(image.Rect(0, 0, cw, ch))
-	for y := range h {
-		sOff := (b.Min.Y+y-b.Min.Y)*src.Stride + 0
-		dOff := y * out.Stride
-		copy(out.Pix[dOff:dOff+w*4], src.Pix[sOff:sOff+w*4])
-	}
-	return out, measuredW
+func rasterizeWhiteSpan(span hk.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
+	return hk.RasterizeSpan(span, cw, ch, pad, maxW)
 }
 
 type measureTextKey struct {
@@ -136,8 +47,8 @@ var measureTextCache = adt.NewBoundedCache[measureTextKey, measureTextSize](adt.
 // MeasureTextCached returns cached width and height for text shaped with the given font.
 func MeasureTextCached(text, family string, size float32, weight int, italic bool) (float32, float32) {
 	sz := measureTextCache.GetOrCompute(measureTextKey{text, makeFontKey(family, size, weight, italic)}, func() (measureTextSize, bool) {
-		l := ui.ShapeText(text, style.Of(style.Font(family), style.FontSize(size), style.FontWeight(style.Weight(weight)), style.Italic(italic)), 0)
-		return measureTextSize{w: l.Width, h: l.Height}, true
+		w, h := hk.MeasureText(text, hk.TextStyle{Family: family, Size: size, Weight: weight, Italic: italic}, 0)
+		return measureTextSize{w: w, h: h}, true
 	})
 	return sz.w, sz.h
 }
@@ -174,10 +85,9 @@ func FontLineMetricsCached(text, family string, size float32, weight int, italic
 		if cjk {
 			probe = "中"
 		}
-		layout := ui.ShapeText(probe, style.Of(style.Font(family), style.FontSize(size), style.FontWeight(style.Weight(weight)), style.Italic(italic)), 0)
-		m := FontLineMetrics{Baseline: size * 0.88, Ascent: size * 0.88, Descent: size * 0.24, Height: layout.Height}
-		if len(layout.Lines) > 0 {
-			ln := layout.Lines[0]
+		layout := hk.ShapeTextShared(probe, hk.TextStyle{Family: family, Size: size, Weight: weight, Italic: italic}, 0)
+		m := FontLineMetrics{Baseline: size * 0.88, Ascent: size * 0.88, Descent: size * 0.24, Height: layout.Height()}
+		if ln, ok := layout.LineMetrics(0); ok {
 			if ln.Baseline > 0 {
 				m.Baseline = ln.Baseline
 			}
@@ -228,7 +138,7 @@ func RasterizeGlyph(ch string, size int, fontFamily string, threshold uint8) *Gl
 	}
 	return glyphCache.GetOrCompute(glyphCacheKey{fontFamily, size, threshold, ch}, func() (*GlyphMask, bool) {
 		cw, chH := max(size*2, 16), max(size*2, 16)
-		img, measuredW := rasterizeWhiteSpan(ui.Span{Text: ch, Style: style.Of(style.FontSize(float32(size)), style.FontWeight(700), style.Font(fontFamily))}, cw, chH, 0, float32(cw*2))
+		img, measuredW := rasterizeWhiteSpan(hk.Span{Text: ch, Style: hk.TextStyle{Size: float32(size), Weight: 700, Family: fontFamily}}, cw, chH, 0, float32(cw*2))
 		minX, minY, maxX, maxY := cw, chH, -1, -1
 		if img != nil {
 			b := img.Bounds()

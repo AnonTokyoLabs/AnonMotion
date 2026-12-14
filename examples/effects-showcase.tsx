@@ -4,10 +4,21 @@
 //
 // Render a still:
 //   .\out\anonmotion.exe still -frame 45 -o out/stills/effects-showcase.png examples/effects-showcase.tsx
-import { Composition, useFrame, staticFile } from "@anonmotion/core";
-import { Column, Row, Box, Text, Img, Badge } from "@anonmotion/ui";
-import { interpolate, StaggeredMotion, AnimatedCounter, AnimatedText } from "@anonmotion/animation";
-import { Easing } from "@anonmotion/easing";
+import {
+  Box,
+  Column,
+  Composition,
+  Img,
+  Row,
+  Text,
+  staticFile,
+  useFrame,
+  interpolate,
+  StaggeredMotion,
+  AnimatedCounter,
+  AnimatedText,
+  Easing,
+} from "anonmotion";
 import {
   duotone,
   thermalVision,
@@ -41,6 +52,16 @@ interface TileSpec {
   effects: EffectDescriptor[];
 }
 
+function Pill({ children }: { children: string }) {
+  return (
+    <Box padding={[3, 10]} radius={999} background="rgba(148,163,184,0.16)" flexShrink={0}>
+      <Text fontSize={12} fontWeight={600} color="#e2e8f0">
+        {children}
+      </Text>
+    </Box>
+  );
+}
+
 function EffectTile({ spec }: { spec: TileSpec }) {
   return (
     <Column
@@ -65,7 +86,7 @@ function EffectTile({ spec }: { spec: TileSpec }) {
         <Text fontSize={17} bold color="#f8fafc">
           {spec.label}
         </Text>
-        <Badge>{spec.category}</Badge>
+        <Pill>{spec.category}</Pill>
       </Row>
     </Column>
   );
@@ -160,7 +181,7 @@ export function EffectsShowcase() {
             Pure TypeScript shader() + Go Native GPU Compiler · Zero setup() boilerplate · Multi-pass effects[] chaining
           </AnimatedText>
         </Column>
-        <Badge>{`Frame ${f.index} / 120`}</Badge>
+        <Pill>{`Frame ${f.index} / 120`}</Pill>
       </Row>
 
       <Column gap={20}>

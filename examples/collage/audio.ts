@@ -1,4 +1,4 @@
-import type { AssetsLoader, SoundHandle } from "@anonmotion/core";
+import type { AssetsLoader, SoundHandle } from "anonmotion";
 import { loadSounds } from "../shared/assets";
 import cues from "./cues.json";
 

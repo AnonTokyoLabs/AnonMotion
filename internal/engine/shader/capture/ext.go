@@ -24,6 +24,15 @@ const (
 	ExtComptime
 )
 
+// ExtTexMeta carries optional Three.js Texture sampling metadata captured on an ExtImage.
+type ExtTexMeta struct {
+	WrapS   int
+	WrapT   int
+	FlipY   bool
+	SRGB    bool
+	Nearest bool
+}
+
 // ExtVal represents a captured JS external value passed from moejs into Go.
 type ExtVal struct {
 	Kind      ExtKind
@@ -34,7 +43,9 @@ type ExtVal struct {
 	Items     []ExtVal          // for ExtArray
 	AstID     string            // for ExtFunc
 	Externals map[string]ExtVal // for ExtFunc
+	AssetKind string            // "image" | "gif" | "video" (empty defaults to "image")
 	AssetID   int64             // for ExtImage
+	TexMeta   *ExtTexMeta       // optional 3D Texture wrapper sampling parameters
 	ObjID     int               // for ExtObject / ExtObjRef (shared JS object identity deduplication)
 	Fields    map[string]ExtVal // for ExtObject
 	Inner     *ExtVal           // for ExtComptime
@@ -116,6 +127,32 @@ func CacheKey(fn *Func, entryKind string, exts map[string]ExtVal) string {
 	if sig := ExternalsSignature(fn, exts); sig != "" {
 		b.WriteByte('|')
 		b.WriteString(sig)
+	}
+	return b.String()
+}
+
+// Material3DCacheKey computes a deterministic template cache key for a paired 3D (displace, surface) material shader.
+func Material3DCacheKey(displaceFn *Func, displaceExt map[string]ExtVal, surfaceFn *Func, surfaceExt map[string]ExtVal) string {
+	var b strings.Builder
+	b.WriteString("M3D|")
+	if displaceFn != nil {
+		b.WriteString("D:")
+		b.WriteString(displaceFn.ID)
+		if sig := ExternalsSignature(displaceFn, displaceExt); sig != "" {
+			b.WriteByte('(')
+			b.WriteString(sig)
+			b.WriteByte(')')
+		}
+	}
+	b.WriteByte('|')
+	if surfaceFn != nil {
+		b.WriteString("S:")
+		b.WriteString(surfaceFn.ID)
+		if sig := ExternalsSignature(surfaceFn, surfaceExt); sig != "" {
+			b.WriteByte('(')
+			b.WriteString(sig)
+			b.WriteByte(')')
+		}
 	}
 	return b.String()
 }

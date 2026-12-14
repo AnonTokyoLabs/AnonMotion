@@ -7,8 +7,8 @@ import (
 	"sync"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 //go:embed shaders/text_stroke_fast.kage
@@ -37,7 +37,7 @@ type textStrokeCacheKey struct {
 }
 
 type textStrokeCacheEntry struct {
-	bmp    *ui.Bitmap
+	bmp    *hk.Bitmap
 	w, h   int
 	tw, th float32
 }
@@ -230,12 +230,12 @@ func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeC
 				rgba.Pix[off+3] = 255
 			}
 		}
-		return &textStrokeCacheEntry{bmp: ui.NewBitmap(rgba), w: cw, h: ch, tw: tw, th: th}, true
+		return &textStrokeCacheEntry{bmp: hk.NewBitmap(rgba), w: cw, h: ch, tw: tw, th: th}, true
 	})
 }
 
 // DrawGPUTextStroke renders stroked text using a cached pre-dilated glyph bitmap.
-func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
+func DrawGPUTextStroke(p *hk.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	if !c.HasStroke || c.StrokeW <= 0 || c.Text == "" {
 		return false
 	}
@@ -254,11 +254,11 @@ func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 		return false
 	}
 	tx := alignOffsetX(c.X0, ent.tw, c.Align)
-	dstRect := ui.Rect{X: tx - float32(pad), Y: c.Y0 - float32(pad), W: float32(ent.w), H: float32(ent.h)}
+	dstRect := hk.Rect{X: tx - float32(pad), Y: c.Y0 - float32(pad), W: float32(ent.w), H: float32(ent.h)}
 
 	if !c.HasShadow {
 		getGPUTextStrokeFastShader().Draw(p, dstRect, shader.Options{
-			Images: [4]*ui.Bitmap{ent.bmp},
+			Images: [4]*hk.Bitmap{ent.bmp},
 			Uniforms: map[string]any{
 				"StrokeColor": colorToVec4(c.StrokeCol),
 				"FillColor":   colorToVec4(c.Color),
@@ -268,7 +268,7 @@ func DrawGPUTextStroke(p *ui.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	}
 
 	getGPUTextStrokeShadowShader().Draw(p, dstRect, shader.Options{
-		Images: [4]*ui.Bitmap{ent.bmp},
+		Images: [4]*hk.Bitmap{ent.bmp},
 		Uniforms: map[string]any{
 			"StrokeColor":  colorToVec4(c.StrokeCol),
 			"FillColor":    colorToVec4(c.Color),

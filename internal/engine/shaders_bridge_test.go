@@ -1,10 +1,11 @@
 package engine
 
 import (
+	"context"
 	"image"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/render"
+	render "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func renderFixtureCPU(t *testing.T, fixture string, frame int) *image.RGBA {
@@ -70,13 +71,22 @@ func TestShaderBridgeCrossFrameCacheNestedObjAndDisabledPadding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadFile(%s): %v", entry, err)
 	}
-	// Render frame 0 to populate cachedRed, then frame 1 to test stale descriptor lookup.
-	if _, err := render.Still(eng.Composition(), 0, render.Options{Renderer: render.CPU}); err != nil {
-		t.Fatalf("frame 0: %v", err)
-	}
-	img1, err := render.Still(eng.Composition(), 1, render.Options{Renderer: render.CPU})
+	// Render frames 0 and 1 in one session so frame 0 populates cachedRed and
+	// frame 1 tests stale frameShaderDescs[0] slot lookup in the same VM.
+	var img1 *image.RGBA
+	err = render.Frames(context.Background(), eng.Composition(), render.Options{
+		Renderer: render.CPU,
+		From:     0,
+		To:       2,
+		Workers:  1,
+	}, func(frame int, img *image.RGBA) error {
+		if frame == 1 {
+			img1 = img
+		}
+		return nil
+	})
 	if err != nil {
-		t.Fatalf("frame 1: %v", err)
+		t.Fatalf("frames 0..1: %v", err)
 	}
 	if jsErr := eng.Err(); jsErr != nil {
 		t.Fatalf("JS runtime error: %v", jsErr)

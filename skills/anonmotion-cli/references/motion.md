@@ -10,10 +10,9 @@ in one `cues.json` or timing module.
 Query live module declarations instead of memorizing signatures:
 
 ```sh
-anonmotion stdlib animation    # interpolate, spring, useMotionTiming & declarative motion components
-anonmotion stdlib easing       # Easing curves & in/out/inOut combinators
+anonmotion stdlib anonmotion   # core hooks, timeline, Easing, interpolate, interpolateColors, spring & motion components
 anonmotion stdlib transitions  # TransitionSeries, timings & presentations
-anonmotion stdlib 3d           # Transform3D, Scene3D, Step, Object3D
+anonmotion stdlib three        # Unified 2.5D & Hardware 3D (ThreeCanvas, useThree, Step, Element3D, Mesh, Transform3D)
 anonmotion stdlib particles    # Particles, Spawner, Behavior & deterministic simulator
 anonmotion stdlib motion-blur  # Trail & CameraMotionBlur
 ```
@@ -27,7 +26,7 @@ anonmotion stdlib motion-blur  # Trail & CameraMotionBlur
 | `shaders.md` | GPU reveal effects (`anonmotion stdlib -search wipe`) and custom shaders |
 | `audio.md` | locking audio hits and transitions to the same frame cues |
 
-## Timeline staging (`@anonmotion/core`)
+## Timeline staging (`anonmotion`)
 
 Read frame time via `const f = useFrame()` (`index`, `exact`, `count`, `fps`,
 `seconds`, `progress`, `timeMs`) and composition geometry via `useVideoConfig()`.
@@ -43,7 +42,7 @@ that property.
 | `<Series>` + `<Series.Sequence durationInFrames={...} offset?={...}>` | Back-to-back scenes with hard cuts or negative-offset overlaps | Use `<TransitionSeries>` instead when cuts need animated fade/slide/wipe/flip |
 | `<Loop durationInFrames={30}>` | Repeating background motion, spinners, idle cycles | Requires positive `durationInFrames` |
 | `<Freeze frame={42} active={...}>` | Holding a hero pose or freeze-frame beat | Set `active={f.index >= 42}` to play up to frame 42 then freeze |
-| `<Layer>` / `<AbsoluteFill>` | Full-stage compositing track or whole-scene `effects={[...]}` | Multiple direct `fill` children inside a stage overlay at `(0,0,W,H)` rather than splitting column height |
+| `<AbsoluteFill>` | Full-stage compositing track or whole-scene `effects={[...]}` | Multiple direct `fill` children inside a stage overlay at `(0,0,W,H)` rather than splitting column height |
 | `<Camera x y zoom rotation originX? originY?>` | Panning, zooming, and rotating over a giant world canvas or multi-board explainer | `x`/`y` translate children by `(-x, -y)`; `zoom` must be `> 0`; `originX`/`originY` default to `0.5` |
 
 ## Reconcile the motion layer first
@@ -52,18 +51,17 @@ Choose the lowest-complexity layer that handles the motion:
 
 | Layer | Mechanism | Best for |
 |---|---|---|
-| **1 · Stateless math & declarative motion** | `interpolate`, `interpolateColor(..., { oklab: true })`, `spring`, `stepFrame`, plus declarative components (`@anonmotion/animation`, `@anonmotion/particles`) | 90% of motion graphics: deterministic entrances, staggered lists/words, rolling counters, typewriter code, gradient sweeps, purposeful particle bursts/sparkles, stepped cel animation |
-| **2 · Declarative transitions & 3D stages** | `<TransitionSeries>`, `contentTransition`, Magic Move `transition`, `pose`, and `@anonmotion/3d` (`<Scene3D>`, `Transform3D`) | Scene-to-scene transitions, Keynote character morphing, shared-element flights, quaternion-SLERP 3D camera tours |
+| **1 · Stateless math & declarative motion** | `interpolate`, `interpolateColors(..., { oklab: true })`, `spring`, `stepFrame`, plus declarative components (`anonmotion`, `@anonmotion/particles`) | 90% of motion graphics: deterministic entrances, staggered lists/words, rolling counters, typewriter code, gradient sweeps, purposeful particle bursts/sparkles, stepped cel animation |
+| **2 · Declarative transitions & 3D stages** | `<TransitionSeries>`, `contentTransition`, Magic Move `transition`, `pose`, and `@anonmotion/three` (`<ThreeCanvas>`, `Transform3D`) | Scene-to-scene transitions, Keynote character morphing, shared-element flights, quaternion-SLERP 3D camera tours |
 | **3 · Imperative timelines** | `motion={(el) => ...}` (`el.timeline`, `el.keyframes`, `el.animateColor`) | Multi-step GSAP-like sequences with labels on a single element |
 
 ### Layer 1: Stateless math & declarative motion components
 
-Key invariants (run `anonmotion stdlib animation` and `anonmotion stdlib easing`
-for full signatures):
+Key invariants (run `anonmotion stdlib anonmotion` for full signatures):
 - **`interpolate` spans & holds**: 2-point `inputRange` automatically maps
   evenly over multi-value `outputRange` (supports keyframe holds like
   `[0, 1, 1, 0]` and descending ranges; clamped by default).
-- **Oklab color ramps**: always pass `{ oklab: true }` on `interpolateColor` to
+- **Oklab color ramps**: always pass `{ oklab: true }` on `interpolateColors` to
   avoid muddy gray midpoints.
 - **Minimal `Easing` API**: compose base curves with `Easing.in` / `Easing.out`
   / `Easing.inOut` or custom `Easing.bezier(x1, y1, x2, y2)`.
@@ -76,17 +74,17 @@ for full signatures):
 
 ### Deterministic particles (`@anonmotion/particles`)
 
-Query `anonmotion stdlib particles` for full signatures (components `<Particles>`, `<Spawner>`, `<Behavior>` are also re-exported from `"anonmotion"`):
+Query `anonmotion stdlib particles` for full signatures (`<Particles>`, `<Spawner>`, `<Behavior>`, `simulateParticles`):
 
-- **Declarative JSX (`<Particles>` + `<Spawner>` + `<Behavior>`)**: best for up to ~100–150 UI/SVG/3D particles (celebratory bursts, beat sparkles, confetti pills, `<Object3D>` flythroughs via `container={false}` + `renderParticle`). Supports `startFrame` pre-warming, `delay`/`duration` emission windows, 5 shapes (`point` / `rect` / `circle` / `ring` / `sphere`), polar cone (`angle`/`spread`/`speed`) and `radial` velocities, multi-child random variants, `(particle) => JSX` render functions, and scoped `<Behavior>` nested inside a specific `<Spawner>`.
+- **Declarative JSX (`<Particles>` + `<Spawner>` + `<Behavior>`)**: best for up to ~100–150 UI/SVG/3D particles (celebratory bursts, beat sparkles, confetti pills, `<Element3D>` flythroughs via `container={false}` + `renderParticle`). Supports `startFrame` pre-warming, `delay`/`duration` emission windows, 5 shapes (`point` / `rect` / `circle` / `ring` / `sphere`), polar cone (`angle`/`spread`/`speed`) and `radial` velocities, multi-child random variants, `(particle) => JSX` render functions, and scoped `<Behavior>` nested inside a specific `<Spawner>`.
 - **Programmatic Canvas / PixelCanvas (`simulateParticles`)**: for 200+ high-density clouds, hand-inked strokes, or 8-bit pixel sprites (e.g. `examples/cel-boil`, `examples/pixel`, `examples/hanazi`), call `simulateParticles({ frame: f.exact, fps: f.fps, spawners, behaviors })` inside a lazy `<Canvas draw={...}>` or `<PixelCanvas>` callback so Pass-1 audio pruning skips it and layout stays zero-cost.
 - **Fast path & determinism**: constant `gravity`, `drag`, `spin` (2D `z` + 3D `x`/`y`), `scale`, and multi-stop `opacity` curves resolve in $O(1)$ closed form with sub-frame `f.exact` accuracy; `wiggle` and custom `handler` fall back to stateless deterministic replay. Never build manual `Math.random()` particle loops or cross-frame mutable caches, and only add particles with narrative/physical cause (avoid aimless background dust).
 
-### Layer 2: Declarative transitions & 3D stages (`@anonmotion/3d`)
+### Layer 2: Declarative transitions & 3D stages (`@anonmotion/three`)
 
-- **3D camera stage**: use `Transform3D` (quaternion SLERP, `lookAt`, `toProps`)
-  or `<Scene3D>` + `<Step>` + `<Object3D>` + `useScene3D()` for 3D camera
-  fly-throughs (`anonmotion stdlib 3d`).
+- **Unified 2.5D / 3D stage**: use `Transform3D` (quaternion SLERP, `lookAt`, `fromMatrix4`/`toMatrix4`, `toProps`)
+  or `<ThreeCanvas>` + `<Step>` + `<Element3D>` / `<Mesh>` + `useThree()` for 2.5D and hardware 3D camera
+  fly-throughs (`anonmotion stdlib three`).
 - **Scene transitions (`@anonmotion/transitions`)**: each
   `<TransitionSeries.Transition>` shortens total duration by its overlap
   (`total = sum(sequences) - sum(transitions)`). Update `durationInFrames` in
@@ -100,7 +98,7 @@ Query `anonmotion stdlib particles` for full signatures (components `<Particles>
 Use `motion={(el) => ({ ... })}` with a stable `key` when a single element
 needs multi-step labeled choreography (`el.timeline`, `el.keyframes`,
 `el.animateColor`); return `StyleProps` rather than mutating external state
-(`anonmotion stdlib ui`).
+(`anonmotion stdlib anonmotion`).
 
 ## Motion blur
 
@@ -117,7 +115,7 @@ Good motion comes from **rhythm, hierarchy, and cause**, not applying the same
 `0.5 s` fade+slide to every box:
 
 - **Ease by role**: long-tail ease-outs (`Easing.out(Easing.exp)` / `Easing.bezier(0.16, 1, 0.3, 1)`)
-  for arrivals; ease-in-out (`Easing.inOut(Easing.cubic)`) for `<Camera>` / `<Scene3D>`
+  for arrivals; ease-in-out (`Easing.inOut(Easing.cubic)`) for `<Camera>` / `<ThreeCanvas>`
   moves and color floods; accelerating ease-ins (`Easing.in(Easing.cubic)`) for
   zoom-throughs and exits. Use `Easing.linear` only for constant rotation,
   tickers, progress bars, and deterministic character scramble lock-ins.
@@ -141,7 +139,7 @@ Good motion comes from **rhythm, hierarchy, and cause**, not applying the same
 |---|---|
 | **Zoom through / object becomes world** | Track `<Camera>` into a focal button/panel, scale it past viewport bounds (`Easing.in`), and let its solid fill become the next scene's ground |
 | **Carry across (Magic Move)** | Share `transition={{ match: "id", fly: true, spring: "smooth" }}` across scenes so an element shrinks/moves cleanly into its new home |
-| **Color flood** | Hold the hero object anchored while `<GradientTransition oklab />` or `interpolateColor` floods the ground in `~12f` |
+| **Color flood** | Hold the hero object anchored while `<GradientTransition oklab />` or `interpolateColors` floods the ground in `~12f` |
 | **Iris / shutter from action** | Trigger `irisWipe` (`@anonmotion/effects/reveal`) or a `shader.layer` mechanical shutter expanding from the clicked control |
 | **Blur swap on one stage** | Keep the ground static; fade outgoing elements with `blur: [0, 8]` in `5–6f` while incoming elements sharpen `[8, 0]` in `4–5f` |
 | **Dip cut** | Darken the outgoing frame ~40% for `3f` before a hard cut so the beat reset feels intentional |
@@ -150,7 +148,7 @@ Good motion comes from **rhythm, hierarchy, and cause**, not applying the same
 
 | Feedback | Exact adjustment |
 |---|---|
-| *"Too fast"* | Slow `<Camera>` / `<Scene3D>` zooms and pans to `0.7×` speed first |
+| *"Too fast"* | Slow `<Camera>` / `<ThreeCanvas>` zooms and pans to `0.7×` speed first |
 | *"Titles keep moving"* | Clamp entrance curves cleanly and hold landed titles 100% static until exit |
 | *"Feels like slides"* | Replace hard cuts with a causal handoff (Magic Move, `<Camera>` dive, or color flood) and cut mid-motion on the fastest frame |
 | *"Feels busy"* | Remove a third of secondary animations; keep only the one hero move per shot |

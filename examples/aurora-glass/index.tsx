@@ -1,6 +1,8 @@
-import { Composition, useAssets, useFrame, Layer, audio, type SoundHandle } from "@anonmotion/core";
-import { ShaderFill, Canvas } from "@anonmotion/ui";
+import { Composition, useAssets, useFrame, AbsoluteFill, audio, type SoundHandle } from "anonmotion";
+import { Canvas } from "@anonmotion/canvas";
+import { ShaderFill } from "@anonmotion/shader";
 import { glow, vignette, noise } from "@anonmotion/effects";
+
 import {
   W, H, FPS, CARDS, camera, camO,
   cardState, lensState, packAuroraUniforms, packCardUniforms, packLensUniforms,
@@ -23,7 +25,7 @@ function AuroraGlassFilm() {
     .sort((a, b) => b.s.C[2] - a.s.C[2]); // back to front
 
   return (
-    <Layer
+    <AbsoluteFill
       effects={[
         glow({ radius: 24, intensity: 0.22, threshold: 0.62 }),
         vignette({ amount: 0.18, radius: 0.45, softness: 0.65 }),
@@ -68,7 +70,7 @@ function AuroraGlassFilm() {
           shader={lensGlassShader(packLensUniforms(t, lens))}
         />
       ) : null}
-    </Layer>
+    </AbsoluteFill>
   );
 }
 

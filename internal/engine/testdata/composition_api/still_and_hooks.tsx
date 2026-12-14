@@ -1,12 +1,4 @@
-import {
-  Still,
-  AbsoluteFill,
-  Box,
-  createContext,
-  useContext,
-  useCurrentScale,
-  getInputProps,
-} from "anonmotion";
+import { Still, AbsoluteFill, Box, createContext, useContext, useCurrentScale, getInputProps } from "anonmotion";
 
 const Swatch = createContext("red");
 

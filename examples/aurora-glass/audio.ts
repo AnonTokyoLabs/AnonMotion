@@ -1,6 +1,6 @@
 // 12-aurora-glass soundtrack: Ambient-glass cue at 80 bpm in E major + UI SFX locked to cues.json.
 // Faithful port of 12-aurora-glass/audio.py.
-import type { AssetsLoader } from "@anonmotion/core";
+import type { AssetsLoader } from "anonmotion";
 import cues from "./cues.json";
 
 const NOTE: Record<string, number> = {
