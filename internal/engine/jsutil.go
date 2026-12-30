@@ -6,9 +6,10 @@ import (
 	"math"
 	"time"
 
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 func guardedFunc(alive *bool, errMsg string, fn func(*engine.Realm, []engine.Value) (engine.Value, error)) any {
@@ -27,7 +28,17 @@ func guardedVoid(alive *bool, errMsg string, fn func(*engine.Realm, []engine.Val
 }
 
 func argNum(r *engine.Realm, args []engine.Value, i int, def float64) float64 {
-	v := moejs.Arg(args, i)
+	if i < 0 || i >= len(args) {
+		return def
+	}
+	v := args[i]
+	if v.IsNumber() {
+		n := v.AsNumber()
+		if math.IsNaN(n) {
+			return def
+		}
+		return n
+	}
 	if v.IsNullish() {
 		return def
 	}
@@ -43,7 +54,17 @@ func argF32(r *engine.Realm, args []engine.Value, i int, def float32) float32 {
 }
 
 func argInt(r *engine.Realm, args []engine.Value, i int, def int) int {
-	v := moejs.Arg(args, i)
+	if i < 0 || i >= len(args) {
+		return def
+	}
+	v := args[i]
+	if v.IsNumber() {
+		n := v.AsNumber()
+		if math.IsNaN(n) {
+			return def
+		}
+		return int(math.Round(n))
+	}
 	if v.IsNullish() {
 		return def
 	}
@@ -55,7 +76,13 @@ func argInt(r *engine.Realm, args []engine.Value, i int, def int) int {
 }
 
 func argStr(r *engine.Realm, args []engine.Value, i int, def string) string {
-	v := moejs.Arg(args, i)
+	if i < 0 || i >= len(args) {
+		return def
+	}
+	v := args[i]
+	if v.IsString() {
+		return v.AsString().GoString()
+	}
 	if v.IsNullish() {
 		return def
 	}
@@ -67,6 +94,9 @@ func argStr(r *engine.Realm, args []engine.Value, i int, def string) string {
 }
 
 func argColor(r *engine.Realm, args []engine.Value, i int) (hk.Color, error) {
+	if i >= 0 && i < len(args) && args[i].IsString() {
+		return parseColor(args[i].AsString().GoString())
+	}
 	cs, err := r.ToString(moejs.Arg(args, i))
 	if err != nil {
 		return hk.Color{}, err
@@ -74,8 +104,31 @@ func argColor(r *engine.Realm, args []engine.Value, i int) (hk.Color, error) {
 	return parseColor(cs.GoString())
 }
 
-func argRect(r *engine.Realm, args []engine.Value, i int) hk.Rect {
-	return hk.Rect{
+// argColorCached parses a color argument using a per-workerVM last-seen
+// *engine.String pointer and string cache, eliminating repeated GoString and
+// CSS parsing when loops emit many segments in the same color.
+func (vm *workerVM) argColorCached(r *engine.Realm, args []engine.Value, i int) (hk.Color, error) {
+	if i >= 0 && i < len(args) && args[i].IsString() {
+		sp := args[i].AsString()
+		if sp == vm.lastColorJS && sp != nil {
+			return vm.lastColor, nil
+		}
+		s := sp.GoString()
+		if s == vm.lastColorStr && s != "" {
+			vm.lastColorJS = sp
+			return vm.lastColor, nil
+		}
+		col, err := parseColor(s)
+		if err == nil && s != "" {
+			vm.lastColorJS, vm.lastColorStr, vm.lastColor = sp, s, col
+		}
+		return col, err
+	}
+	return argColor(r, args, i)
+}
+
+func argRect(r *engine.Realm, args []engine.Value, i int) geom.Rect {
+	return geom.Rect{
 		X: argF32(r, args, i, 0),
 		Y: argF32(r, args, i+1, 0),
 		W: argF32(r, args, i+2, 0),
@@ -149,17 +202,6 @@ func jsSlice[T any](r *engine.Realm, v engine.Value, conv func(*engine.Realm, en
 	return out, nil
 }
 
-func scaleColorAlpha(c hk.Color, alpha float64) hk.Color {
-	if alpha >= 0.9999 {
-		return c
-	}
-	if alpha <= 0 {
-		return hk.RGBA(0, 0, 0, 0)
-	}
-	s := c.SRGB()
-	return hk.RGBA(s.R, s.G, s.B, (float32(s.A)/255.0)*float32(alpha))
-}
-
 func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col hk.Color, ok bool) {
 	cs, _ := asString(m["color"])
 	if cs == "" {
@@ -178,7 +220,7 @@ func parseShadowMap(m map[string]any, alpha float64) (ox, oy, blur float32, col 
 		y, _ = asFloat(m["y"])
 	}
 	b, _ := asFloat(m["blur"])
-	return float32(x), float32(y), float32(b), scaleColorAlpha(sc, alpha), true
+	return float32(x), float32(y), float32(b), sc.Alpha(float32(alpha)), true
 }
 
 func parseGradientStopsAlpha(raw any, alpha float64, strict bool) ([]hk.GradientStop, error) {
@@ -204,7 +246,7 @@ func parseGradientStopsAlpha(raw any, alpha float64, strict bool) ([]hk.Gradient
 		if _, hasPos := m["position"]; hasPos {
 			pos, _ = asFloat(m["position"])
 		}
-		out = append(out, hk.GradientStop{Color: scaleColorAlpha(col, alpha), At: float32(pos)})
+		out = append(out, hk.GradientStop{Color: col.Alpha(float32(alpha)), At: float32(pos)})
 	}
 	return out, nil
 }

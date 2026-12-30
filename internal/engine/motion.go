@@ -6,9 +6,9 @@ import (
 	"math"
 	"time"
 
+	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/math/curve"
-	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 )
@@ -21,7 +21,7 @@ const (
 type motionKeyframe struct {
 	at    time.Duration
 	value float32
-	ease  hk.Easing
+	ease  curve.Easing
 }
 
 type motionValueState struct {
@@ -136,7 +136,7 @@ func parseMotionState(r *engine.Realm, o *engine.Object) (tf *ui.Transform, opac
 }
 
 func applyTransitionProp(r *engine.Realm, el *ui.Element, o *engine.Object) {
-	anim := ui.AnimationOptions{Duration: 200 * time.Millisecond, Ease: hk.EaseOut}
+	anim := ui.AnimationOptions{Duration: 200 * time.Millisecond, Ease: curve.EaseOut}
 	if a := parseAnimField(r, o, false); a != nil {
 		anim = *a
 	} else {
@@ -193,7 +193,7 @@ func applyPoseProp(r *engine.Realm, el *ui.Element, o *engine.Object) {
 		Scale:    float32(propFloatOr(r, o, "scale", 0)),
 		Rotate:   float32(propFloatOr(r, o, "rotate", 0)),
 	}
-	anim := ui.AnimationOptions{Spring: hk.Snappy}
+	anim := ui.AnimationOptions{Spring: curve.Snappy}
 	if a := parseAnimField(r, o, true); a != nil {
 		anim = *a
 	}
@@ -297,7 +297,7 @@ func runMotionCallback(vm *workerVM, el *ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			anim := ui.AnimationOptions{Spring: hk.Snappy}
+			anim := ui.AnimationOptions{Spring: curve.Snappy}
 			if aVal := moejs.Arg(args, 2); !aVal.IsNullish() {
 				anim = parseAnimationVal(r, aVal)
 			}
@@ -313,7 +313,7 @@ func runMotionCallback(vm *workerVM, el *ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			sp := hk.Snappy
+			sp := curve.Snappy
 			if oVal := moejs.Arg(args, 2); oVal.IsObject() {
 				sp = parseSpringObj(r, oVal.AsObject(), sp)
 			} else if oVal.IsString() {
@@ -331,7 +331,7 @@ func runMotionCallback(vm *workerVM, el *ui.Element, fn engine.Value) error {
 			if err != nil {
 				return moejs.Undefined(), err
 			}
-			anim := ui.AnimationOptions{Duration: 250 * time.Millisecond, Ease: hk.EaseOut, Oklab: true}
+			anim := ui.AnimationOptions{Duration: 250 * time.Millisecond, Ease: curve.EaseOut, Oklab: true}
 			if aVal := moejs.Arg(args, 2); !aVal.IsNullish() {
 				anim = parseAnimationVal(r, aVal)
 			}
@@ -386,7 +386,7 @@ func runMotionCallback(vm *workerVM, el *ui.Element, fn engine.Value) error {
 					return moejs.Undefined(), fmt.Errorf("keyframes[%d].atMs must strictly increase", i)
 				}
 				prev = at
-				var ease hk.Easing
+				var ease curve.Easing
 				if ev, ok := propVal(r, ko, keyEase); ok {
 					ease, _ = parseEasingVal(r, ev)
 				}
@@ -591,7 +591,7 @@ func makeTimelineJS(vm *workerVM, tl *motionTimeline, alive *bool) (engine.Value
 			if durMs < 0 {
 				return moejs.Undefined(), errors.New("timeline.tween durationMs must not be negative")
 			}
-			var ease hk.Easing
+			var ease curve.Easing
 			if ev, ok := propVal(r, tm, keyEase); ok {
 				ease, _ = parseEasingVal(r, ev)
 			}

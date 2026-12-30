@@ -1,15 +1,13 @@
 package engine
 
 import (
-	"fmt"
 	"math"
-	"strings"
 	"sync"
 
-	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
-	"github.com/MoeForge/moejs/engine"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/AnonTokyoLabs/haruhikage/shader"
+	"github.com/MoeForge/moejs/engine"
 )
 
 var (
@@ -28,141 +26,139 @@ type glowParams struct {
 	useTint   float32
 }
 
-const glowBrightDownSrc = `package main
+const glowBrightDownSrc = `const SrcSize = uniform.vec2();
+const Scale = uniform.vec2();
+const Threshold = uniform.float();
+const Hi = uniform.float();
 
-var SrcSize vec2
-var Scale vec2
-var Threshold float
-var Hi float
-
-func brightAt(q vec2) vec3 {
-	inside := step(vec2(0.0), q) - step(SrcSize, q)
-	c := image0Sample(q).rgb * (inside.x * inside.y)
-	l := dot(c, vec3(0.2126, 0.7152, 0.0722))
-	return c * smoothstep(Threshold, Hi, l)
+function brightAt(q) {
+	const inside = step(vec2(0.0), q) - step(SrcSize, q);
+	const c = image0Sample(q).rgb * (inside.x * inside.y);
+	const l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+	return c * smoothstep(Threshold, Hi, l);
 }
 
-func Fragment(dst vec4, pos vec2) vec4 {
-	c := pos * Scale
-	o := Scale * 0.25
-	acc := brightAt(c + vec2(-o.x, -o.y)) +
+function Fragment(pos) {
+	const c = pos * Scale;
+	const o = Scale * 0.25;
+	const acc = brightAt(c + vec2(-o.x, -o.y)) +
 		brightAt(c + vec2(o.x, -o.y)) +
 		brightAt(c + vec2(-o.x, o.y)) +
-		brightAt(c + vec2(o.x, o.y))
-	return vec4(acc*0.25, 1.0)
+		brightAt(c + vec2(o.x, o.y));
+	return vec4(acc * 0.25, 1.0);
 }
 `
 
-const glowBlur1DSrc = `package main
+const glowBlur1DSrc = `const Dir = uniform.vec2();
+const W0 = uniform.float();
+const W1 = uniform.float();
+const W2 = uniform.float();
+const W3 = uniform.float();
+const Off1 = uniform.float();
+const Off2 = uniform.float();
+const Off3 = uniform.float();
 
-var Dir vec2
-var W0 float
-var W1 float
-var W2 float
-var W3 float
-var Off1 float
-var Off2 float
-var Off3 float
-
-func sampleClamped(q vec2, sz vec2) vec3 {
-	inside := step(vec2(0.0), q) - step(sz, q)
-	return image0Sample(q).rgb * (inside.x * inside.y)
+function sampleClamped(q, sz) {
+	const inside = step(vec2(0.0), q) - step(sz, q);
+	return image0Sample(q).rgb * (inside.x * inside.y);
 }
 
-func Fragment(dst vec4, pos vec2) vec4 {
-	sz := image0Size()
-	acc := image0Sample(pos).rgb * W0
-	if W1 > 0.0 {
-		d1 := Dir * Off1
-		acc = acc + (sampleClamped(pos+d1, sz)+sampleClamped(pos-d1, sz))*W1
+function Fragment(pos) {
+	const sz = image0Size();
+	let acc = image0Sample(pos).rgb * W0;
+	if (W1 > 0.0) {
+		const d1 = Dir * Off1;
+		acc = acc + (sampleClamped(pos + d1, sz) + sampleClamped(pos - d1, sz)) * W1;
 	}
-	if W2 > 0.0 {
-		d2 := Dir * Off2
-		acc = acc + (sampleClamped(pos+d2, sz)+sampleClamped(pos-d2, sz))*W2
+	if (W2 > 0.0) {
+		const d2 = Dir * Off2;
+		acc = acc + (sampleClamped(pos + d2, sz) + sampleClamped(pos - d2, sz)) * W2;
 	}
-	if W3 > 0.0 {
-		d3 := Dir * Off3
-		acc = acc + (sampleClamped(pos+d3, sz)+sampleClamped(pos-d3, sz))*W3
+	if (W3 > 0.0) {
+		const d3 = Dir * Off3;
+		acc = acc + (sampleClamped(pos + d3, sz) + sampleClamped(pos - d3, sz)) * W3;
 	}
-	return vec4(acc, 1.0)
+	return vec4(acc, 1.0);
 }
 `
 
-const glowCompositeBaseSrc = `package main
+const glowCompositeBaseSrc = `const AmGlowIntensity = uniform.float();
+const AmGlowUseTint = uniform.float();
+const AmGlowTintColor = uniform.vec3();
+const AmGlowInvScale = uniform.vec2();
+const AmGlowInset = uniform.vec2();
 
-var AmGlowIntensity float
-var AmGlowUseTint float
-var AmGlowTintColor vec3
-var AmGlowInvScale vec2
-var AmGlowInset vec2
-
-func LayerEffect(pos vec2) vec4 {
-	base := layerAt(pos)
-	if AmGlowIntensity <= 0.001 {
-		return base
+function LayerEffect(pos) {
+	const base = layerAt(pos);
+	if (AmGlowIntensity <= 0.001) {
+		return base;
 	}
-	uv := (pos*pixelScale() + AmGlowInset) * AmGlowInvScale
-	g := image0Sample(uv).rgb * AmGlowIntensity
-	if AmGlowUseTint > 0.5 {
-		luma := dot(g, vec3(0.2126, 0.7152, 0.0722))
-		g = AmGlowTintColor * (luma * 1.4)
+	const uv = (pos * pixelScale() + AmGlowInset) * AmGlowInvScale;
+	let g = image0Sample(uv).rgb * AmGlowIntensity;
+	if (AmGlowUseTint > 0.5) {
+		const luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+		g = AmGlowTintColor * (luma * 1.4);
 	}
-	gl := dot(g, vec3(0.2126, 0.7152, 0.0722))
-	return vec4(clamp(base.rgb+g, 0.0, 1.0), max(base.a, clamp(gl, 0.0, 1.0)))
+	const gl = dot(g, vec3(0.2126, 0.7152, 0.0722));
+	return vec4(clamp(base.rgb + g, 0.0, 1.0), max(base.a, clamp(gl, 0.0, 1.0)));
 }
 `
 
-const glowCompositeFusedSuffix = `
+const glowCompositeLightLeakSrc = `const AmGlowIntensity = uniform.float();
+const AmGlowUseTint = uniform.float();
+const AmGlowTintColor = uniform.vec3();
+const AmGlowInvScale = uniform.vec2();
+const AmGlowInset = uniform.vec2();
+const AmLLP1 = uniform.vec2();
+const AmLLP2 = uniform.vec2();
+const AmLLHueRad = uniform.float();
+const AmLLIntensity = uniform.float();
+const AmLLWarpSize = uniform.vec2();
 
-var AmGlowIntensity float
-var AmGlowUseTint float
-var AmGlowTintColor vec3
-var AmGlowInvScale vec2
-var AmGlowInset vec2
-
-func _amGlowComp(pos vec2) vec4 {
-	base := layerAt(pos)
-	if AmGlowIntensity <= 0.001 {
-		return base
+function _amGlowComp(pos) {
+	const base = layerAt(pos);
+	if (AmGlowIntensity <= 0.001) {
+		return base;
 	}
-	uv := (pos*pixelScale() + AmGlowInset) * AmGlowInvScale
-	g := image0Sample(uv).rgb * AmGlowIntensity
-	if AmGlowUseTint > 0.5 {
-		luma := dot(g, vec3(0.2126, 0.7152, 0.0722))
-		g = AmGlowTintColor * (luma * 1.4)
+	const uv = (pos * pixelScale() + AmGlowInset) * AmGlowInvScale;
+	let g = image0Sample(uv).rgb * AmGlowIntensity;
+	if (AmGlowUseTint > 0.5) {
+		const luma = dot(g, vec3(0.2126, 0.7152, 0.0722));
+		g = AmGlowTintColor * (luma * 1.4);
 	}
-	gl := dot(g, vec3(0.2126, 0.7152, 0.0722))
-	return vec4(clamp(base.rgb+g, 0.0, 1.0), max(base.a, clamp(gl, 0.0, 1.0)))
+	const gl = dot(g, vec3(0.2126, 0.7152, 0.0722));
+	return vec4(clamp(base.rgb + g, 0.0, 1.0), max(base.a, clamp(gl, 0.0, 1.0)));
 }
 
-func LayerEffect(pos vec2) vec4 {
-	return _amGlowPostColor(pos, _amGlowComp(pos))
+function LayerEffect(pos) {
+	const c = _amGlowComp(pos);
+	const uv = pos / max(rectSize(), vec2(1.0));
+	const warp = image1Sample(uv * AmLLWarpSize).r * 0.32;
+	const lobe1 = smoothstep(0.75, 0.0, length((uv - AmLLP1) * vec2(1.0, 0.72)) - warp * 0.45);
+	const lobe2 = smoothstep(0.68, 0.0, length((uv - AmLLP2) * vec2(0.85, 1.15)) - warp * 0.40);
+	const flare = clamp(lobe1 * 0.95 + lobe2 * 0.85, 0.0, 1.4);
+	const ph = AmLLHueRad + warp * 1.1;
+	const warmA = vec3(0.55 + 0.45 * cos(ph + 0.1), 0.42 + 0.38 * cos(ph + 1.05), 0.18 + 0.22 * cos(ph + 2.4));
+	const warmB = vec3(0.65 + 0.35 * cos(ph - 0.3), 0.24 + 0.28 * cos(ph + 1.6), 0.34 + 0.32 * cos(ph + 2.9));
+	const leakCol = (warmA * lobe1 + warmB * lobe2) * max(AmLLIntensity, 0.0);
+	let unpre = c.rgb / max(c.a, 0.0001);
+	if (c.a <= 0.0001) {
+		unpre = vec3(0.0);
+	}
+	const invSrc = vec3(1.0) - unpre;
+	const invLeak = vec3(1.0) - clamp(leakCol, 0.0, 1.0);
+	const outRgb = clamp(vec3(1.0) - invSrc * invLeak + leakCol * (flare * 0.18), 0.0, 1.0);
+	const outA = max(c.a, clamp(flare * AmLLIntensity * 0.5, 0.0, 1.0));
+	return vec4(outRgb * outA, outA);
 }
 `
 
 var (
-	getGlowBrightDownShader    = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowBrightDownSrc) })
-	getGlowBlur1DShader        = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowBlur1DSrc) })
-	getGlowCompositeBaseShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowCompositeBaseSrc) })
-	glowFusedCompositeCache    sync.Map // postColorKage -> *shader.Shader
+	getGlowBrightDownShader         = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowBrightDownSrc) })
+	getGlowBlur1DShader             = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowBlur1DSrc) })
+	getGlowCompositeBaseShader      = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowCompositeBaseSrc) })
+	getGlowCompositeLightLeakShader = sync.OnceValue(func() *shader.Shader { return shader.MustCompile(glowCompositeLightLeakSrc) })
 )
-
-func getGlowFusedCompositeShader(postColorKage string) (*shader.Shader, error) {
-	if v, ok := glowFusedCompositeCache.Load(postColorKage); ok {
-		return v.(*shader.Shader), nil
-	}
-	const sig = "func ColorEffect("
-	if !strings.Contains(postColorKage, sig) {
-		return nil, fmt.Errorf("glow composite: trailing stage has no ColorEffect entry")
-	}
-	combined := strings.Replace(postColorKage, sig, "func _amGlowPostColor(", 1) + glowCompositeFusedSuffix
-	sh, err := shader.Compile(combined)
-	if err != nil {
-		return nil, err
-	}
-	actual, _ := glowFusedCompositeCache.LoadOrStore(postColorKage, sh)
-	return actual.(*shader.Shader), nil
-}
 
 // gaussianLinear7 computes 7-tap hardware-bilinear Gaussian weights/offsets
 // (equivalent to 13 discrete texels) normalized to exact unit sum.
@@ -215,15 +211,15 @@ type glowEffect struct {
 	hasLightLeak bool
 	leak         lightLeakParams
 	params       glowParams
-	maxOffset    hk.Point
+	maxOffset    geom.Point
 	fallback     hk.LayerEffect
 	compShader   *shader.Shader
 	compUniforms map[string]any
 }
 
-func (fx *glowEffect) EffectMargin() hk.Point { return fx.maxOffset }
+func (fx *glowEffect) EffectMargin() geom.Point { return fx.maxOffset }
 
-func (fx *glowEffect) PaintEffect(p *hk.Painter, box hk.Rect, content *hk.Bitmap, inset hk.Point) {
+func (fx *glowEffect) PaintEffect(p *hk.Painter, box geom.Rect, content *hk.Bitmap, inset geom.Point) {
 	if content == nil {
 		return
 	}
@@ -295,7 +291,7 @@ func (fx *glowEffect) PaintEffect(p *hk.Painter, box hk.Rect, content *hk.Bitmap
 	w0x, w1x, w2x, w3x, off1x, off2x, off3x := gaussianLinear7(sigFull / scaleX)
 	w0y, w1y, w2y, w3y, off1y, off2y, off3y := gaussianLinear7(sigFull / scaleY)
 
-	dstRect := hk.Rect{W: float32(dw), H: float32(dh)}
+	dstRect := geom.Rect{W: float32(dw), H: float32(dh)}
 
 	// Pass 1: bright-pass 4-tap bilinear downsample into cvA.
 	cvA := fx.vm.acquireOffscreenCanvas(fx.slots[0], dw, dh)
@@ -423,46 +419,31 @@ func buildGlowUIEffect(vm *workerVM, baseVal engine.Value, gp glowParams, traili
 			fallback = fb
 		}
 	} else if hasLeak {
-		sh, err := getGlowFusedCompositeShader(lightLeakFusedColorSrc)
-		if err != nil {
-			return nil, false, err
-		}
-		compSh = sh
+		compSh = getGlowCompositeLightLeakShader()
 		if baseStage, fusible := parseRawEffectStageVal(vm, baseVal); fusible {
 			if fb, has, err := buildFusedUIEffect([]rawEffectStage{baseStage, trailing[0]}); err == nil && has {
 				fallback = fb
 			}
 		}
 	} else {
-		var postKage string
-		if len(trailing) == 1 {
-			postKage = trailing[0].kageSrc
-			compUniforms = trailing[0].uniforms
-		} else {
-			sources := make([]string, len(trailing))
-			for i, st := range trailing {
-				sources[i] = st.kageSrc
-			}
-			fusedKage, uMaps, err := amshader.BuildFusedKage(sources)
-			if err != nil {
-				return nil, false, err
-			}
-			postKage = fusedKage
-			compUniforms = make(map[string]any, len(trailing)*4)
-			for i, st := range trailing {
-				uMap := uMaps[i]
-				for k, v := range st.uniforms {
-					if renamed, exists := uMap[k]; exists {
-						compUniforms[renamed] = v
-					}
-				}
-			}
+		stages := make([]shader.FuseStage, len(trailing))
+		for i, st := range trailing {
+			stages[i] = shader.FuseStage{Key: st.tmplKey, Shader: st.shader}
 		}
-		sh, err := getGlowFusedCompositeShader(postKage)
+		fused, err := shader.FuseWithImageBase("glowComp", getGlowCompositeBaseShader(), stages)
 		if err != nil {
 			return nil, false, err
 		}
-		compSh = sh
+		compSh = fused.Shader
+		compUniforms = make(map[string]any, len(trailing)*4)
+		for i, st := range trailing {
+			uMap := fused.UniformMaps[i+1]
+			for k, v := range st.uniforms {
+				if renamed, exists := uMap[k]; exists {
+					compUniforms[renamed] = v
+				}
+			}
+		}
 		// Build fused fallback for tiny layers/radii.
 		if baseStage, fusible := parseRawEffectStageVal(vm, baseVal); fusible {
 			all := make([]rawEffectStage, 0, 1+len(trailing))

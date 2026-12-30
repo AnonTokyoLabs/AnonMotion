@@ -13,11 +13,12 @@ import (
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/math/lin"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 // ModelPart is one flattened static mesh primitive inside a loaded glTF/GLB model.
 type ModelPart struct {
-	Mesh       *hk.Mesh3D
+	Mesh       *scene3d.Mesh
 	Material   hk.Material3D
 	LocalWorld [16]float32 // column-major
 }
@@ -88,9 +89,9 @@ type gltfSkin struct {
 	Joints              []int  `json:"joints"`
 }
 type gltfAnimation struct {
-	Name     string             `json:"name"`
-	Channels []gltfAnimChannel  `json:"channels"`
-	Samplers []gltfAnimSampler  `json:"samplers"`
+	Name     string            `json:"name"`
+	Channels []gltfAnimChannel `json:"channels"`
+	Samplers []gltfAnimSampler `json:"samplers"`
 }
 type gltfAnimChannel struct {
 	Sampler int            `json:"sampler"`
@@ -277,9 +278,9 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 			return hk.TextureSlot3D{}
 		}
 		slot := hk.TextureSlot3D{
-			Bitmap: bmp,
-			WrapS:  hk.WrapRepeat,
-			WrapT:  hk.WrapRepeat,
+			Image:  bmp,
+			WrapS:  scene3d.WrapRepeat,
+			WrapT:  scene3d.WrapRepeat,
 			Repeat: [2]float32{1, 1},
 			FlipY:  false, // glTF UV (0,0) is top-left, matching D3D11 directly!
 			SRGB:   srgb,
@@ -308,20 +309,20 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 	materials := make([]hk.Material3D, len(doc.Materials))
 	for i, gm := range doc.Materials {
 		mat := hk.Material3D{
-			Kind:            hk.MaterialPBR,
+			Kind:            scene3d.MaterialPBR,
 			Color:           [4]float32{1, 1, 1, 1},
 			Roughness:       1,
 			Metalness:       1,
 			EnvMapIntensity: 1,
 			NormalScale:     [2]float32{1, 1},
 			AOIntensity:     1,
-			Side:            hk.SideFront,
+			Side:            scene3d.SideFront,
 			DepthTest:       true,
 			DepthWrite:      true,
 			ToneMapped:      true,
 		}
 		if gm.DoubleSided {
-			mat.Side = hk.SideDouble
+			mat.Side = scene3d.SideDouble
 		}
 		if gm.PBRMetallicRoughness != nil {
 			pbr := gm.PBRMetallicRoughness
@@ -374,10 +375,10 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 			mat.DepthWrite = false
 		}
 		if _, unlit := gm.Extensions["KHR_materials_unlit"]; unlit {
-			mat.Kind = hk.MaterialBasic
+			mat.Kind = scene3d.MaterialBasic
 		}
 		if cc, ok := gm.Extensions["KHR_materials_clearcoat"].(map[string]any); ok {
-			mat.Kind = hk.MaterialPBR
+			mat.Kind = scene3d.MaterialPBR
 			mat.Clearcoat = asF32(cc["clearcoatFactor"], 0)
 			mat.ClearcoatRoughness = asF32(cc["clearcoatRoughnessFactor"], 0.1)
 		}
@@ -390,9 +391,9 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 	// Build mesh primitives once (keeping skinning & morph target data for rigged playback).
 	builtMeshes := make([][]GLTFPrimitive, len(doc.Meshes))
 	defaultMat := hk.Material3D{
-		Kind: hk.MaterialPBR, Color: [4]float32{1, 1, 1, 1},
+		Kind: scene3d.MaterialPBR, Color: [4]float32{1, 1, 1, 1},
 		Roughness: 0.5, Metalness: 0, EnvMapIntensity: 1, NormalScale: [2]float32{1, 1}, AOIntensity: 1,
-		Side: hk.SideFront, DepthTest: true, DepthWrite: true, ToneMapped: true,
+		Side: scene3d.SideFront, DepthTest: true, DepthWrite: true, ToneMapped: true,
 	}
 	hasAnyRigOrMorph := len(doc.Skins) > 0 || len(doc.Animations) > 0
 	for mi, gm := range doc.Meshes {
@@ -460,7 +461,7 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 			if len(normals) != nVerts {
 				normals = computeSmoothNormals(positions, indices)
 			}
-			verts := make([]hk.Vertex3D, nVerts)
+			verts := make([]scene3d.Vertex, nVerts)
 			for k := range nVerts {
 				verts[k].Pos = positions[k]
 				verts[k].Normal = normals[k]
@@ -473,7 +474,7 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 				mat = materials[*prim.Material]
 			}
 			builtMeshes[mi] = append(builtMeshes[mi], GLTFPrimitive{
-				StaticMesh: hk.NewMesh3D(verts, tangents, indices),
+				StaticMesh: scene3d.NewMesh(verts, tangents, indices),
 				Vertices:   verts,
 				Tangents:   tangents,
 				Indices:    indices,
@@ -514,7 +515,7 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 				gn.RestTrans = [3]float32{float32(nd.Translation[0]), float32(nd.Translation[1]), float32(nd.Translation[2])}
 			}
 			if len(nd.Rotation) >= 4 {
-				gn.RestRot = quatNormf([4]float32{float32(nd.Rotation[0]), float32(nd.Rotation[1]), float32(nd.Rotation[2]), float32(nd.Rotation[3])})
+				gn.RestRot = lin.Quat{float32(nd.Rotation[0]), float32(nd.Rotation[1]), float32(nd.Rotation[2]), float32(nd.Rotation[3])}.Norm()
 			}
 			if len(nd.Scale) >= 3 {
 				gn.RestScale = [3]float32{float32(nd.Scale[0]), float32(nd.Scale[1]), float32(nd.Scale[2])}
@@ -599,7 +600,7 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 		Animations: anims,
 		IsRigged:   hasAnyRigOrMorph,
 	}
-	ident := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	ident := lin.Mat4Identity()
 	var walkNode func(idx int, parent [16]float32)
 	walkNode = func(idx int, parent [16]float32) {
 		if idx < 0 || idx >= len(doc.Nodes) {
@@ -607,8 +608,12 @@ func DecodeGLTF(data []byte, baseDir string) (*Model3D, error) {
 		}
 		model.SceneOrder = append(model.SceneOrder, idx)
 		nd := doc.Nodes[idx]
-		local := nodeLocalMatrix(&nd)
-		world := mulMat4Col(parent, local)
+		gn := &nodes[idx]
+		local := gn.RestMatrix
+		if !gn.HasMatrix {
+			local = lin.ComposeTRS(gn.RestTrans, gn.RestRot, gn.RestScale)
+		}
+		world := lin.Mat4(parent).Mul(local)
 		if nd.Mesh != nil && *nd.Mesh >= 0 && *nd.Mesh < len(builtMeshes) {
 			for _, bp := range builtMeshes[*nd.Mesh] {
 				model.Parts = append(model.Parts, ModelPart{
@@ -662,14 +667,14 @@ func loadGLTFURI(uri, baseDir string) ([]byte, error) {
 	return os.ReadFile(filepath.Join(baseDir, filepath.FromSlash(uri)))
 }
 
-func gltfWrap(mode int) hk.Wrap3D {
+func gltfWrap(mode int) scene3d.Wrap {
 	switch mode {
 	case 33071: // CLAMP_TO_EDGE
-		return hk.WrapClamp
+		return scene3d.WrapClamp
 	case 33648: // MIRRORED_REPEAT
-		return hk.WrapMirror
+		return scene3d.WrapMirror
 	default: // 10497 REPEAT or 0 default
-		return hk.WrapRepeat
+		return scene3d.WrapRepeat
 	}
 }
 
@@ -985,28 +990,3 @@ func computeSmoothNormals(pos [][3]float32, idxs []uint32) [][3]float32 {
 	}
 	return out
 }
-
-func nodeLocalMatrix(nd *gltfNode) [16]float32 {
-	if len(nd.Matrix) == 16 {
-		var m [16]float32
-		for i := range 16 {
-			m[i] = float32(nd.Matrix[i])
-		}
-		return m
-	}
-	var tx, ty, tz float32
-	if len(nd.Translation) >= 3 {
-		tx, ty, tz = float32(nd.Translation[0]), float32(nd.Translation[1]), float32(nd.Translation[2])
-	}
-	qx, qy, qz, qw := float32(0), float32(0), float32(0), float32(1)
-	if len(nd.Rotation) >= 4 {
-		qx, qy, qz, qw = float32(nd.Rotation[0]), float32(nd.Rotation[1]), float32(nd.Rotation[2]), float32(nd.Rotation[3])
-	}
-	sx, sy, sz := float32(1), float32(1), float32(1)
-	if len(nd.Scale) >= 3 {
-		sx, sy, sz = float32(nd.Scale[0]), float32(nd.Scale[1]), float32(nd.Scale[2])
-	}
-	return lin.ComposeTRS(lin.Vec3{tx, ty, tz}, lin.Quat{qx, qy, qz, qw}, lin.Vec3{sx, sy, sz})
-}
-
-func mulMat4Col(a, b [16]float32) [16]float32 { return lin.Mat4(a).Mul(b) }

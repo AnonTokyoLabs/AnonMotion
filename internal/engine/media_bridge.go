@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 
+	"github.com/AnonTokyoLabs/haruhikage/audio"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
@@ -21,8 +22,8 @@ func (vm *workerVM) jsGetAudioData(r *engine.Realm, _ engine.Value, args []engin
 			return moejs.Undefined(), err
 		}
 	}
-	pcm, ok := vm.eng.assets.SoundPCM(id)
-	if !ok || pcm == nil || pcm.Rate <= 0 || pcm.Channels <= 0 {
+	snd, ok := vm.eng.assets.Sound(id)
+	if !ok || snd == nil || snd.SampleRate() <= 0 || snd.Channels() <= 0 {
 		return moejs.Undefined(), fmt.Errorf("getAudioData: unknown sound handle %d", id)
 	}
 	hVal, err := vm.eng.makeSoundHandle(r, id)
@@ -31,10 +32,10 @@ func (vm *workerVM) jsGetAudioData(r *engine.Realm, _ engine.Value, args []engin
 	}
 	return newJSObj(r, map[string]engine.Value{
 		"id":                moejs.Int(id),
-		"sampleRate":        moejs.Int(int64(pcm.Rate)),
-		"channelCount":      moejs.Int(int64(pcm.Channels)),
-		"sampleCount":       moejs.Int(int64(pcm.SampleCount())),
-		"durationInSeconds": moejs.Number(pcm.DurationSeconds()),
+		"sampleRate":        moejs.Int(int64(snd.SampleRate())),
+		"channelCount":      moejs.Int(int64(snd.Channels())),
+		"sampleCount":       moejs.Int(int64(snd.FrameCount())),
+		"durationInSeconds": moejs.Number(snd.DurationSeconds()),
 		"sound":             hVal,
 	}), nil
 }
@@ -75,7 +76,7 @@ func (vm *workerVM) jsGetVideoMetadata(r *engine.Realm, _ engine.Value, args []e
 	}), nil
 }
 
-func (vm *workerVM) resolveVizBase(r *engine.Realm, args []engine.Value, fnName string) (*amaudio.PCM, float64, float64, error) {
+func (vm *workerVM) resolveVizBase(r *engine.Realm, args []engine.Value, fnName string) (*audio.Sound, float64, float64, error) {
 	id := int64(argNum(r, args, 0, 0))
 	frame := argNum(r, args, 1, 0)
 	fps := argNum(r, args, 2, 0)
@@ -85,11 +86,11 @@ func (vm *workerVM) resolveVizBase(r *engine.Realm, args []engine.Value, fnName 
 			fps = 30
 		}
 	}
-	pcm, ok := vm.eng.assets.SoundPCM(id)
+	snd, ok := vm.eng.assets.Sound(id)
 	if !ok {
 		return nil, 0, 0, fmt.Errorf("%s: unknown sound id %d", fnName, id)
 	}
-	return pcm, frame, fps, nil
+	return snd, frame, fps, nil
 }
 
 func floatsToJSArray(r *engine.Realm, vals []float64) engine.Value {

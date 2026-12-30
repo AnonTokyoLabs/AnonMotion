@@ -3,6 +3,8 @@ package audio
 import (
 	"math"
 
+	hkaudio "github.com/AnonTokyoLabs/haruhikage/audio"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/AnonTokyoLabs/haruhikage/math/dsp"
 )
 
@@ -203,8 +205,7 @@ func ComputeDuckDepth(sidechain []float32, sampleRate int, cfg DuckConfig) []flo
 			} else if db >= kneeHi {
 				active = 1.0
 			} else if db > kneeLo {
-				u := (db - kneeLo) / rc.KneeDb
-				active = u * u * (3.0 - 2.0*u)
+				active = curve.Smoothstep((db - kneeLo) / rc.KneeDb)
 			}
 		}
 
@@ -292,43 +293,45 @@ func ApplyDuckingInPlace(target, sidechain []float32, sampleRate int, cfg DuckCo
 
 // DuckPCM returns a new stereo PCM with sidechain ducking/carving applied to target
 // driven by sidechain (automatically resampling/converting channels to target's rate).
-func DuckPCM(target, sidechain *PCM, cfg DuckConfig) *PCM {
-	if target == nil || len(target.Samples) == 0 || target.Rate <= 0 || target.Channels <= 0 {
+func DuckPCM(target, sidechain *hkaudio.Sound, cfg DuckConfig) *hkaudio.Sound {
+	if target == nil || len(target.Samples()) == 0 || target.SampleRate() <= 0 || target.Channels() <= 0 {
 		return target
 	}
-	rate := target.Rate
-	nFrames := target.SampleCount()
+	rate := target.SampleRate()
+	nFrames := target.FrameCount()
 	out := toStereoFloat32(target, nFrames, rate)
-	if sidechain == nil || len(sidechain.Samples) == 0 || sidechain.Rate <= 0 || sidechain.Channels <= 0 {
-		return &PCM{Rate: rate, Channels: 2, Samples: out}
+	if sidechain == nil || len(sidechain.Samples()) == 0 || sidechain.SampleRate() <= 0 || sidechain.Channels() <= 0 {
+		return hkaudio.NewSound(rate, 2, out)
 	}
 	sc := toStereoFloat32(sidechain, nFrames, rate)
 	ApplyDuckingInPlace(out, sc, rate, cfg)
 	for i, x := range out {
 		out[i] = min(max(x, -1), 1)
 	}
-	return &PCM{Rate: rate, Channels: 2, Samples: out}
+	return hkaudio.NewSound(rate, 2, out)
 }
 
-func toStereoFloat32(src *PCM, nFrames, dstRate int) []float32 {
+func toStereoFloat32(src *hkaudio.Sound, nFrames, dstRate int) []float32 {
 	out := make([]float32, nFrames*2)
-	srcFrames := src.SampleCount()
+	srcFrames := src.FrameCount()
 	if srcFrames == 0 {
 		return out
 	}
-	if src.Rate == dstRate {
+	samples := src.Samples()
+	srcCh := src.Channels()
+	if src.SampleRate() == dstRate {
 		limit := min(nFrames, srcFrames)
-		if src.Channels == 1 {
+		if srcCh == 1 {
 			for i := range limit {
-				v := src.Samples[i]
+				v := samples[i]
 				out[2*i], out[2*i+1] = v, v
 			}
 		} else {
-			copy(out[:limit*2], src.Samples[:limit*2])
+			copy(out[:limit*2], samples[:limit*2])
 		}
 		return out
 	}
-	ratio := float64(src.Rate) / float64(dstRate)
+	ratio := float64(src.SampleRate()) / float64(dstRate)
 	for i := range nFrames {
 		pos := float64(i) * ratio
 		idx := int(pos)
@@ -338,12 +341,12 @@ func toStereoFloat32(src *PCM, nFrames, dstRate int) []float32 {
 		frac := float32(pos - float64(idx))
 		idx1 := min(idx+1, srcFrames-1)
 		var l0, r0, l1, r1 float32
-		if src.Channels == 1 {
-			l0, r0 = src.Samples[idx], src.Samples[idx]
-			l1, r1 = src.Samples[idx1], src.Samples[idx1]
+		if srcCh == 1 {
+			l0, r0 = samples[idx], samples[idx]
+			l1, r1 = samples[idx1], samples[idx1]
 		} else {
-			l0, r0 = src.Samples[2*idx], src.Samples[2*idx+1]
-			l1, r1 = src.Samples[2*idx1], src.Samples[2*idx1+1]
+			l0, r0 = samples[2*idx], samples[2*idx+1]
+			l1, r1 = samples[2*idx1], samples[2*idx1+1]
 		}
 		out[2*i] = l0 + (l1-l0)*frac
 		out[2*i+1] = r0 + (r1-r0)*frac

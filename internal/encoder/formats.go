@@ -1,6 +1,7 @@
 package encoder
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -10,7 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 
-	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
+	"github.com/AnonTokyoLabs/haruhikage/audio"
 )
 
 // renderAnimatedImage renders [From, To) into an animated GIF (palettegen + paletteuse)
@@ -74,7 +75,15 @@ func renderAudioOnly(ctx context.Context, src Source, outPath, format string, op
 	switch format {
 	case "wav":
 		setSelected(opts.SelectedEncoder, "pcm_s16le (pure-go wav)")
-		return amaudio.WriteWAV(outPath, src.SampleRate, 2, pcm)
+		f, err := os.Create(outPath)
+		if err != nil {
+			return err
+		}
+		bw := bufio.NewWriterSize(f, 1<<16)
+		werr := audio.WriteWAVInt16(bw, src.SampleRate, 2, pcm)
+		ferr := bw.Flush()
+		cerr := f.Close()
+		return cmp.Or(werr, ferr, cerr)
 	case "mp3":
 		ffmpegBin, err := ResolveFFmpegBin(opts.FFmpeg)
 		if err != nil {

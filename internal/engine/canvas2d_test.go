@@ -7,6 +7,7 @@ import (
 
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
@@ -52,8 +53,7 @@ func TestCanvas2DGPUZeroCPUFallbackAndGolden(t *testing.T) {
 	for _, cmds := range pf.canvases {
 		for _, c := range cmds {
 			switch c.Kind {
-			case amcanvas.CmdFillPath, amcanvas.CmdFillPathGrad, amcanvas.CmdFillPathRadial, amcanvas.CmdFillPathConic,
-				amcanvas.CmdStrokePath, amcanvas.CmdStrokePathGrad, amcanvas.CmdStrokePathConic:
+			case amcanvas.CmdFillPath, amcanvas.CmdStrokePath:
 				t.Fatalf("Canvas2D emitted CPU mask-atlas fallback command kind=%d", c.Kind)
 			case amcanvas.CmdTriBatch:
 				gpuTriBatches++
@@ -247,7 +247,7 @@ func TestRasterizeSpanConcurrencyAndAtlasGrowth(t *testing.T) {
 	comp := hk.Composition{
 		Width: 64, Height: 64, FPS: 30, Frames: 4,
 		Draw: func(p *hk.Painter, _ hk.Frame) {
-			p.Fill(hk.Rect{W: 64, H: 64}, hk.RGB(10, 20, 30), 0)
+			p.Fill(geom.Rect{W: 64, H: 64}, hk.RGB(10, 20, 30), 0)
 		},
 	}
 	for f := range 4 {

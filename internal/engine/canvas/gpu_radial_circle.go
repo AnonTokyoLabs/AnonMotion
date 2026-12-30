@@ -6,10 +6,11 @@ import (
 	"sync"
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
-//go:embed shaders/radial_circle.kage
+//go:embed shaders/radial_circle.ts
 var gpuRadialCircleShaderSrc string
 
 const radialCircleInstanceStride = 14
@@ -22,7 +23,7 @@ var getGPURadialCircleShader = sync.OnceValue(func() *shader.Shader {
 // (e.g. soft bokeh discs, spotlights, glows) into a single analytic SDF
 // instanced draw call without polygon tessellation or stop-table SSBO reads.
 type RadialCircleBatch struct {
-	Quads []hk.Rect
+	Quads []geom.Rect
 	data  []float32
 }
 
@@ -42,12 +43,11 @@ func (b *RadialCircleBatch) Draw(p *hk.Painter) {
 }
 
 func premulSRGB(c hk.Color) [4]float32 {
-	s := c.SRGB()
-	a := float32(s.A) / 255.0
+	a := float32(c.A) / 255.0
 	return [4]float32{
-		(float32(s.R) / 255.0) * a,
-		(float32(s.G) / 255.0) * a,
-		(float32(s.B) / 255.0) * a,
+		(float32(c.R) / 255.0) * a,
+		(float32(c.G) / 255.0) * a,
+		(float32(c.B) / 255.0) * a,
 		a,
 	}
 }
@@ -66,12 +66,12 @@ func extractRadialRamp(stops []hk.GradientStop) (c0, c1 [4]float32, t0, t1 float
 		if stops[0].At > stops[1].At || stops[1].At > stops[2].At {
 			return [4]float32{}, [4]float32{}, 0, 0, false
 		}
-		s0, s1, s2 := stops[0].Color.SRGB(), stops[1].Color.SRGB(), stops[2].Color.SRGB()
-		if s0 == s1 {
-			return premulSRGB(stops[1].Color), premulSRGB(stops[2].Color), stops[1].At, stops[2].At, true
+		c0, c1, c2 := stops[0].Color, stops[1].Color, stops[2].Color
+		if c0.R == c1.R && c0.G == c1.G && c0.B == c1.B && c0.A == c1.A {
+			return premulSRGB(c1), premulSRGB(c2), stops[1].At, stops[2].At, true
 		}
-		if s1 == s2 {
-			return premulSRGB(stops[0].Color), premulSRGB(stops[1].Color), stops[0].At, stops[1].At, true
+		if c1.R == c2.R && c1.G == c2.G && c1.B == c2.B && c1.A == c2.A {
+			return premulSRGB(c0), premulSRGB(c1), stops[0].At, stops[1].At, true
 		}
 	}
 	return [4]float32{}, [4]float32{}, 0, 0, false
@@ -80,7 +80,7 @@ func extractRadialRamp(stops []hk.GradientStop) (c0, c1 [4]float32, t0, t1 float
 // TryEmitGPURadialCircle emits an analytic single-quad SDF radial-gradient circle
 // into a merged CmdRadialCircleBatch when rect+rad is a circle and g is a
 // concentric 2-stop or plateau 3-stop radial gradient.
-func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect hk.Rect, rad float32, g GradSpec) bool {
+func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect geom.Rect, rad float32, g GradSpec) bool {
 	if g.Mode != GradRadial || rect.W <= 0 || rect.H <= 0 || g.R1 <= 0 || g.R0 < 0 || g.R0 >= g.R1 {
 		return false
 	}
@@ -127,13 +127,14 @@ func TryEmitGPURadialCircle(cmds *[]DrawCmd, rect hk.Rect, rad float32, g GradSp
 	}
 
 	var dst *RadialCircleBatch
-	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdRadialCircleBatch && (*cmds)[n-1].RadialCircles != nil {
-		dst = (*cmds)[n-1].RadialCircles
-	} else {
-		dst = &RadialCircleBatch{}
-		*cmds = append(*cmds, DrawCmd{Kind: CmdRadialCircleBatch, RadialCircles: dst})
+	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdRadialCircleBatch {
+		dst = (*cmds)[n-1].RadialCircleBatch()
 	}
-	dst.Quads = append(dst.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	if dst == nil {
+		dst = &RadialCircleBatch{}
+		*cmds = append(*cmds, MakeRadialCircleBatch(dst))
+	}
+	dst.Quads = append(dst.Quads, geom.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	dst.data = append(dst.data,
 		c0[0], c0[1], c0[2], c0[3],
 		c1[0], c1[1], c1[2], c1[3],

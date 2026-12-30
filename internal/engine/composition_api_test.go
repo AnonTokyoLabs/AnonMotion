@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine"
-	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
 	render "github.com/AnonTokyoLabs/haruhikage"
+	hkaudio "github.com/AnonTokyoLabs/haruhikage/audio"
 )
 
 type pixelWant struct {
@@ -150,8 +150,16 @@ func TestStringSrcStaticFilesAndPrefetch(t *testing.T) {
 		for i := range wav {
 			wav[i] = int16(0.4 * 32767 * math.Sin(2*math.Pi*440*float64(i)/44100))
 		}
-		if err := amaudio.WriteWAV(filepath.Join(dir, "tone.wav"), 44100, 1, wav); err != nil {
-			t.Fatalf("WriteWAV: %v", err)
+		f, err := os.Create(filepath.Join(dir, "tone.wav"))
+		if err != nil {
+			t.Fatalf("create wav: %v", err)
+		}
+		err = hkaudio.WriteWAVInt16(f, 44100, 1, wav)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			t.Fatalf("WriteWAVInt16: %v", err)
 		}
 		eng := loadComp(t, entry, engine.Options{
 			Props: map[string]any{"imgPath": "green.png", "wavPath": "tone.wav"},

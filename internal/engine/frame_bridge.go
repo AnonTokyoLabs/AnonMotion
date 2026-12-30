@@ -305,7 +305,7 @@ func (vm *workerVM) jsUseVideoConfig(r *engine.Realm, _ engine.Value, _ []engine
 	return engine.ObjectValue(obj), nil
 }
 
-func parseInterpEase(r *engine.Realm, o *engine.Object) hk.Easing {
+func parseInterpEase(r *engine.Realm, o *engine.Object) curve.Easing {
 	if ev, ok := propVal(r, o, keyEasing); ok {
 		e, _ := parseEasingVal(r, ev)
 		return e
@@ -334,7 +334,7 @@ func (vm *workerVM) jsInterpolate(r *engine.Realm, _ engine.Value, args []engine
 		return moejs.Undefined(), errors.New("interpolate requires inputRange and outputRange of equal length >= 2")
 	}
 
-	var opt hk.Interpolation
+	var opt curve.Interpolation
 	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
 		oObj := oVal.AsObject()
 		opt.Easing = parseInterpEase(r, oObj)
@@ -349,7 +349,7 @@ func (vm *workerVM) jsInterpolate(r *engine.Realm, _ engine.Value, args []engine
 			opt.Right = parseExtrapolate(s)
 		}
 	}
-	return moejs.Number(hk.Interpolate(x, inRange, outRange, opt)), nil
+	return moejs.Number(curve.Interpolate(x, inRange, outRange, opt)), nil
 }
 
 func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
@@ -377,7 +377,7 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 		colors[i] = c
 	}
 
-	var ease hk.Easing
+	var ease curve.Easing
 	useOklab := false
 	if oVal := moejs.Arg(args, 3); oVal.IsObject() {
 		oObj := oVal.AsObject()
@@ -386,16 +386,10 @@ func (vm *workerVM) jsInterpolateColor(r *engine.Realm, _ engine.Value, args []e
 	}
 
 	var out hk.Color
-	if !useOklab {
-		out = hk.InterpolateColor(x, inRange, colors, hk.Interpolation{Easing: ease})
+	if useOklab {
+		out = hk.InterpolateColorOklab(x, inRange, colors, curve.Interpolation{Easing: ease})
 	} else {
-		idx := make([]float64, len(inRange))
-		for i := range idx {
-			idx[i] = float64(i)
-		}
-		p := hk.Interpolate(x, inRange, idx, hk.Interpolation{Easing: ease})
-		i := max(0, min(int(p), len(colors)-2))
-		out = colors[i].MixOklab(colors[i+1], float32(p-float64(i)))
+		out = hk.InterpolateColor(x, inRange, colors, curve.Interpolation{Easing: ease})
 	}
 	return moejs.String(formatColor(out)), nil
 }
@@ -411,7 +405,7 @@ func (vm *workerVM) jsSpring(r *engine.Realm, _ engine.Value, args []engine.Valu
 			fps = f.FPS
 		}
 	}
-	sp, from, to := hk.Snappy, 0.0, 1.0
+	sp, from, to := curve.Snappy, 0.0, 1.0
 	if oVal := moejs.Arg(args, 0); oVal.IsObject() {
 		o := oVal.AsObject()
 		if v, ok := propFloat(r, o, keyFrame); ok {
@@ -446,7 +440,7 @@ func (vm *workerVM) jsSpringIn(r *engine.Realm, _ engine.Value, args []engine.Va
 	if err != nil {
 		return moejs.Undefined(), err
 	}
-	sp := hk.Snappy
+	sp := curve.Snappy
 	if oVal := moejs.Arg(args, 1); oVal.IsObject() {
 		sp = parseSpringObj(r, oVal.AsObject(), sp)
 	} else if oVal.IsString() {
@@ -700,14 +694,14 @@ func extractAssetID(r *engine.Realm, v engine.Value, wantKind string) (int64, bo
 	return id, ok && kind == wantKind
 }
 
-func parseExtrapolate(s string) hk.Extrapolate {
+func parseExtrapolate(s string) curve.Extrapolate {
 	switch s {
 	case "extend":
-		return hk.Extend
+		return curve.Extend
 	case "identity":
-		return hk.IdentityExtrapolate
+		return curve.IdentityExtrapolate
 	default:
-		return hk.Clamp
+		return curve.Clamp
 	}
 }
 

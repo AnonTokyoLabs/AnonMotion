@@ -8,12 +8,28 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 
-	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
+	"github.com/AnonTokyoLabs/haruhikage/audio"
 )
+
+func writeTestWAV(t *testing.T, path string, rate, channels int, pcm []int16) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatalf("create wav: %v", err)
+	}
+	err = audio.WriteWAVInt16(f, rate, channels, pcm)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatalf("WriteWAVInt16: %v", err)
+	}
+}
 
 func TestRemoteAssetHTTPCache(t *testing.T) {
 	var hits atomic.Int32
@@ -70,9 +86,7 @@ func TestLazyWAVLoadAndExactPCM(t *testing.T) {
 		wantInt16[i*2] = v
 		wantInt16[i*2+1] = -v
 	}
-	if err := amaudio.WriteWAV(wavPath, 48000, 2, wantInt16); err != nil {
-		t.Fatalf("WriteWAV: %v", err)
-	}
+	writeTestWAV(t, wavPath, 48000, 2, wantInt16)
 
 	reg := newAssetRegistry(dir)
 	id, err := reg.LoadSound("tone.wav")
@@ -91,29 +105,27 @@ func TestLazyWAVLoadAndExactPCM(t *testing.T) {
 		t.Fatalf("unexpected SoundMeta: %+v", meta)
 	}
 
-	// Verify WAV was not eagerly decoded before Sound()/SoundPCM() access.
+	// Verify WAV was not eagerly decoded before Sound() access.
 	reg.mu.RLock()
 	lazy := reg.lazySounds[id]
-	eagerPCM := lazy != nil && lazy.pcm != nil
+	eagerSnd := lazy != nil && lazy.sound != nil
 	reg.mu.RUnlock()
-	if lazy == nil || eagerPCM {
-		t.Fatalf("expected lazy sound entry to stay undecoded until PCM access")
+	if lazy == nil || eagerSnd {
+		t.Fatalf("expected lazy sound entry to stay undecoded until Sound access")
 	}
 
-	pcm, ok := reg.SoundPCM(id)
-	if !ok || pcm == nil {
-		t.Fatalf("SoundPCM(%d) failed", id)
+	snd, ok := reg.Sound(id)
+	if !ok || snd == nil {
+		t.Fatalf("Sound(%d) failed", id)
 	}
-	if pcm.Rate != 48000 || pcm.Channels != 2 || len(pcm.Samples) != len(wantInt16) {
-		t.Fatalf("unexpected PCM: rate=%d ch=%d len=%d", pcm.Rate, pcm.Channels, len(pcm.Samples))
+	samples := snd.Samples()
+	if snd.SampleRate() != 48000 || snd.Channels() != 2 || len(samples) != len(wantInt16) {
+		t.Fatalf("unexpected Sound: rate=%d ch=%d len=%d", snd.SampleRate(), snd.Channels(), len(samples))
 	}
 	for i, w := range wantInt16 {
 		wantF := float32(w) / 32768.0
-		if diff := math.Abs(float64(pcm.Samples[i] - wantF)); diff > 1e-6 {
-			t.Fatalf("sample[%d] = %v, want %v", i, pcm.Samples[i], wantF)
+		if diff := math.Abs(float64(samples[i] - wantF)); diff > 1e-6 {
+			t.Fatalf("sample[%d] = %v, want %v", i, samples[i], wantF)
 		}
-	}
-	if snd, ok := reg.Sound(id); !ok || snd == nil {
-		t.Fatalf("Sound(%d) failed after lazy decode", id)
 	}
 }

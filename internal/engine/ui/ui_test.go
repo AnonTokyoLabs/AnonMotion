@@ -197,7 +197,7 @@ func TestPrimitivesAndAnimStoreRender(t *testing.T) {
 	}
 	// Verify non-uniform output (primitives & morphed text painted onto background)
 	nonBG := 0
-	bg := theme.Background.SRGB()
+	bg := theme.Background
 	for y := range 240 {
 		for x := range 480 {
 			c := frame3.RGBAAt(x, y)

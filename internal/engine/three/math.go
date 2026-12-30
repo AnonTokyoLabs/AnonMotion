@@ -1,25 +1,21 @@
 package three
 
 import (
-	hk "github.com/AnonTokyoLabs/haruhikage"
-	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/AnonTokyoLabs/haruhikage/math/lin"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
-// MulMat4Col computes column-major 4x4 matrix product a * b.
-func MulMat4Col(a, b [16]float32) [16]float32 { return lin.Mat4(a).Mul(b) }
-
-// PackInstances builds []hk.Instance3D directly from zero-copy Float32Array
+// PackInstances builds []scene3d.Instance directly from zero-copy Float32Array
 // backing slices, performing optional parentWorld * instMatrix multiplication
 // in compiled Go instead of interpreted JS loops.
-func PackInstances(parentWorld, matrices, colors, emissives []float32, count int) []hk.Instance3D {
+func PackInstances(parentWorld, matrices, colors, emissives []float32, count int) []scene3d.Instance {
 	return PackInstancesInto(nil, parentWorld, matrices, colors, emissives, count)
 }
 
 // PackInstancesInto appends count instances into dst (reusing its backing array
 // when capacity allows) and returns the newly appended sub-slice plus the grown
 // arena slice, eliminating per-draw heap slice allocations in decodeScene3DObject.
-func PackInstancesInto(arena []hk.Instance3D, parentWorld, matrices, colors, emissives []float32, count int) []hk.Instance3D {
+func PackInstancesInto(arena []scene3d.Instance, parentWorld, matrices, colors, emissives []float32, count int) []scene3d.Instance {
 	if count <= 0 {
 		return nil
 	}
@@ -32,7 +28,7 @@ func PackInstancesInto(arena []hk.Instance3D, parentWorld, matrices, colors, emi
 	}
 	start := len(arena)
 	if cap(arena)-start < count {
-		out := make([]hk.Instance3D, count)
+		out := make([]scene3d.Instance, count)
 		packInstancesLoop(out, parentWorld, matrices, colors, emissives, count)
 		return out
 	}
@@ -41,9 +37,9 @@ func PackInstancesInto(arena []hk.Instance3D, parentWorld, matrices, colors, emi
 	return out
 }
 
-func packInstancesLoop(out []hk.Instance3D, parentWorld, matrices, colors, emissives []float32, count int) {
-	hasParent := len(parentWorld) >= 16 && !isIdentityMat4(parentWorld)
-	var pw [16]float32
+func packInstancesLoop(out []scene3d.Instance, parentWorld, matrices, colors, emissives []float32, count int) {
+	hasParent := len(parentWorld) >= 16 && !lin.IsIdentityMat4Slice(parentWorld)
+	var pw lin.Mat4
 	if hasParent {
 		copy(pw[:], parentWorld[:16])
 	}
@@ -57,7 +53,7 @@ func packInstancesLoop(out []hk.Instance3D, parentWorld, matrices, colors, emiss
 		var m [16]float32
 		copy(m[:], matrices[mo:mo+16])
 		if hasParent {
-			m = MulMat4Col(pw, m)
+			m = pw.Mul(m)
 		}
 		out[i].World = m
 		if hasCol && i < colN {
@@ -72,8 +68,6 @@ func packInstancesLoop(out []hk.Instance3D, parentWorld, matrices, colors, emiss
 		}
 	}
 }
-
-func isIdentityMat4(m []float32) bool { return lin.IsIdentityMat4Slice(m) }
 
 // ComposeMatrices writes count column-major 4x4 TRS matrices into out (len >= count*16)
 // from flat Float32Arrays: positions (xyz*N), optional rotations (XYZ Euler rad*N),
@@ -110,11 +104,4 @@ func ComposeMatrices(positions, rotations, scales []float32, count int, out []fl
 		)
 		copy(out[o:o+16], m[:])
 	}
-}
-
-// EvalCatmullRom3D evaluates an arc-length-parameterized position, normalized
-// tangent, and total length on a Catmull-Rom spline in compiled Go with a
-// cached 200-step arc-length LUT.
-func EvalCatmullRom3D(pts []float32, closed bool, tension, u float32) (pos, tangent [3]float32, totalLen float32) {
-	return curve.EvalCatmullRom3D(pts, closed, tension, u)
 }

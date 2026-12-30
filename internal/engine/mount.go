@@ -10,6 +10,7 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 )
@@ -223,34 +224,6 @@ func applyOverlayFillStyle(el *ui.Element) {
 	el.Style.Left = ui.Px(0)
 }
 
-func outerFillsAxes(r *engine.Realm, propsObj *engine.Object, overlayFill bool) (fillW, fillH bool) {
-	if overlayFill {
-		return true, true
-	}
-	if propsObj == nil {
-		return false, false
-	}
-	hasFill := propBoolOr(r, propsObj, "fill", false)
-	fillW = hasFill || propBoolOr(r, propsObj, "fillWidth", false) ||
-		hasEffectivePropKey(r, propsObj, keyWidth) || hasEffectivePropKey(r, propsObj, keyW) ||
-		hasEffectivePropKey(r, propsObj, keySize) || hasEffectivePropKey(r, propsObj, keyWidthPercent) ||
-		(hasEffectivePropKey(r, propsObj, keyLeft) && hasEffectivePropKey(r, propsObj, keyRight))
-	fillH = hasFill || propBoolOr(r, propsObj, "fillHeight", false) ||
-		hasEffectivePropKey(r, propsObj, keyHeight) || hasEffectivePropKey(r, propsObj, keyH) ||
-		hasEffectivePropKey(r, propsObj, keySize) || hasEffectivePropKey(r, propsObj, keyHeightPercent) ||
-		(hasEffectivePropKey(r, propsObj, keyTop) && hasEffectivePropKey(r, propsObj, keyBottom))
-	return fillW, fillH
-}
-
-func applyInnerFill(el *ui.Element, fillW, fillH bool) {
-	if fillW {
-		el.Style.Width = ui.Fill()
-	}
-	if fillH {
-		el.Style.Height = ui.Fill()
-	}
-}
-
 func propDuration(r *engine.Realm, o *engine.Object) int {
 	if o == nil {
 		return 0
@@ -381,17 +354,6 @@ func (vm *workerVM) mountPrecompTag(r *engine.Realm, tag string, propsObj *engin
 	}
 }
 
-func (vm *workerVM) currentTextStyle() inheritedTextStyle {
-	st, _ := vm.textStyles.Peek()
-	return st
-}
-
-func (vm *workerVM) withTextStyle(style inheritedTextStyle, fn func()) {
-	vm.textStyles.Push(style)
-	defer vm.textStyles.Pop()
-	fn()
-}
-
 func (vm *workerVM) mountTextNode(parent *ui.Element, text string) {
 	if text == "" || parent == nil {
 		return
@@ -399,7 +361,6 @@ func (vm *workerVM) mountTextNode(parent *ui.Element, text string) {
 	el := ui.Text(text)
 	vm.assignAnimKey(parent, el, "Text", moejs.Undefined())
 	parent.Add(el)
-	vm.currentTextStyle().apply(el)
 	vm.assignSiblingZ(el, 0, false, false)
 }
 
@@ -408,42 +369,76 @@ var htmlContainerTags = adt.NewSet(
 	"header", "footer", "nav", "aside",
 )
 
-func htmlTextTagStyle(tag string) (inheritedTextStyle, bool) {
-	switch tag {
-	case "span", "p", "label", "code", "pre":
-		return inheritedTextStyle{}, true
-	case "h1":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 32, hasBold: true, bold: true}, true
-	case "h2":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 24, hasBold: true, bold: true}, true
-	case "h3":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 18.72, hasBold: true, bold: true}, true
-	case "h4":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 16, hasBold: true, bold: true}, true
-	case "h5":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 13.28, hasBold: true, bold: true}, true
-	case "h6":
-		return inheritedTextStyle{hasFontSize: true, fontSize: 10.72, hasBold: true, bold: true}, true
-	case "strong", "b":
-		return inheritedTextStyle{hasBold: true, bold: true}, true
-	case "em", "i":
-		return inheritedTextStyle{hasItalic: true, italic: true}, true
-	default:
-		return inheritedTextStyle{}, false
+var rootLayerHoistBlockedProps = adt.NewSet(
+	"top", "right", "bottom", "left",
+	"width", "w", "height", "h", "size",
+	"widthPercent", "heightPercent",
+	"minWidth", "maxWidth", "minHeight", "maxHeight",
+	"margin", "m", "marginTop", "marginRight", "marginBottom", "marginLeft",
+	"opacity", "blur",
+	"transform", "translate", "translateX", "translateY", "translatePercent", "translateZ",
+	"scale", "rotate", "rotateX", "rotateY", "skew",
+	"transformOrigin", "perspective", "backfaceHidden",
+	"transition", "pose",
+	"zIndex", "effect", "glass", "backdropBlur",
+	"motion", "clipPath", "mask", "overflow", "contentTransition",
+)
+
+func hasBlockedProp(obj *engine.Object, blocked adt.Set[string]) bool {
+	if obj == nil {
+		return false
 	}
+	for _, k := range obj.OwnEnumerableStringKeys() {
+		if blocked.Has(k.GoString()) {
+			return true
+		}
+	}
+	return false
 }
 
-func overlayTagDefaults(base, def inheritedTextStyle) inheritedTextStyle {
-	if def.hasFontSize {
-		base.hasFontSize, base.fontSize = true, def.fontSize
+// canHoistRootLayerEffects reports whether a root <Layer effects={[...]}> has
+// no geometry, transform, opacity, or special compositor props, so its effects
+// can clamp EffectMargin to zero at the full viewport bounds.
+func canHoistRootLayerEffects(r *engine.Realm, propsObj *engine.Object) bool {
+	if propsObj == nil {
+		return true
 	}
-	if def.hasBold {
-		base.hasBold, base.bold = true, def.bold
+	if hasBlockedProp(propsObj, rootLayerHoistBlockedProps) {
+		return false
 	}
-	if def.hasItalic {
-		base.hasItalic, base.italic = true, def.italic
+	if styleObj := propStyleObj(r, propsObj); styleObj != nil && hasBlockedProp(styleObj, rootLayerHoistBlockedProps) {
+		return false
 	}
-	return base
+	return true
+}
+
+func isHTMLTextTag(tag string) bool {
+	switch tag {
+	case "span", "p", "label", "code", "pre", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i":
+		return true
+	}
+	return false
+}
+
+func applyHTMLTextTagDefaults(st *ui.Style, tag string) {
+	switch tag {
+	case "h1":
+		st.FontSize, st.FontWeight = 32, 700
+	case "h2":
+		st.FontSize, st.FontWeight = 24, 700
+	case "h3":
+		st.FontSize, st.FontWeight = 18.72, 700
+	case "h4":
+		st.FontSize, st.FontWeight = 16, 700
+	case "h5":
+		st.FontSize, st.FontWeight = 13.28, 700
+	case "h6":
+		st.FontSize, st.FontWeight = 10.72, 700
+	case "strong", "b":
+		st.FontWeight = 700
+	case "em", "i":
+		st.Italic, st.ItalicSet = true, true
+	}
 }
 
 func isTextOnlyValue(r *engine.Realm, v engine.Value) bool {
@@ -648,33 +643,29 @@ func (vm *workerVM) mountValue(parent *ui.Element, v engine.Value) error {
 		return err
 	}
 
-	mountInner := func(dst *ui.Element, singleEffect hk.LayerEffect, wrapped, fillW, fillH bool) error {
-		var el *ui.Element
-		isContainer := false
-		childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
+	var el *ui.Element
+	isContainer := false
 
-		switch tag {
-		case "Text":
-			txt, err := collectText(r, childrenVal)
-			if err != nil {
-				return err
-			}
-			el = ui.Text(txt)
-			vm.currentTextStyle().apply(el)
-		default:
-			if tagDefStyle, isHTMLText := htmlTextTagStyle(tag); isHTMLText {
-				if isTextOnlyValue(r, childrenVal) {
-					txt, err := collectText(r, childrenVal)
-					if err != nil {
-						return err
-					}
-					el = ui.Text(txt)
-					overlayTagDefaults(vm.currentTextStyle(), tagDefStyle).apply(el)
-				} else {
-					el, isContainer = ui.Row(), true
-					childTextStyle = mergeInheritedTextStyle(overlayTagDefaults(vm.currentTextStyle(), tagDefStyle), r, propsObj)
+	switch tag {
+	case "Text":
+		txt, err := collectText(r, childrenVal)
+		if err != nil {
+			return err
+		}
+		el = ui.Text(txt)
+	default:
+		if isHTMLTextTag(tag) {
+			if isTextOnlyValue(r, childrenVal) {
+				txt, err := collectText(r, childrenVal)
+				if err != nil {
+					return err
 				}
-			} else if htmlContainerTags.Has(tag) {
+				el = ui.Text(txt)
+			} else {
+				el, isContainer = ui.Row(), true
+			}
+			applyHTMLTextTagDefaults(&el.Style, tag)
+		} else if htmlContainerTags.Has(tag) {
 				el, isContainer = ui.Box(), true
 				if disp, ok := effectivePropString(r, propsObj, keyDisplay); ok {
 					d := strings.ToLower(strings.TrimSpace(disp))
@@ -765,7 +756,7 @@ func (vm *workerVM) mountValue(parent *ui.Element, v engine.Value) error {
 						return err
 					}
 				case "Canvas":
-					if el, err = vm.buildCanvasElement(r, propsObj, wrapped); err != nil {
+					if el, err = vm.buildCanvasElement(r, propsObj, len(effectsChain) > 0); err != nil {
 						return err
 					}
 					isContainer = true
@@ -784,17 +775,15 @@ func (vm *workerVM) mountValue(parent *ui.Element, v engine.Value) error {
 						return err
 					}
 					if el.Key == "" {
-						vm.assignAnimKey(dst, el, tag, keyVal)
+						vm.assignAnimKey(parent, el, tag, keyVal)
 					}
-					dst.Add(el)
+					parent.Add(el)
 					if len(rtSlots) > 0 && !childrenVal.IsNullish() {
 						prevRT := vm.renderTexSlots
 						vm.renderTexSlots = rtSlots
 						var childErr error
-						vm.withTextStyle(childTextStyle, func() {
-							vm.withChildStack(false, func() {
-								childErr = vm.mountValue(el, childrenVal)
-							})
+						vm.withChildStack(false, func() {
+							childErr = vm.mountValue(el, childrenVal)
 						})
 						vm.renderTexSlots = prevRT
 						if childErr != nil {
@@ -813,76 +802,32 @@ func (vm *workerVM) mountValue(parent *ui.Element, v engine.Value) error {
 			}
 		}
 
-		if el.Key == "" {
-			vm.assignAnimKey(dst, el, tag, keyVal)
-		}
-		dst.Add(el)
-
-	postAttach:
-		var skip adt.Set[string]
-		if wrapped {
-			skip = wrappedOuterProps // the outer effect wrapper owns layout, transforms, and opacity
-			applyInnerFill(el, fillW, fillH)
-		} else {
-			if overlayFill {
-				applyOverlayFillStyle(el)
-				skip = skipFillProp
-			}
-			vm.assignSiblingZ(el, userZ, hasUserZ, isAbs)
-		}
-		if err := applyPropsSkipping(vm, el, propsObj, skip); err != nil {
-			return err
-		}
-		if singleEffect != nil {
-			el.Style.Effect = singleEffect
-		}
-		if isContainer && !childrenVal.IsNullish() {
-			var childErr error
-			vm.withTextStyle(childTextStyle, func() {
-				vm.withChildStack(false, func() {
-					childErr = vm.mountValue(el, childrenVal)
-				})
-			})
-			return childErr
-		}
-		return nil
+	if el.Key == "" {
+		vm.assignAnimKey(parent, el, tag, keyVal)
 	}
+	parent.Add(el)
 
-	if len(effectsChain) == 0 {
-		return mountInner(parent, nil, false, false, false)
+postAttach:
+	var skip adt.Set[string]
+	if overlayFill {
+		applyOverlayFillStyle(el)
+		skip = skipFillProp
 	}
-	if handled, err := vm.tryMountPooledLeafEffects(parent, r, tag, propsObj, propsVal, childrenVal, effectsChain, overlayFill, isAbs, userZ, hasUserZ); handled || err != nil {
+	vm.assignSiblingZ(el, userZ, hasUserZ, isAbs)
+	if err := applyPropsSkipping(vm, el, propsObj, skip); err != nil {
 		return err
 	}
-	if len(effectsChain) == 1 {
-		return mountInner(parent, effectsChain[0], false, false, false)
+	if len(effectsChain) > 0 {
+		el.Style.Effects = effectsChain
 	}
-	fillW, fillH := outerFillsAxes(r, propsObj, overlayFill)
-	var wrapChain func(dst *ui.Element, idx int) error
-	wrapChain = func(dst *ui.Element, idx int) error {
-		if idx == 0 {
-			return mountInner(dst, effectsChain[0], true, fillW, fillH)
-		}
-		box := ui.Box()
-		box.Style.Effect = effectsChain[idx]
-		vm.assignAnimKey(dst, box, "EffectWrap", keyVal)
-		dst.Add(box)
-		if idx == len(effectsChain)-1 {
-			var outerSkip adt.Set[string]
-			if overlayFill {
-				applyOverlayFillStyle(box)
-				outerSkip = skipFillProp
-			}
-			if err := applyOuterProps(r, box, propsObj, wrappedOuterProps, outerSkip); err != nil {
-				return err
-			}
-			vm.assignSiblingZ(box, userZ, hasUserZ, isAbs)
-		} else {
-			applyInnerFill(box, fillW, fillH)
-		}
-		return wrapChain(box, idx-1)
+	if isContainer && !childrenVal.IsNullish() {
+		var childErr error
+		vm.withChildStack(false, func() {
+			childErr = vm.mountValue(el, childrenVal)
+		})
+		return childErr
 	}
-	return wrapChain(parent, len(effectsChain)-1)
+	return nil
 }
 
 func (vm *workerVM) mountContextProvider(parent *ui.Element, r *engine.Realm, propsObj *engine.Object, childrenVal engine.Value) error {
@@ -1101,7 +1046,6 @@ func (vm *workerVM) mountLayer(parent *ui.Element, r *engine.Realm, propsObj *en
 		parentFull = st.fullViewport
 	}
 	isFullViewport := parentFull && canHoistRootLayerEffects(r, propsObj)
-	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
 	if isFullViewport && len(effectsChain) > 0 {
 		for k, fx := range effectsChain {
 			if fx != nil {
@@ -1111,51 +1055,21 @@ func (vm *workerVM) mountLayer(parent *ui.Element, r *engine.Realm, propsObj *en
 			}
 		}
 	}
-	var mountLayered func(dst *ui.Element, idx int) error
-	mountLayered = func(dst *ui.Element, idx int) error {
-		el := ui.Layer()
-		vm.assignAnimKey(dst, el, "Layer", keyVal)
-		dst.Add(el)
-		if len(effectsChain) <= 1 {
-			vm.assignSiblingZ(el, userZ, hasUserZ, true)
-			if err := applyProps(vm, el, propsObj); err != nil {
-				return err
-			}
-			if len(effectsChain) == 1 {
-				el.Style.Effect = effectsChain[0]
-			}
-			var childErr error
-			vm.withTextStyle(childTextStyle, func() {
-				vm.withViewportStack(isStage, isFullViewport, func() {
-					childErr = vm.mountValue(el, childrenVal)
-				})
-			})
-			return childErr
-		}
-		if idx == len(effectsChain)-1 {
-			if err := applyOuterProps(r, el, propsObj, wrappedOuterLayerProps, nil); err != nil {
-				return err
-			}
-			vm.assignSiblingZ(el, userZ, hasUserZ, true)
-			el.Style.Effect = effectsChain[idx]
-		} else if idx > 0 {
-			el.Style.Effect = effectsChain[idx]
-		} else {
-			if err := applyPropsSkipping(vm, el, propsObj, wrappedOuterLayerProps); err != nil {
-				return err
-			}
-			el.Style.Effect = effectsChain[0]
-			var childErr error
-			vm.withTextStyle(childTextStyle, func() {
-				vm.withViewportStack(isStage, isFullViewport, func() {
-					childErr = vm.mountValue(el, childrenVal)
-				})
-			})
-			return childErr
-		}
-		return mountLayered(el, idx-1)
+	el := ui.Layer()
+	vm.assignAnimKey(parent, el, "Layer", keyVal)
+	parent.Add(el)
+	vm.assignSiblingZ(el, userZ, hasUserZ, true)
+	if err := applyProps(vm, el, propsObj); err != nil {
+		return err
 	}
-	return mountLayered(parent, max(0, len(effectsChain)-1))
+	if len(effectsChain) > 0 {
+		el.Style.Effects = effectsChain
+	}
+	var childErr error
+	vm.withViewportStack(isStage, isFullViewport, func() {
+		childErr = vm.mountValue(el, childrenVal)
+	})
+	return childErr
 }
 
 // mountCamera renders a virtual viewport transform (x, y, zoom, rotation) over
@@ -1200,12 +1114,9 @@ func (vm *workerVM) mountCamera(parent *ui.Element, r *engine.Realm, propsObj *e
 		return err
 	}
 	isStage := !hasExplicitFlexLayoutProps(r, propsObj)
-	childTextStyle := mergeInheritedTextStyle(vm.currentTextStyle(), r, propsObj)
 	var childErr error
-	vm.withTextStyle(childTextStyle, func() {
-		vm.withChildStack(isStage, func() {
-			childErr = vm.mountValue(el, childrenVal)
-		})
+	vm.withChildStack(isStage, func() {
+		childErr = vm.mountValue(el, childrenVal)
 	})
 	return childErr
 }
@@ -1255,7 +1166,7 @@ func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (
 		pathScale = float32(ps)
 	}
 
-	el.Draw = func(p *hk.Painter, rect hk.Rect) {
+	el.Draw = func(p *hk.Painter, rect geom.Rect) {
 		drawFn := func() {
 			if hasFill {
 				p.FillPath(pathToDraw, fillCol)
@@ -1265,7 +1176,7 @@ func (vm *workerVM) buildPathElement(r *engine.Realm, propsObj *engine.Object) (
 			}
 		}
 		if pathScale != 1 || rect.X != 0 || rect.Y != 0 {
-			p.Transform(hk.Translation(rect.X, rect.Y).Then(hk.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
+			p.Transform(geom.Translation(rect.X, rect.Y).Then(geom.Scaling(pathScale, pathScale)).Around(0, 0), drawFn)
 		} else {
 			drawFn()
 		}

@@ -8,13 +8,14 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
-//go:embed shaders/text_stroke_fast.kage
+//go:embed shaders/text_stroke_fast.ts
 var gpuTextStrokeFastShaderSrc string
 
-//go:embed shaders/text_stroke_shadow.kage
+//go:embed shaders/text_stroke_shadow.ts
 var gpuTextStrokeShadowShaderSrc string
 
 var (
@@ -180,7 +181,7 @@ func dilateAlphaCircular(fill []uint8, cw, ch, radiusQ int) []uint8 {
 	return dil
 }
 
-func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeCacheEntry {
+func (tc *TextStrokeCache) getOrRender(c *TextCmd, col hk.Color, pad, radiusQ int) *textStrokeCacheEntry {
 	key := textStrokeCacheKey{c.Text, c.FontFamily, int(math.Round(float64(c.FontSize) * 10)), c.FontWeight, c.Italic, pad, radiusQ}
 	return tc.cache.GetOrCompute(key, func() (*textStrokeCacheEntry, bool) {
 		tw, th := MeasureTextCached(c.Text, c.FontFamily, c.FontSize, c.FontWeight, c.Italic)
@@ -195,7 +196,7 @@ func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeC
 		if cw > 2048 || ch > 2048 {
 			return nil, false
 		}
-		capImg, measuredW := rasterizeWhiteSpan(c.baseSpan(), cw, ch, pad, 10000)
+		capImg, measuredW := rasterizeWhiteSpan(c.baseSpan(col), cw, ch, pad, 10000)
 		if capImg == nil {
 			return nil, false
 		}
@@ -235,8 +236,8 @@ func (tc *TextStrokeCache) getOrRender(c DrawCmd, pad, radiusQ int) *textStrokeC
 }
 
 // DrawGPUTextStroke renders stroked text using a cached pre-dilated glyph bitmap.
-func DrawGPUTextStroke(p *hk.Painter, cache *TextStrokeCache, c DrawCmd) bool {
-	if !c.HasStroke || c.StrokeW <= 0 || c.Text == "" {
+func DrawGPUTextStroke(p *hk.Painter, cache *TextStrokeCache, c *TextCmd, col hk.Color) bool {
+	if c == nil || !c.HasStroke || c.StrokeW <= 0 || c.Text == "" {
 		return false
 	}
 	radius := c.StrokeW * 0.5
@@ -249,19 +250,19 @@ func DrawGPUTextStroke(p *hk.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 	if cache == nil {
 		cache = globalTextStrokeCache
 	}
-	ent := cache.getOrRender(c, pad, radiusQ)
+	ent := cache.getOrRender(c, col, pad, radiusQ)
 	if ent == nil || ent.bmp == nil {
 		return false
 	}
 	tx := alignOffsetX(c.X0, ent.tw, c.Align)
-	dstRect := hk.Rect{X: tx - float32(pad), Y: c.Y0 - float32(pad), W: float32(ent.w), H: float32(ent.h)}
+	dstRect := geom.Rect{X: tx - float32(pad), Y: c.Y0 - float32(pad), W: float32(ent.w), H: float32(ent.h)}
 
 	if !c.HasShadow {
 		getGPUTextStrokeFastShader().Draw(p, dstRect, shader.Options{
 			Images: [4]*hk.Bitmap{ent.bmp},
 			Uniforms: map[string]any{
 				"StrokeColor": colorToVec4(c.StrokeCol),
-				"FillColor":   colorToVec4(c.Color),
+				"FillColor":   colorToVec4(col),
 			},
 		})
 		return true
@@ -271,7 +272,7 @@ func DrawGPUTextStroke(p *hk.Painter, cache *TextStrokeCache, c DrawCmd) bool {
 		Images: [4]*hk.Bitmap{ent.bmp},
 		Uniforms: map[string]any{
 			"StrokeColor":  colorToVec4(c.StrokeCol),
-			"FillColor":    colorToVec4(c.Color),
+			"FillColor":    colorToVec4(col),
 			"ShadowOffset": [2]float32{c.ShadowX, c.ShadowY},
 			"ShadowBlur":   c.ShadowBlur,
 			"ShadowColor":  colorToVec4(c.ShadowCol),

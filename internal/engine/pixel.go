@@ -1,18 +1,17 @@
 package engine
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"strings"
 
-	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	hk "github.com/AnonTokyoLabs/haruhikage"
-	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
 var bayer4x4 = [4][4]uint8{
@@ -89,39 +88,20 @@ func (vm *workerVM) buildPixelCanvasElement(r *engine.Realm, propsObj *engine.Ob
 
 	if propsObj != nil {
 		if sv, ok := propVal(r, propsObj, keyShader); ok && sv.IsObject() {
-			var sh *shader.Shader
 			uniforms := initUniforms(vm)
 			uniforms["SrcW"], uniforms["SrcH"] = float32(pw), float32(ph)
 			imgs := [4]*hk.Bitmap{bmp}
-
-			if cd, isCD := vm.resolveShaderDesc(sv); isCD {
-				if !cd.enabled {
-					return ui.Box(), nil
-				}
-				if cd.kage != "" {
-					var cerr error
-					if sh, cerr = amshader.GetCachedDynamic(cd.kage); cerr != nil {
-						return ui.Box(), fmt.Errorf("<PixelCanvas>: %w", cerr)
-					}
-					for k, v := range cd.uniforms {
-						uniforms[k] = v
-					}
-				}
-			} else if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
-				var err error
-				if sh, err = lookupShaderAsset(vm, id, "<PixelCanvas>"); err != nil {
-					return ui.Box(), err
-				}
+			sh, enabled, err := resolveShaderProp(vm, r, propsObj, sv, "<PixelCanvas>", uniforms, nil)
+			if err != nil {
+				return ui.Box(), err
+			}
+			if !enabled {
+				return ui.Box(), nil
 			}
 			if sh != nil {
-				if uv, ok := propVal(r, propsObj, keyUniforms); ok && uv.IsObject() {
-					if raw, err := vm.rt.ToGo(uv); err == nil {
-						mergeUniforms(uniforms, raw)
-					}
-				}
 				opts := shader.Options{Uniforms: uniforms, Images: imgs}
 				el := ui.Box()
-				el.Draw = func(p *hk.Painter, rect hk.Rect) { sh.Draw(p, rect, opts) }
+				el.Draw = func(p *hk.Painter, rect geom.Rect) { sh.Draw(p, rect, opts) }
 				return el, nil
 			}
 		}
@@ -164,8 +144,7 @@ func runPixelDraw(vm *workerVM, img *image.RGBA, drawFn engine.Value) error {
 		if err != nil {
 			return color.RGBA{}, err
 		}
-		srgb := col.SRGB()
-		return color.RGBA{R: srgb.R, G: srgb.G, B: srgb.B, A: srgb.A}, nil
+		return color.RGBA{R: col.R, G: col.G, B: col.B, A: col.A}, nil
 	}
 	argRGBA := func(r *engine.Realm, args []engine.Value, i int) (color.RGBA, error) {
 		return toRGBA(argStr(r, args, i, ""))

@@ -3,6 +3,8 @@ package audio
 import (
 	"math"
 	"testing"
+
+	hkaudio "github.com/AnonTokyoLabs/haruhikage/audio"
 )
 
 func makeStereoSine(rate int, durSec, freqHz, amp float64) []float32 {
@@ -111,28 +113,24 @@ func TestApplyDuckingSpectralCarving(t *testing.T) {
 }
 
 func TestDuckPCMResampling(t *testing.T) {
-	target := &PCM{
-		Rate:     48000,
-		Channels: 2,
-		Samples:  makeStereoSine(48000, 1.0, 440, 0.8),
-	}
+	target := hkaudio.NewSound(48000, 2, makeStereoSine(48000, 1.0, 440, 0.8))
 	// Mono 24 kHz sidechain active across the entire second half [0.5s, 1.0s).
 	scSamples := make([]float32, 24000)
 	for i := 12000; i < 24000; i++ {
 		scSamples[i] = float32(0.5 * math.Sin(2*math.Pi*300*float64(i)/24000.0))
 	}
-	sidechain := &PCM{Rate: 24000, Channels: 1, Samples: scSamples}
+	sidechain := hkaudio.NewSound(24000, 1, scSamples)
 
 	out := DuckPCM(target, sidechain, DuckConfig{
 		GainDb: -12, HasGainDb: true,
 		AttackMs: 20, HasAttackMs: true,
 		LookaheadMs: 10, HasLookaheadMs: true,
 	})
-	if out.Rate != 48000 || out.Channels != 2 || out.SampleCount() != 48000 {
-		t.Fatalf("unexpected DuckPCM output format: rate=%d ch=%d samples=%d", out.Rate, out.Channels, out.SampleCount())
+	if out.SampleRate() != 48000 || out.Channels() != 2 || out.FrameCount() != 48000 {
+		t.Fatalf("unexpected DuckPCM output format: rate=%d ch=%d samples=%d", out.SampleRate(), out.Channels(), out.FrameCount())
 	}
-	rmsFirst := rmsStereoRange(out.Samples, 48000, 0.05, 0.4)
-	rmsSecond := rmsStereoRange(out.Samples, 48000, 0.65, 0.95)
+	rmsFirst := rmsStereoRange(out.Samples(), 48000, 0.05, 0.4)
+	rmsSecond := rmsStereoRange(out.Samples(), 48000, 0.65, 0.95)
 	if rmsFirst < 0.5 || rmsSecond > rmsFirst*0.35 {
 		t.Fatalf("expected second half ducked by -12 dB: first=%.4f second=%.4f", rmsFirst, rmsSecond)
 	}

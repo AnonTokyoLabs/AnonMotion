@@ -19,15 +19,6 @@ func makeFontKey(family string, size float32, weight int, italic bool) fontKey {
 	return fontKey{family: family, sizeBits: math.Float32bits(size), weight: weight, italic: italic}
 }
 
-// WarmBitmaps pre-builds lazy mipmaps synchronously so parallel workers never stall.
-func WarmBitmaps(bmps []*hk.Bitmap) {
-	for _, b := range bmps {
-		if b != nil {
-			b.WarmMipmaps()
-		}
-	}
-}
-
 func rasterizeWhiteSpan(span hk.Span, cw, ch, pad int, maxW float32) (*image.RGBA, float32) {
 	return hk.RasterizeSpan(span, cw, ch, pad, maxW)
 }

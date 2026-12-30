@@ -13,16 +13,16 @@ import (
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	amaudio "github.com/AnonTokyoLabs/AnonMotion/internal/engine/audio"
-	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 	amthree "github.com/AnonTokyoLabs/AnonMotion/internal/engine/three"
+	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/audio"
 	_ "github.com/AnonTokyoLabs/haruhikage/audio/aac"
 	_ "github.com/AnonTokyoLabs/haruhikage/audio/flac"
 	_ "github.com/AnonTokyoLabs/haruhikage/audio/mp3"
 	_ "github.com/AnonTokyoLabs/haruhikage/audio/mp4"
 	_ "github.com/AnonTokyoLabs/haruhikage/audio/vorbis"
-	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 	"github.com/AnonTokyoLabs/haruhikage/shader"
 )
 
@@ -43,42 +43,35 @@ type lazySoundEntry struct {
 	meta     SoundMeta
 	fullPath string
 	once     sync.Once
-	sound    *hk.Sound
-	pcm      *amaudio.PCM
+	sound    *audio.Sound
 }
 
-func (l *lazySoundEntry) load() (*hk.Sound, *amaudio.PCM) {
+func (l *lazySoundEntry) load() *audio.Sound {
 	l.once.Do(func() {
-		samples, rate, keep, err := decodeSoundFile(l.fullPath)
-		if err != nil {
-			return
-		}
-		l.pcm = &amaudio.PCM{Rate: rate, Channels: keep, Samples: samples}
-		l.sound = hk.SoundOf(rate, keep, samples)
+		l.sound, _ = decodeSoundFile(l.fullPath)
 	})
-	return l.sound, l.pcm
+	return l.sound
 }
 
 // AssetRegistry holds preloaded or lazily cached, immutable media assets
-// (sounds, bitmaps, custom Kage GPU shaders, and SVG paths) shared safely across
+// (sounds, bitmaps, custom GPU shaders, and SVG paths) shared safely across
 // all render workers.
 type AssetRegistry struct {
 	rootDir string
 	nextID  atomic.Int64
 
 	mu           sync.RWMutex
-	sounds       map[int64]*hk.Sound
-	soundPCM     map[int64]*amaudio.PCM
+	sounds       map[int64]*audio.Sound
 	lazySounds   map[int64]*lazySoundEntry
 	images       map[int64]*hk.Bitmap
 	imagesWarmed bool
 	gifs         map[int64]*GifClip
 	videos       map[int64]*VideoClip
 	shaders      map[int64]*shader.Shader
-	meshes3D     map[int64]*hk.Mesh3D
+	meshes3D     map[int64]*scene3d.Mesh
 	mesh3DHashes map[uint64]int64
 	models3D     map[int64]*amthree.Model3D
-	hdris3D      map[int64]*hk.EnvMap3D
+	hdris3D      map[int64]*scene3d.EnvMap
 	hdriSizes    map[int64][2]int
 
 	paths      adt.OnceCache[string, *hk.Path]
@@ -108,23 +101,24 @@ func (a *AssetRegistry) WarmImages() {
 	if len(bmps) == 0 {
 		return
 	}
-	amcanvas.WarmBitmaps(bmps)
+	for _, b := range bmps {
+		b.WarmMipmaps()
+	}
 }
 
 func newAssetRegistry(rootDir string) *AssetRegistry {
 	return &AssetRegistry{
 		rootDir:      rootDir,
-		sounds:       make(map[int64]*hk.Sound),
-		soundPCM:     make(map[int64]*amaudio.PCM),
+		sounds:       make(map[int64]*audio.Sound),
 		lazySounds:   make(map[int64]*lazySoundEntry),
 		images:       make(map[int64]*hk.Bitmap),
 		gifs:         make(map[int64]*GifClip),
 		videos:       make(map[int64]*VideoClip),
 		shaders:      make(map[int64]*shader.Shader),
-		meshes3D:     make(map[int64]*hk.Mesh3D),
+		meshes3D:     make(map[int64]*scene3d.Mesh),
 		mesh3DHashes: make(map[uint64]int64),
 		models3D:     make(map[int64]*amthree.Model3D),
-		hdris3D:      make(map[int64]*hk.EnvMap3D),
+		hdris3D:      make(map[int64]*scene3d.EnvMap),
 		hdriSizes:    make(map[int64][2]int),
 	}
 }
@@ -152,27 +146,21 @@ func regLen[T any](a *AssetRegistry, m map[int64]T) int {
 }
 
 func (a *AssetRegistry) registerSound(rate, ch int, samples []float32) int64 {
-	id := a.nextID.Add(1)
-	a.mu.Lock()
-	a.sounds[id] = hk.SoundOf(rate, ch, samples)
-	a.soundPCM[id] = &amaudio.PCM{Rate: rate, Channels: ch, Samples: samples}
-	a.mu.Unlock()
-	return id
+	return regPut(a, a.sounds, audio.NewSound(rate, ch, samples))
 }
 
 // DuckSound creates a new immutable SoundHandle with sidechain ducking / spectral
 // carving applied to targetID driven by sidechainID.
 func (a *AssetRegistry) DuckSound(targetID, sidechainID int64, cfg amaudio.DuckConfig) (int64, error) {
-	targetPCM, ok := a.SoundPCM(targetID)
-	if !ok || targetPCM == nil {
+	target, ok := a.Sound(targetID)
+	if !ok || target == nil {
 		return 0, fmt.Errorf("assets.duck: unknown target sound handle %d", targetID)
 	}
-	sidechainPCM, ok := a.SoundPCM(sidechainID)
-	if !ok || sidechainPCM == nil {
+	sidechain, ok := a.Sound(sidechainID)
+	if !ok || sidechain == nil {
 		return 0, fmt.Errorf("assets.duck: unknown sidechain sound handle %d", sidechainID)
 	}
-	out := amaudio.DuckPCM(targetPCM, sidechainPCM, cfg)
-	return a.registerSound(out.Rate, out.Channels, out.Samples), nil
+	return regPut(a, a.sounds, amaudio.DuckPCM(target, sidechain, cfg)), nil
 }
 
 func (a *AssetRegistry) resolvePath(rel string) string {
@@ -286,50 +274,29 @@ func (a *AssetRegistry) LoadSound(path string) (int64, error) {
 			fullPath: full,
 		}), nil
 	}
-	samples := readAllDecoder(dec, ch, keep)
+	snd, rerr := audio.ReadSound(dec)
 	f.Close()
-	return a.registerSound(rate, keep, samples), nil
+	if rerr != nil {
+		return 0, fmt.Errorf("assets.sound(%q): %w", path, rerr)
+	}
+	return regPut(a, a.sounds, snd), nil
 }
 
-func decodeSoundFile(fullPath string) ([]float32, int, int, error) {
+func decodeSoundFile(fullPath string) (*audio.Sound, error) {
 	f, err := os.Open(fullPath)
 	if err != nil {
-		return nil, 0, 0, err
+		return nil, err
 	}
 	defer f.Close()
 	dec, _, err := audio.NewDecoder(f)
 	if err != nil {
-		return decodeAudioWithFFmpeg(fullPath)
-	}
-	ch, rate := dec.Channels(), dec.SampleRate()
-	if ch < 1 || rate <= 0 {
-		return nil, 0, 0, fmt.Errorf("invalid audio format")
-	}
-	keep := min(ch, 2)
-	return readAllDecoder(dec, ch, keep), rate, keep, nil
-}
-
-func readAllDecoder(dec audio.Decoder, ch, keep int) []float32 {
-	var samples []float32
-	if n := dec.Len(); n > 0 && n < 1<<26 {
-		samples = make([]float32, 0, n*int64(keep))
-	}
-	buf := make([]float32, max(ch, (65536/ch)*ch))
-	for {
-		n, rerr := dec.Read(buf)
-		n -= n % ch
-		if keep == ch {
-			samples = append(samples, buf[:n]...)
-		} else {
-			for i := 0; i < n; i += ch {
-				samples = append(samples, buf[i:i+keep]...)
-			}
+		samples, rate, keep, ferr := decodeAudioWithFFmpeg(fullPath)
+		if ferr != nil {
+			return nil, ferr
 		}
-		if rerr != nil {
-			break
-		}
+		return audio.NewSound(rate, keep, samples), nil
 	}
-	return samples
+	return audio.ReadSound(dec)
 }
 
 func decodeAudioWithFFmpeg(fullPath string) ([]float32, int, int, error) {
@@ -384,7 +351,7 @@ func (a *AssetRegistry) LoadImage(path string) (int64, error) {
 	return regPut(a, a.images, bmp), nil
 }
 
-func (a *AssetRegistry) Sound(id int64) (*hk.Sound, bool) {
+func (a *AssetRegistry) Sound(id int64) (*audio.Sound, bool) {
 	a.mu.RLock()
 	if s, ok := a.sounds[id]; ok {
 		a.mu.RUnlock()
@@ -395,23 +362,8 @@ func (a *AssetRegistry) Sound(id int64) (*hk.Sound, bool) {
 	if !hasLazy {
 		return nil, false
 	}
-	s, _ := lazy.load()
+	s := lazy.load()
 	return s, s != nil
-}
-
-func (a *AssetRegistry) SoundPCM(id int64) (*amaudio.PCM, bool) {
-	a.mu.RLock()
-	if p, ok := a.soundPCM[id]; ok {
-		a.mu.RUnlock()
-		return p, true
-	}
-	lazy, hasLazy := a.lazySounds[id]
-	a.mu.RUnlock()
-	if !hasLazy {
-		return nil, false
-	}
-	_, p := lazy.load()
-	return p, p != nil
 }
 
 func (a *AssetRegistry) SoundMeta(id int64) (SoundMeta, bool) {
@@ -420,8 +372,8 @@ func (a *AssetRegistry) SoundMeta(id int64) (SoundMeta, bool) {
 		a.mu.RUnlock()
 		return lazy.meta, true
 	}
-	if p, ok := a.soundPCM[id]; ok && p != nil {
-		meta := SoundMeta{Rate: p.Rate, Channels: p.Channels, DurationSeconds: p.DurationSeconds()}
+	if s, ok := a.sounds[id]; ok && s != nil {
+		meta := SoundMeta{Rate: s.SampleRate(), Channels: s.Channels(), DurationSeconds: s.DurationSeconds()}
 		a.mu.RUnlock()
 		return meta, true
 	}
@@ -433,9 +385,9 @@ func (a *AssetRegistry) Image(id int64) (*hk.Bitmap, bool)         { return regG
 func (a *AssetRegistry) Gif(id int64) (*GifClip, bool)             { return regGet(a, a.gifs, id) }
 func (a *AssetRegistry) Video(id int64) (*VideoClip, bool)         { return regGet(a, a.videos, id) }
 func (a *AssetRegistry) Shader(id int64) (*shader.Shader, bool)    { return regGet(a, a.shaders, id) }
-func (a *AssetRegistry) Mesh3D(id int64) (*hk.Mesh3D, bool)        { return regGet(a, a.meshes3D, id) }
+func (a *AssetRegistry) Mesh3D(id int64) (*scene3d.Mesh, bool)     { return regGet(a, a.meshes3D, id) }
 func (a *AssetRegistry) Model3D(id int64) (*amthree.Model3D, bool) { return regGet(a, a.models3D, id) }
-func (a *AssetRegistry) HDRI3D(id int64) (*hk.EnvMap3D, bool)      { return regGet(a, a.hdris3D, id) }
+func (a *AssetRegistry) HDRI3D(id int64) (*scene3d.EnvMap, bool)   { return regGet(a, a.hdris3D, id) }
 func (a *AssetRegistry) HDRISize(id int64) (int, int, bool) {
 	sz, ok := regGet(a, a.hdriSizes, id)
 	return sz[0], sz[1], ok
@@ -443,7 +395,7 @@ func (a *AssetRegistry) HDRISize(id int64) (int, int, bool) {
 
 // RegisterMesh3D registers an immutable 3D mesh deduplicated by content hash
 // so all worker VMs share a single CPU/GPU geometry upload.
-func (a *AssetRegistry) RegisterMesh3D(hash uint64, build func() *hk.Mesh3D) int64 {
+func (a *AssetRegistry) RegisterMesh3D(hash uint64, build func() *scene3d.Mesh) int64 {
 	a.mu.RLock()
 	if id, ok := a.mesh3DHashes[hash]; ok {
 		a.mu.RUnlock()
@@ -579,7 +531,7 @@ func (a *AssetRegistry) WarmVideos() {
 	}
 }
 
-// CompileShader compiles a user-authored Kage GPU shader once and registers it.
+// CompileShader compiles a user-authored TS/JS GPU shader once and registers it.
 func (a *AssetRegistry) CompileShader(src string) (int64, error) {
 	sh, err := shader.Compile(src)
 	if err != nil {
@@ -588,7 +540,12 @@ func (a *AssetRegistry) CompileShader(src string) (int64, error) {
 	return regPut(a, a.shaders, sh), nil
 }
 
-// LoadShaderFile loads and compiles a Kage shader from a file relative to rootDir.
+// RegisterShader registers an already-compiled *shader.Shader and returns its handle ID.
+func (a *AssetRegistry) RegisterShader(sh *shader.Shader) int64 {
+	return regPut(a, a.shaders, sh)
+}
+
+// LoadShaderFile loads and compiles a TS/JS shader from a file relative to rootDir.
 func (a *AssetRegistry) LoadShaderFile(path string) (int64, error) {
 	data, err := os.ReadFile(a.resolvePath(path))
 	if err != nil {

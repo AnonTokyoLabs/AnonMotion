@@ -194,13 +194,13 @@ func (e *Engine) renderCuesIntoBuffer(
 			}
 			nextVols[vk] = cue.volume
 
-			pcm, ok := e.assets.SoundPCM(cue.soundID)
-			if !ok || pcm == nil || len(pcm.Samples) == 0 || pcm.Rate <= 0 {
+			snd, ok := e.assets.Sound(cue.soundID)
+			if !ok || snd == nil || len(snd.Samples()) == 0 || snd.SampleRate() <= 0 {
 				continue
 			}
 			elapsedSec := float64(s0)/playerSampleRate - float64(cue.origin)/fps
 			rel0, rel1 := s0-baseSample, s1-baseSample
-			mixSoundPCM(dst[rel0*2:rel1*2], pcm, elapsedSec, n, fromVol, cue.volume, cue.loop, cue.startSec, cue.endSec, rate)
+			mixSoundPCM(dst[rel0*2:rel1*2], snd, elapsedSec, n, fromVol, cue.volume, cue.loop, cue.startSec, cue.endSec, rate)
 		}
 		prevVols, nextVols = nextVols, prevVols
 	}
@@ -372,16 +372,18 @@ func addBufferInPlace(dst, src []float32) {
 	}
 }
 
-func mixSoundPCM(dst []float32, pcm *amaudio.PCM, elapsedSec float64, n int, v0, v1 float64, loop bool, startSec, endSec, playbackRate float64) {
-	ch := pcm.Channels
+func mixSoundPCM(dst []float32, snd *audio.Sound, elapsedSec float64, n int, v0, v1 float64, loop bool, startSec, endSec, playbackRate float64) {
+	ch := snd.Channels()
 	if ch < 1 {
 		return
 	}
-	srcFrames := len(pcm.Samples) / ch
+	samples := snd.Samples()
+	srcFrames := len(samples) / ch
 	if srcFrames == 0 {
 		return
 	}
-	lengthSec := float64(srcFrames) / float64(pcm.Rate)
+	rate := snd.SampleRate()
+	lengthSec := float64(srcFrames) / float64(rate)
 	if endSec > 0 && endSec < lengthSec {
 		lengthSec = endSec
 	}
@@ -392,7 +394,7 @@ func mixSoundPCM(dst []float32, pcm *amaudio.PCM, elapsedSec float64, n int, v0,
 	if playbackRate <= 0 {
 		playbackRate = 1
 	}
-	spanSec, rateF := lengthSec-startSec, float64(pcm.Rate)
+	spanSec, rateF := lengthSec-startSec, float64(rate)
 
 	for k := range n {
 		el := elapsedSec + float64(k)/playerSampleRate
@@ -413,20 +415,20 @@ func mixSoundPCM(dst []float32, pcm *amaudio.PCM, elapsedSec float64, n int, v0,
 		pos := t * rateF
 		idx := int(pos)
 		frac := float32(pos - float64(idx))
-		l0, r0 := sampleFrame(pcm, srcFrames, idx)
-		l1, r1 := sampleFrame(pcm, srcFrames, idx+1)
+		l0, r0 := sampleFrame(samples, ch, srcFrames, idx)
+		l1, r1 := sampleFrame(samples, ch, srcFrames, idx+1)
 		dst[2*k] += (l0 + (l1-l0)*frac) * vol
 		dst[2*k+1] += (r0 + (r1-r0)*frac) * vol
 	}
 }
 
-func sampleFrame(pcm *amaudio.PCM, srcFrames, idx int) (float32, float32) {
+func sampleFrame(samples []float32, ch, srcFrames, idx int) (float32, float32) {
 	if idx < 0 || idx >= srcFrames {
 		return 0, 0
 	}
-	if pcm.Channels == 1 {
-		v := pcm.Samples[idx]
+	if ch == 1 {
+		v := samples[idx]
 		return v, v
 	}
-	return pcm.Samples[2*idx], pcm.Samples[2*idx+1]
+	return samples[2*idx], samples[2*idx+1]
 }

@@ -56,9 +56,8 @@ func TestParseCSSNamedColors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("parseColor(%q): %v", tc.in, err)
 		}
-		s := c.SRGB()
-		if s.R != tc.r || s.G != tc.g || s.B != tc.b || s.A != 255 {
-			t.Fatalf("parseColor(%q) = %v, want (%d,%d,%d,255)", tc.in, s, tc.r, tc.g, tc.b)
+		if c.R != tc.r || c.G != tc.g || c.B != tc.b || c.A != 255 {
+			t.Fatalf("parseColor(%q) = %v, want (%d,%d,%d,255)", tc.in, c, tc.r, tc.g, tc.b)
 		}
 	}
 	if _, err := parseColor("not-a-color"); err == nil {

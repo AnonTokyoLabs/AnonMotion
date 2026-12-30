@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 func TestBuildAllProceduralGeometries(t *testing.T) {
@@ -93,7 +95,7 @@ func TestComputeNormalsAndMergeMeshes(t *testing.T) {
 
 	b, _ := BuildGeometry(GeomBox, []float32{1, 1, 1}, nil)
 	p, _ := BuildGeometry(GeomPlane, []float32{2, 2}, nil)
-	merged := MergeMeshes([]*hk.Mesh3D{b, p})
+	merged := MergeMeshes([]*scene3d.Mesh{b, p})
 	if merged.VertexCount() != b.VertexCount()+p.VertexCount() {
 		t.Fatalf("merged vertex count=%d, want %d", merged.VertexCount(), b.VertexCount()+p.VertexCount())
 	}
@@ -139,7 +141,7 @@ func TestComposeMatricesAndPackInstances(t *testing.T) {
 func TestEvalCatmullRom3D(t *testing.T) {
 	// Straight line along X from 0 to 10: arc length must be ~10, midpoint at (5,0,0), tangent (1,0,0).
 	pts := []float32{0, 0, 0, 3, 0, 0, 7, 0, 0, 10, 0, 0}
-	pos, tan, totalLen := EvalCatmullRom3D(pts, false, 0.5, 0.5)
+	pos, tan, totalLen := curve.EvalCatmullRom3D(pts, false, 0.5, 0.5)
 	if math.Abs(float64(totalLen-10)) > 0.05 {
 		t.Fatalf("totalLen=%v, want ~10", totalLen)
 	}
@@ -150,7 +152,7 @@ func TestEvalCatmullRom3D(t *testing.T) {
 		t.Fatalf("tangent=%v, want ~(1,0,0)", tan)
 	}
 	// Second call hits arc-length LUT cache and must match bit-identically.
-	pos2, tan2, len2 := EvalCatmullRom3D(pts, false, 0.5, 0.5)
+	pos2, tan2, len2 := curve.EvalCatmullRom3D(pts, false, 0.5, 0.5)
 	if pos != pos2 || tan != tan2 || totalLen != len2 {
 		t.Fatalf("cached eval mismatch: (%v,%v,%v) vs (%v,%v,%v)", pos, tan, totalLen, pos2, tan2, len2)
 	}
@@ -160,33 +162,33 @@ func TestFlatBufferDecoders(t *testing.T) {
 	hdr := make([]float32, HeaderBufLen)
 	hdr[0] = 4
 	hdr[1], hdr[2], hdr[3], hdr[4] = 0.1, 0.2, 0.3, 1
-	hdr[5] = float32(hk.ToneMappingACES)
+	hdr[5] = float32(scene3d.ToneMappingACES)
 	hdr[6] = 1.25
-	hdr[7] = float32(hk.EnvStudio)
+	hdr[7] = float32(scene3d.EnvStudio)
 	hdr[9] = 0.8
 	hdr[11] = 1
-	hdr[13] = float32(hk.FogLinear)
+	hdr[13] = float32(scene3d.FogLinear)
 	hdr[14], hdr[15], hdr[16] = 0.05, 0.06, 0.07
 	hdr[17], hdr[18] = 5, 30
 	hdr[20], hdr[21] = 2.0, 0.35
 	var f hk.Frame3D
 	ApplyFrameHeaderBuf(&f, hdr)
-	if f.MSAA != 4 || f.ToneMapping != hk.ToneMappingACES || !f.EnvBackground || f.Fog.Mode != hk.FogLinear || f.Fog.Far != 30 || f.Supersample != 2.0 || f.Sharpen != 0.35 {
+	if f.MSAA != 4 || f.ToneMapping != scene3d.ToneMappingACES || !f.EnvBackground || f.Fog.Mode != scene3d.FogLinear || f.Fog.Far != 30 || f.Supersample != 2.0 || f.Sharpen != 0.35 {
 		t.Fatalf("ApplyFrameHeaderBuf mismatch: %+v", f)
 	}
 
 	matBuf := make([]float32, MaterialBufLen)
-	matBuf[0] = float32(hk.MaterialPBR)
+	matBuf[0] = float32(scene3d.MaterialPBR)
 	matBuf[1], matBuf[2], matBuf[3], matBuf[4] = 0.8, 0.2, 0.1, 0.9
 	matBuf[9] = 0.15
 	matBuf[10] = 0.85
 	matBuf[11] = 1.0
-	matBuf[18] = float32(hk.SideDouble)
+	matBuf[18] = float32(scene3d.SideDouble)
 	matBuf[19] = float32(MatFlagTransparent | MatFlagDepthTest | MatFlagToneMapped | MatFlagWireframe | MatFlagNoFog)
-	matBuf[20] = float32(hk.BlendingAdditive)
+	matBuf[20] = float32(scene3d.BlendingAdditive)
 	m := DecodeMaterialBuf(matBuf)
-	if m.Kind != hk.MaterialPBR || !m.Transparent || m.DepthWrite || !m.DepthTest ||
-		m.Side != hk.SideDouble || m.Clearcoat != 1.0 || !m.Wireframe || !m.NoFog || m.Blending != hk.BlendingAdditive {
+	if m.Kind != scene3d.MaterialPBR || !m.Transparent || m.DepthWrite || !m.DepthTest ||
+		m.Side != scene3d.SideDouble || m.Clearcoat != 1.0 || !m.Wireframe || !m.NoFog || m.Blending != scene3d.BlendingAdditive {
 		t.Fatalf("DecodeMaterialBuf mismatch: %+v", m)
 	}
 }
@@ -239,11 +241,11 @@ func BenchmarkPackInstances2000(b *testing.B) {
 func BenchmarkEvalCatmullRom3D(b *testing.B) {
 	pts := []float32{-4, 2, 8, -1, 3, 6, 2, 1.5, 5, 5, 2.5, 7}
 	// Warm the LUT cache once
-	EvalCatmullRom3D(pts, false, 0.5, 0.25)
+	curve.EvalCatmullRom3D(pts, false, 0.5, 0.25)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		u := float32(i%1000) / 1000.0
-		_, _, _ = EvalCatmullRom3D(pts, false, 0.5, u)
+		_, _, _ = curve.EvalCatmullRom3D(pts, false, 0.5, u)
 	}
 }

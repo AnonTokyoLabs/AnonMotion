@@ -10,110 +10,25 @@ import (
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/MoeForge/moejs/engine"
 )
 
-// parseColor safely parses CSS-like color strings (#rgb, #rgba, #rrggbb,
-// #rrggbbaa, rgb(...), rgba(...), oklch(...), transparent) without panicking.
+// parseColor safely parses CSS color strings (#rgb, #rgba, #rrggbb, #rrggbbaa,
+// named colors, rgb/rgba, hsl/hsla, oklch, transparent) without panicking.
 func parseColor(s string) (hk.Color, error) {
+	if s == "" {
+		return hk.Color{}, nil
+	}
+	// Fast path: trimmed #rrggbb / #rrggbbaa skips strings.TrimSpace completely.
+	if s[0] == '#' && (len(s) == 7 || len(s) == 9) {
+		return hk.ParseColor(s)
+	}
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return hk.Color{}, nil
 	}
-	if strings.EqualFold(s, "transparent") {
-		return hk.Transparent, nil
-	}
-	if s[0] == '#' {
-		hex := s[1:]
-		n := len(hex)
-		if n != 3 && n != 4 && n != 6 && n != 8 {
-			return hk.Color{}, fmt.Errorf("invalid hex color %q", s)
-		}
-		short := n <= 4
-		ch := [4]uint8{0, 0, 0, 255}
-		step := 2
-		if short {
-			step = 1
-		}
-		for i := 0; i < n/step; i++ {
-			part := hex[i*step : (i+1)*step]
-			if short {
-				part += part
-			}
-			v, err := strconv.ParseUint(part, 16, 8)
-			if err != nil {
-				return hk.Color{}, fmt.Errorf("invalid hex color %q", s)
-			}
-			ch[i] = uint8(v)
-		}
-		if n == 3 || n == 6 {
-			return hk.RGB(ch[0], ch[1], ch[2]), nil
-		}
-		return hk.RGBA(ch[0], ch[1], ch[2], float32(ch[3])/255.0), nil
-	}
-
-	lower := strings.ToLower(s)
-	if strings.HasSuffix(lower, ")") {
-		if strings.HasPrefix(lower, "rgba(") || strings.HasPrefix(lower, "rgb(") {
-			hasA := lower[3] == 'a'
-			inner := s[4:]
-			if hasA {
-				inner = s[5:]
-			}
-			parts := strings.Split(inner[:len(inner)-1], ",")
-			want := 3
-			if hasA {
-				want = 4
-			}
-			if len(parts) == want {
-				var vals [4]float64
-				ok := true
-				for i := range want {
-					v, err := strconv.ParseFloat(strings.TrimSpace(parts[i]), 64)
-					if err != nil {
-						ok = false
-						break
-					}
-					vals[i] = v
-				}
-				if ok {
-					if hasA {
-						return hk.RGBA(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2]), float32(vals[3])), nil
-					}
-					return hk.RGB(clampU8(vals[0]), clampU8(vals[1]), clampU8(vals[2])), nil
-				}
-			}
-		} else if strings.HasPrefix(lower, "oklch(") {
-			inner := strings.TrimSpace(s[6 : len(s)-1])
-			alpha := float32(1)
-			if before, after, hasSlash := strings.Cut(inner, "/"); hasSlash {
-				inner = strings.TrimSpace(before)
-				if a, err := strconv.ParseFloat(strings.TrimSpace(after), 64); err == nil {
-					alpha = float32(a)
-				}
-			}
-			fields := strings.Fields(inner)
-			if len(fields) == 3 {
-				l, e1 := strconv.ParseFloat(strings.TrimSuffix(fields[0], "%"), 64)
-				if strings.HasSuffix(fields[0], "%") {
-					l /= 100
-				}
-				c, e2 := strconv.ParseFloat(fields[1], 64)
-				h, e3 := strconv.ParseFloat(strings.TrimSuffix(fields[2], "deg"), 64)
-				if e1 == nil && e2 == nil && e3 == nil {
-					col := hk.Oklch(float32(l), float32(c), float32(h))
-					if alpha < 1 {
-						col = col.Alpha(alpha)
-					}
-					return col, nil
-				}
-			}
-		}
-	}
-	if c, ok := cssNamedColors[lower]; ok {
-		return c, nil
-	}
-	return hk.Color{}, fmt.Errorf("unsupported color format %q", s)
+	return hk.ParseColor(s)
 }
 
 // userZIndexStride separates explicit user zIndex values so that implicit
@@ -131,45 +46,6 @@ func scaleUserZIndex(userZ, band int) int {
 	return uz*userZIndexStride + b
 }
 
-// wrappedOuterProps are owned by the outermost GPU effect wrapper box of a
-// multi-effect `effects={[e1, e2, ...]}` chain so that layout geometry,
-// transforms, opacity, blur, and declarative transitions apply once to the
-// final effected output rather than being duplicated or clipped inside an
-// intermediate effect layer.
-var wrappedOuterProps = adt.NewSet(
-	"fill", "fillWidth", "fillHeight",
-	"width", "w", "height", "h", "size",
-	"widthPercent", "heightPercent",
-	"minWidth", "maxWidth", "minHeight", "maxHeight",
-	"grow", "flex", "flexGrow", "flexShrink", "flexBasis",
-	"alignSelf", "margin", "m",
-	"marginTop", "marginRight", "marginBottom", "marginLeft",
-	"absolute", "position", "top", "right", "bottom", "left",
-	"opacity", "blur",
-	"transform",
-	"translate", "translateX", "translateY", "translatePercent", "translateZ",
-	"scale", "rotate", "rotateX", "rotateY", "skew",
-	"transformOrigin", "perspective", "backfaceHidden",
-	"transition", "pose",
-)
-
-// wrappedOuterLayerProps are owned by the outermost Layer of a multi-effect
-// `<Layer effects={[e1, e2, ...]}>` chain.
-var wrappedOuterLayerProps = adt.NewSet(
-	"top", "right", "bottom", "left",
-	"width", "w", "height", "h", "size",
-	"widthPercent", "heightPercent",
-	"minWidth", "maxWidth", "minHeight", "maxHeight",
-	"margin", "m",
-	"marginTop", "marginRight", "marginBottom", "marginLeft",
-	"opacity", "blur",
-	"transform",
-	"translate", "translateX", "translateY", "translatePercent", "translateZ",
-	"scale", "rotate", "rotateX", "rotateY", "skew",
-	"transformOrigin", "perspective", "backfaceHidden",
-	"transition", "pose",
-)
-
 var skipFillProp = adt.NewSet("fill")
 
 func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
@@ -182,68 +58,8 @@ func propStyleObj(r *engine.Realm, propsObj *engine.Object) *engine.Object {
 	return nil
 }
 
-func applyOuterObjProps(r *engine.Realm, el *ui.Element, obj *engine.Object, allowed, extraSkip adt.Set[string]) error {
-	if obj == nil {
-		return nil
-	}
-	for _, k := range obj.OwnEnumerableStringKeys() {
-		name := k.GoString()
-		if !allowed.Has(name) || extraSkip.Has(name) || name == "transition" || name == "pose" {
-			continue
-		}
-		v, err := obj.Get(r, k, engine.ObjectValue(obj))
-		if err != nil {
-			return err
-		}
-		if !v.IsNullish() {
-			if err := applySingleProp(r, &el.Style, name, v); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// applyOuterProps applies the subset of props in allowed (minus extraSkip) onto
-// the outermost wrapper element of a multi-effect chain.
-func applyOuterProps(r *engine.Realm, el *ui.Element, propsObj *engine.Object, allowed, extraSkip adt.Set[string]) error {
-	if propsObj == nil {
-		return nil
-	}
-	if err := applyOuterObjProps(r, el, propsObj, allowed, extraSkip); err != nil {
-		return err
-	}
-	if styleObj := propStyleObj(r, propsObj); styleObj != nil {
-		if err := applyOuterObjProps(r, el, styleObj, allowed, extraSkip); err != nil {
-			return err
-		}
-	}
-	if allowed.Has("transition") {
-		if tv, ok := propVal(r, propsObj, keyTransition); ok && tv.IsObject() {
-			applyTransitionProp(r, el, tv.AsObject())
-		}
-	}
-	if allowed.Has("pose") {
-		if pv, ok := propVal(r, propsObj, keyPose); ok && pv.IsObject() {
-			applyPoseProp(r, el, pv.AsObject())
-		}
-	}
-	return nil
-}
-
 func formatColor(c hk.Color) string {
-	s := c.SRGB()
-	return fmt.Sprintf("#%02x%02x%02x%02x", s.R, s.G, s.B, s.A)
-}
-
-func clampU8(v float64) uint8 {
-	if v <= 0 {
-		return 0
-	}
-	if v >= 255 {
-		return 255
-	}
-	return uint8(math.Round(v))
+	return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.A)
 }
 
 func parseImageFit(s string) hk.Fit {
@@ -295,18 +111,18 @@ func parseTextAlign(s string) (hk.TextAlign, bool) {
 	return alignToTextAlign(a)
 }
 
-func presetSpring(name string) hk.SpringOptions {
+func presetSpring(name string) curve.SpringOptions {
 	switch strings.ToLower(name) {
 	case "smooth":
-		return hk.Smooth
+		return curve.Smooth
 	case "bouncy":
-		return hk.Bouncy
+		return curve.Bouncy
 	default:
-		return hk.Snappy
+		return curve.Snappy
 	}
 }
 
-func parseSpringObj(r *engine.Realm, o *engine.Object, fallback hk.SpringOptions) hk.SpringOptions {
+func parseSpringObj(r *engine.Realm, o *engine.Object, fallback curve.SpringOptions) curve.SpringOptions {
 	sp := fallback
 	if preset, ok := propString(r, o, keyPreset); ok {
 		sp = presetSpring(preset)
@@ -344,24 +160,24 @@ func parseSpringObj(r *engine.Realm, o *engine.Object, fallback hk.SpringOptions
 	return sp
 }
 
-func parseEasingName(name string) hk.Easing {
+func parseEasingName(name string) curve.Easing {
 	switch strings.ReplaceAll(strings.ToLower(strings.TrimSpace(name)), "-", "") {
 	case "linear":
-		return hk.Linear
+		return curve.Linear
 	case "ease", "easein":
-		return hk.EaseIn
+		return curve.EaseIn
 	case "easeout":
-		return hk.EaseOut
+		return curve.EaseOut
 	case "easeinout":
-		return hk.EaseInOut
+		return curve.EaseInOut
 	case "bounce":
-		return hk.Bounce(hk.EaseOut)
+		return curve.Bounce(curve.EaseOut)
 	default:
 		return nil
 	}
 }
 
-func parseEasingVal(r *engine.Realm, v engine.Value) (hk.Easing, error) {
+func parseEasingVal(r *engine.Realm, v engine.Value) (curve.Easing, error) {
 	if v.IsNullish() {
 		return nil, nil
 	}
@@ -370,7 +186,7 @@ func parseEasingVal(r *engine.Realm, v engine.Value) (hk.Easing, error) {
 	}
 	if v.IsObject() {
 		if nums, err := jsFloatSlice(r, v); err == nil && len(nums) == 4 {
-			return hk.CubicBezier(float32(nums[0]), float32(nums[1]), float32(nums[2]), float32(nums[3])), nil
+			return curve.CubicBezier(float32(nums[0]), float32(nums[1]), float32(nums[2]), float32(nums[3])), nil
 		}
 	}
 	return nil, nil
@@ -383,7 +199,7 @@ func parseAnimationVal(r *engine.Realm, v engine.Value) ui.AnimationOptions {
 	if v.IsObject() {
 		return parseAnimationObj(r, v.AsObject())
 	}
-	return ui.AnimationOptions{Spring: hk.Snappy}
+	return ui.AnimationOptions{Spring: curve.Snappy}
 }
 
 func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.AnimationOptions {
@@ -395,11 +211,11 @@ func parseAnimationObj(r *engine.Realm, o *engine.Object) ui.AnimationOptions {
 		if spVal.IsString() {
 			a.Spring = presetSpring(spVal.AsString().GoString())
 		} else if spVal.IsObject() {
-			a.Spring = parseSpringObj(r, spVal.AsObject(), hk.Snappy)
+			a.Spring = parseSpringObj(r, spVal.AsObject(), curve.Snappy)
 		}
 	}
 	if d := propDurMs(r, o, "durationMs", 0); d > 0 {
-		if a.Spring == (hk.SpringOptions{}) {
+		if a.Spring == (curve.SpringOptions{}) {
 			a.Duration = d
 		} else {
 			a.Spring.Duration = d
@@ -536,141 +352,6 @@ func applyPropsLoop(r *engine.Realm, el *ui.Element, obj *engine.Object, skipRes
 	}
 	return nil
 }
-
-type inheritedTextStyle struct {
-	hasFontSize      bool
-	fontSize         float32
-	hasColor         bool
-	color            hk.Color
-	hasFont          bool
-	font             string
-	hasFontWeight    bool
-	fontWeight       int
-	hasBold          bool
-	bold             bool
-	hasItalic        bool
-	italic           bool
-	hasLetterSpacing bool
-	letterSpacing    float32
-	hasLineHeight    bool
-	lineHeight       float32
-	hasTextAlign     bool
-	textAlign        hk.TextAlign
-}
-
-func (s inheritedTextStyle) apply(el *ui.Element) {
-	st := &el.Style
-	if s.hasFontSize {
-		st.FontSize = s.fontSize
-	}
-	if s.hasColor {
-		st.TextColor = s.color
-	}
-	if s.hasFont {
-		st.FontFamily = s.font
-	}
-	if s.hasFontWeight {
-		st.FontWeight = s.fontWeight
-	}
-	if s.hasBold && s.bold {
-		st.FontWeight = 700
-	}
-	if s.hasItalic && s.italic {
-		st.Italic = true
-		st.ItalicSet = true
-	}
-	if s.hasLetterSpacing {
-		st.LetterSpacing = s.letterSpacing
-		st.LetterSpacingSet = true
-	}
-	if s.hasLineHeight {
-		st.LineHeight = s.lineHeight
-	}
-	if s.hasTextAlign {
-		st.TextAlign = s.textAlign
-		st.TextAlignSet = true
-	}
-}
-
-func overlayTextStyleFromObj(s *inheritedTextStyle, r *engine.Realm, obj *engine.Object) {
-	if obj == nil {
-		return
-	}
-	if v, ok := propVal(r, obj, keyFontSize); ok {
-		if n, ok := parseCSSPx(r, v); ok {
-			s.hasFontSize, s.fontSize = true, n
-		}
-	}
-	if str, ok := propString(r, obj, keyColor); ok {
-		if c, err := parseColor(str); err == nil {
-			s.hasColor, s.color = true, c
-		}
-	} else if str, ok := propString(r, obj, keyTextColor); ok {
-		if c, err := parseColor(str); err == nil {
-			s.hasColor, s.color = true, c
-		}
-	}
-	if str, ok := propString(r, obj, keyFontFamily); ok {
-		s.hasFont, s.font = true, str
-	} else if str, ok := propString(r, obj, keyFont); ok {
-		s.hasFont, s.font = true, str
-	}
-	if v, ok := propVal(r, obj, keyFontWeight); ok {
-		if w, ok := parseFontWeight(r, v); ok {
-			s.hasFontWeight, s.fontWeight = true, w
-		}
-	}
-	if b, ok := propBool(r, obj, keyBold); ok {
-		s.hasBold, s.bold = true, b
-	}
-	if b, ok := propBool(r, obj, keyItalic); ok {
-		s.hasItalic, s.italic = true, b
-	}
-	if str, ok := propString(r, obj, keyFontStyle); ok {
-		s.hasItalic, s.italic = true, strings.EqualFold(strings.TrimSpace(str), "italic")
-	}
-	if v, ok := propVal(r, obj, keyLetterSpacing); ok {
-		if n, ok := parseCSSPx(r, v); ok {
-			s.hasLetterSpacing, s.letterSpacing = true, n
-		}
-	}
-	if v, ok := propVal(r, obj, keyLineHeight); ok {
-		if n, ok := parseCSSPx(r, v); ok {
-			s.hasLineHeight, s.lineHeight = true, n
-		}
-	}
-	if str, ok := propString(r, obj, keyTextAlign); ok {
-		if a, ok := parseTextAlign(str); ok {
-			s.hasTextAlign, s.textAlign = true, a
-		}
-	}
-}
-
-func mergeInheritedTextStyle(base inheritedTextStyle, r *engine.Realm, propsObj *engine.Object) inheritedTextStyle {
-	if propsObj == nil {
-		return base
-	}
-	overlayTextStyleFromObj(&base, r, propsObj)
-	if styleObj := propStyleObj(r, propsObj); styleObj != nil {
-		overlayTextStyleFromObj(&base, r, styleObj)
-	}
-	return base
-}
-
-var (
-	keyFontSize      = engine.InternKey("fontSize")
-	keyColor         = engine.InternKey("color")
-	keyTextColor     = engine.InternKey("textColor")
-	keyFontFamily    = engine.InternKey("fontFamily")
-	keyFont          = engine.InternKey("font")
-	keyFontWeight    = engine.InternKey("fontWeight")
-	keyBold          = engine.InternKey("bold")
-	keyItalic        = engine.InternKey("italic")
-	keyFontStyle     = engine.InternKey("fontStyle")
-	keyLetterSpacing = engine.InternKey("letterSpacing")
-	keyLineHeight    = engine.InternKey("lineHeight")
-	keyTextAlign     = engine.InternKey("textAlign")
-)
 
 func parseCSSPx(r *engine.Realm, v engine.Value) (float32, bool) {
 	if v.IsNumber() {
@@ -911,11 +592,14 @@ func applySingleProp(r *engine.Realm, st *ui.Style, name string, v engine.Value)
 	case "bold":
 		if v.IsTrue() {
 			st.FontWeight = 700
+		} else if v.IsFalse() {
+			st.FontWeight = 400
 		}
 	case "italic":
 		if v.IsTrue() {
-			st.Italic = true
-			st.ItalicSet = true
+			st.Italic, st.ItalicSet = true, true
+		} else if v.IsFalse() {
+			st.Italic, st.ItalicSet = false, true
 		}
 	case "backfaceHidden":
 		if v.IsTrue() {
@@ -1176,9 +860,13 @@ func applySingleProp(r *engine.Realm, st *ui.Style, name string, v engine.Value)
 			st.FontWeight = w
 		}
 	case "fontStyle":
-		if s, err := r.ToString(v); err == nil && strings.EqualFold(strings.TrimSpace(s.GoString()), "italic") {
-			st.Italic = true
-			st.ItalicSet = true
+		if s, err := r.ToString(v); err == nil {
+			fs := strings.TrimSpace(s.GoString())
+			if strings.EqualFold(fs, "italic") || strings.EqualFold(fs, "oblique") {
+				st.Italic, st.ItalicSet = true, true
+			} else if strings.EqualFold(fs, "normal") {
+				st.Italic, st.ItalicSet = false, true
+			}
 		}
 	case "textDecoration":
 		if s, err := r.ToString(v); err == nil {
@@ -1355,6 +1043,13 @@ func propFloat(r *engine.Realm, o *engine.Object, k engine.PropertyKey) (float64
 	if !ok {
 		return 0, false
 	}
+	if v.IsNumber() {
+		n := v.AsNumber()
+		if math.IsNaN(n) {
+			return 0, false
+		}
+		return n, true
+	}
 	n, err := r.ToNumber(v)
 	if err != nil || math.IsNaN(n) {
 		return 0, false
@@ -1374,6 +1069,9 @@ func propString(r *engine.Realm, o *engine.Object, k engine.PropertyKey) (string
 	v, ok := propVal(r, o, k)
 	if !ok {
 		return "", false
+	}
+	if v.IsString() {
+		return v.AsString().GoString(), true
 	}
 	s, err := r.ToString(v)
 	if err != nil {

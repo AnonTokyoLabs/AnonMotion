@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/three"
-	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 func identMat4() [16]float32 {
@@ -21,7 +21,7 @@ func identMat4() [16]float32 {
 }
 
 func TestSkinMeshLBS(t *testing.T) {
-	base := hk.NewMesh3D([]hk.Vertex3D{
+	base := scene3d.NewMesh([]scene3d.Vertex{
 		{Pos: [3]float32{0, 0, 0}, Normal: [3]float32{0, 0, 1}, UV: [2]float32{0, 0}},
 		{Pos: [3]float32{0, 2, 0}, Normal: [3]float32{1, 0, 0}, UV: [2]float32{0, 1}},
 		{Pos: [3]float32{1, 0, 0}, Normal: [3]float32{0, 0, 1}, UV: [2]float32{1, 0}},
@@ -146,7 +146,7 @@ func buildTestSkinnedGLB(t *testing.T) []byte {
 			map[string]any{"nodes": []int{0, 1}},
 		},
 		"nodes": []any{
-			map[string]any{"name": "RootJoint", "children": []int{2}}, // 0
+			map[string]any{"name": "RootJoint", "children": []int{2}},  // 0
 			map[string]any{"name": "SkinnedTri", "mesh": 0, "skin": 0}, // 1
 			map[string]any{"name": "TipJoint"},                         // 2
 		},
@@ -253,7 +253,7 @@ func TestGLTFSkinnedAndMorphAnimation(t *testing.T) {
 		t.Fatalf("expected 1 skin & 1 animation, got skins=%d anims=%d", len(model.Skins), len(model.Animations))
 	}
 
-	insts := []hk.Instance3D{{World: identMat4(), Color: [4]float32{1, 1, 1, 1}}}
+	insts := []scene3d.Instance{{World: identMat4(), Color: [4]float32{1, 1, 1, 1}}}
 
 	// At t=0: morph=0, joint1 rot=0 -> v1 stays at (0, 2, 0)
 	draws0 := three.EvaluateGLTF(model, "BendAndGrow", 0, 0.0, false, nil, insts, 77, 0, true, true)

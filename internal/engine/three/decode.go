@@ -1,6 +1,10 @@
 package three
 
-import hk "github.com/AnonTokyoLabs/haruhikage"
+import (
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/lin"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
+)
 
 // Material flag bitmask encoded in MaterialBuf[19].
 const (
@@ -27,15 +31,15 @@ func ApplyFrameHeaderBuf(dst *hk.Frame3D, b []float32) {
 	}
 	dst.MSAA = int(b[0])
 	dst.ClearColor = [4]float32{b[1], b[2], b[3], b[4]}
-	dst.ToneMapping = hk.ToneMapping3D(int(b[5]))
+	dst.ToneMapping = scene3d.ToneMapping(int(b[5]))
 	dst.Exposure = b[6]
-	dst.EnvPreset = hk.EnvPreset3D(int(b[7]))
+	dst.EnvPreset = scene3d.EnvPreset(int(b[7]))
 	dst.EnvIntensity = b[9]
 	dst.EnvRotation = b[10]
 	dst.EnvBackground = b[11] > 0.5
 	dst.EnvBackgroundBlur = b[12]
-	dst.Fog = hk.Fog3D{
-		Mode:    hk.FogMode3D(int(b[13])),
+	dst.Fog = scene3d.Fog{
+		Mode:    scene3d.FogMode(int(b[13])),
 		Color:   [3]float32{b[14], b[15], b[16]},
 		Near:    b[17],
 		Far:     b[18],
@@ -46,10 +50,10 @@ func ApplyFrameHeaderBuf(dst *hk.Frame3D, b []float32) {
 }
 
 // DecodeCameraBuf decodes the 38-float Camera buffer into hk.Camera3D.
-func DecodeCameraBuf(b []float32) hk.Camera3D {
-	var cam hk.Camera3D
+func DecodeCameraBuf(b []float32) scene3d.Camera {
+	var cam scene3d.Camera
 	if len(b) < CameraBufLen {
-		cam.View = [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+		cam.View = lin.Mat4Identity()
 		cam.Proj = cam.View
 		cam.Position = [3]float32{0, 0, 5}
 		cam.Near, cam.Far, cam.GLDepth = 0.1, 500, true
@@ -69,14 +73,14 @@ func DecodeCameraBuf(b []float32) hk.Camera3D {
 func DecodeMaterialBuf(b []float32) hk.Material3D {
 	if len(b) < MaterialBufLen {
 		return hk.Material3D{
-			Kind: hk.MaterialPBR, Color: [4]float32{1, 1, 1, 1},
+			Kind: scene3d.MaterialPBR, Color: [4]float32{1, 1, 1, 1},
 			Roughness: 0.5, EnvMapIntensity: 1, NormalScale: [2]float32{1, 1},
 			AOIntensity: 1, DepthWrite: true, DepthTest: true, ToneMapped: true,
 		}
 	}
 	flags := uint32(b[19])
 	mat := hk.Material3D{
-		Kind:               hk.MaterialKind3D(int(b[0])),
+		Kind:               scene3d.MaterialKind(int(b[0])),
 		Color:              [4]float32{b[1], b[2], b[3], b[4]},
 		Emissive:           [4]float32{b[5], b[6], b[7], b[8]},
 		Roughness:          b[9],
@@ -87,8 +91,8 @@ func DecodeMaterialBuf(b []float32) hk.Material3D {
 		NormalScale:        [2]float32{b[14], b[15]},
 		AOIntensity:        b[16],
 		AlphaTest:          b[17],
-		Side:               hk.Side3D(int(b[18])),
-		Blending:           hk.Blending3D(int(b[20])),
+		Side:               scene3d.Side(int(b[18])),
+		Blending:           scene3d.Blending(int(b[20])),
 		Transparent:        flags&MatFlagTransparent != 0,
 		DepthWrite:         flags&MatFlagDepthWrite != 0,
 		DepthTest:          flags&MatFlagDepthTest != 0,

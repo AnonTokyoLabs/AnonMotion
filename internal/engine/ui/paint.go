@@ -7,10 +7,11 @@ import (
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/glass"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 type opaqueRect struct {
-	r      hk.Rect
+	r      geom.Rect
 	opaque bool
 }
 
@@ -21,7 +22,7 @@ type paintCtx struct {
 	under []opaqueRect
 }
 
-func (c *paintCtx) covered(r hk.Rect) bool {
+func (c *paintCtx) covered(r geom.Rect) bool {
 	if r.W <= 0 || r.H <= 0 {
 		return true
 	}
@@ -46,7 +47,7 @@ func Paint(p *hk.Painter, root *Element, theme *Theme, anim *AnimStore, now time
 	ctx := paintCtx{theme: theme, anim: anim, now: now}
 	w, h := p.Size()
 	if rootOpaque {
-		ctx.under = append(ctx.under, opaqueRect{r: hk.Rect{W: w, H: h}, opaque: true})
+		ctx.under = append(ctx.under, opaqueRect{r: geom.Rect{W: w, H: h}, opaque: true})
 	}
 	ctx.paintElement(p, root, 0, 0, 0, 0, 1, false)
 }
@@ -63,7 +64,7 @@ func StepAnimations(p *hk.Painter, root *Element, theme *Theme, anim *AnimStore,
 			return
 		}
 		x, y := ox+el.X, oy+el.Y
-		box := hk.Rect{X: x, Y: y, W: el.W, H: el.H}
+		box := geom.Rect{X: x, Y: y, W: el.W, H: el.H}
 		evalElementAnimState(el, box, anim, now)
 		if el.Kind == KindText && el.ContentTransition != nil && el.Key != "" {
 			padL, padT, padR, _ := el.Style.Edges()
@@ -100,7 +101,7 @@ func applyPoseTarget(dst *Transform, target Transform) {
 	}
 }
 
-func evalElementAnimState(el *Element, box hk.Rect, anim *AnimStore, now time.Duration) elementAnimEval {
+func evalElementAnimState(el *Element, box geom.Rect, anim *AnimStore, now time.Duration) elementAnimEval {
 	st := &el.Style
 	res := elementAnimEval{
 		enterOpacity: 1,
@@ -147,9 +148,7 @@ func evalElementAnimState(el *Element, box hk.Rect, anim *AnimStore, now time.Du
 		if el.Transition != nil {
 			spec := el.Transition
 			if spec.EnterOpacity != nil || spec.Enter != nil || spec.EnterBlur > 0 {
-				elapsed := now - tr.enterStart
-				if !spec.Animation.Done(elapsed) {
-					k := spec.Animation.Progress(elapsed)
+				if k, done := spec.Animation.Eval(now - tr.enterStart); !done {
 					if spec.EnterOpacity != nil {
 						res.enterOpacity *= max(0, min(lerp32(*spec.EnterOpacity, 1, k), 1))
 					}
@@ -162,21 +161,17 @@ func evalElementAnimState(el *Element, box hk.Rect, anim *AnimStore, now time.Du
 				}
 			}
 			if tr.posActive {
-				elapsed := now - tr.posStart
-				if spec.Animation.Done(elapsed) {
+				if k, done := spec.Animation.Eval(now - tr.posStart); done {
 					tr.posActive = false
 				} else {
-					k := spec.Animation.Progress(elapsed)
 					res.extraDX += tr.fromX * (1 - k)
 					res.extraDY += tr.fromY * (1 - k)
 				}
 			}
 			if tr.bgActive {
-				elapsed := now - tr.bgStart
-				if spec.Animation.Done(elapsed) {
+				if k, done := spec.Animation.Eval(now - tr.bgStart); done {
 					tr.bgActive = false
 				} else {
-					k := spec.Animation.Progress(elapsed)
 					if spec.Animation.Oklab {
 						res.bgOverride = tr.fromBG.MixOklab(st.Background, k)
 					} else {
@@ -187,12 +182,10 @@ func evalElementAnimState(el *Element, box hk.Rect, anim *AnimStore, now time.Du
 		}
 		if el.Pose != nil {
 			if tr.poseActive {
-				elapsed := now - tr.poseStart
-				if el.Pose.Animation.Done(elapsed) {
+				if k, done := el.Pose.Animation.Eval(now - tr.poseStart); done {
 					tr.poseActive = false
 					applyPoseTarget(&res.poseStyle.Pose, el.Pose.Target)
 				} else {
-					k := el.Pose.Animation.Progress(elapsed)
 					applyPoseTarget(&res.poseStyle.Pose, lerpTransform(tr.fromPose, el.Pose.Target, k))
 				}
 			} else {
@@ -248,8 +241,7 @@ func stepContentTransitionTrack(el *Element, layout *hk.TextLayout, col hk.Color
 		ct.lastNow = now
 	}
 	if ct.active {
-		elapsed := now - ct.start
-		if ct.anim.Done(elapsed) {
+		if k, done := ct.anim.Eval(now - ct.start); done {
 			ct.active = false
 			ct.morph.Reset()
 			ct.oldLayout = nil
@@ -257,7 +249,7 @@ func stepContentTransitionTrack(el *Element, layout *hk.TextLayout, col hk.Color
 			if ct.morphing {
 				ct.morph.Pair(layout)
 			}
-			return ct, ct.anim.Progress(elapsed), true
+			return ct, k, true
 		}
 	}
 	return ct, 0, false
@@ -270,8 +262,8 @@ func (c *paintCtx) paintElement(p *hk.Painter, el *Element, ox, oy, frameOX, fra
 	}
 	x, y := ox+el.X, oy+el.Y
 	fx, fy := frameOX+el.X, frameOY+el.Y
-	box := hk.Rect{X: x, Y: y, W: el.W, H: el.H}
-	frameBox := hk.Rect{X: fx, Y: fy, W: el.W, H: el.H}
+	box := geom.Rect{X: x, Y: y, W: el.W, H: el.H}
+	frameBox := geom.Rect{X: fx, Y: fy, W: el.W, H: el.H}
 
 	ev := evalElementAnimState(el, frameBox, c.anim, c.now)
 	extraDX, extraDY := ev.extraDX, ev.extraDY
@@ -301,27 +293,37 @@ func (c *paintCtx) paintElement(p *hk.Painter, el *Element, ox, oy, frameOX, fra
 		}
 
 		paintBody := func(target *hk.Painter) {
-			if totalBlur > 0 {
-				margin := elementInkMargin(el)
-				paintIn := func(tp *hk.Painter) {
-					tp.BlurAt(box, totalBlur, margin, func(lp *hk.Painter, lx, ly float32) {
-						sub := paintCtx{theme: c.theme, anim: c.anim, now: c.now}
-						sub.paintElement(lp, el, lx-el.X, ly-el.Y, frameOX, frameOY, 1, true)
-					})
+			if totalBlur > 0 || len(st.Effects) > 0 {
+				paintBase := func(tp *hk.Painter, curBox geom.Rect) {
+					sub := paintCtx{theme: c.theme, anim: c.anim, now: c.now}
+					sub.paintElement(tp, el, curBox.X-el.X, curBox.Y-el.Y, frameOX, frameOY, 1, true)
 				}
-				if ownOp < 1 {
-					target.Opacity(ownOp, func() { paintIn(target) })
-				} else {
-					paintIn(target)
+				paintContent := paintBase
+				if len(st.Effects) > 0 {
+					var applyChain func(tp *hk.Painter, curBox geom.Rect, idx int)
+					applyChain = func(tp *hk.Painter, curBox geom.Rect, idx int) {
+						tp.LayerAt(curBox, st.Effects[idx], func(lp *hk.Painter, lx, ly float32) {
+							nextBox := geom.Rect{X: lx, Y: ly, W: curBox.W, H: curBox.H}
+							if idx == 0 {
+								paintBase(lp, nextBox)
+								return
+							}
+							applyChain(lp, nextBox, idx-1)
+						})
+					}
+					paintContent = func(tp *hk.Painter, curBox geom.Rect) {
+						applyChain(tp, curBox, len(st.Effects)-1)
+					}
 				}
-				return
-			}
-			if st.Effect != nil {
 				paintIn := func(tp *hk.Painter) {
-					tp.LayerAt(box, st.Effect, func(lp *hk.Painter, lx, ly float32) {
-						sub := paintCtx{theme: c.theme, anim: c.anim, now: c.now}
-						sub.paintElement(lp, el, lx-el.X, ly-el.Y, frameOX, frameOY, 1, true)
-					})
+					if totalBlur > 0 {
+						margin := elementInkMargin(el)
+						tp.BlurAt(box, totalBlur, margin, func(lp *hk.Painter, lx, ly float32) {
+							paintContent(lp, geom.Rect{X: lx, Y: ly, W: box.W, H: box.H})
+						})
+						return
+					}
+					paintContent(tp, box)
 				}
 				if ownOp < 1 {
 					target.Opacity(ownOp, func() { paintIn(target) })
@@ -338,7 +340,7 @@ func (c *paintCtx) paintElement(p *hk.Painter, el *Element, ox, oy, frameOX, fra
 						c.paintSelf(lp, el, x, y, fx, fy, box, totalOp, bgOverride)
 					} else {
 						sub := paintCtx{theme: c.theme, anim: c.anim, now: c.now}
-						sub.paintSelf(lp, el, lx, ly, fx, fy, hk.Rect{X: lx, Y: ly, W: el.W, H: el.H}, 1, bgOverride)
+						sub.paintSelf(lp, el, lx, ly, fx, fy, geom.Rect{X: lx, Y: ly, W: el.W, H: el.H}, 1, bgOverride)
 					}
 				})
 				return
@@ -363,7 +365,7 @@ func (c *paintCtx) paintElement(p *hk.Painter, el *Element, ox, oy, frameOX, fra
 	c.paintSelf(p, el, x, y, fx, fy, box, curOpacity, bgOverride)
 }
 
-func (c *paintCtx) paintSelf(p *hk.Painter, el *Element, x, y, fx, fy float32, box hk.Rect, curOpacity float32, bg hk.Color) {
+func (c *paintCtx) paintSelf(p *hk.Painter, el *Element, x, y, fx, fy float32, box geom.Rect, curOpacity float32, bg hk.Color) {
 	st := &el.Style
 	underMark := len(c.under)
 	prevSub := p.SetSubpixel(false)
@@ -480,7 +482,7 @@ func (c *paintCtx) paintSelf(p *hk.Painter, el *Element, x, y, fx, fy float32, b
 			innerRadii := radii
 			if st.BorderWidth > 0 {
 				bw := st.BorderWidth
-				inner = hk.Rect{X: box.X + bw, Y: box.Y + bw, W: max(box.W-2*bw, 0), H: max(box.H-2*bw, 0)}
+				inner = geom.Rect{X: box.X + bw, Y: box.Y + bw, W: max(box.W-2*bw, 0), H: max(box.H-2*bw, 0)}
 				for i := range innerRadii {
 					innerRadii[i] = max(innerRadii[i]-bw, 0)
 				}
@@ -523,7 +525,7 @@ func (c *paintCtx) paintTextElement(p *hk.Painter, el *Element, bx, by, fx, fy f
 				p.MorphText(&ct.morph, layout, bx, by, padL, padT, v, ts.color, ts.shadow, ts.stroke)
 				return
 			case ct.numeric && ct.oldLayout != nil:
-				p.RollText(ct.oldLayout, layout, ct.oldText, el.Text, tx, ty, v, hk.Rect{X: tx, Y: ty, W: cw, H: el.H}, ts.color)
+				p.RollText(ct.oldLayout, layout, ct.oldText, el.Text, tx, ty, v, geom.Rect{X: tx, Y: ty, W: cw, H: el.H}, ts.color)
 				return
 			case ct.oldLayout != nil:
 				p.Opacity(1-v, func() { p.Text(ct.oldLayout, tx, ty, ts.color) })
@@ -551,7 +553,7 @@ func (c *paintCtx) paintTextElement(p *hk.Painter, el *Element, bx, by, fx, fy f
 			return
 		}
 		const far = 1e6
-		p.Clip(hk.Rect{X: tx, Y: -far, W: cw, H: 2 * far}, 0, paintPlain)
+		p.Clip(geom.Rect{X: tx, Y: -far, W: cw, H: 2 * far}, 0, paintPlain)
 		return
 	}
 	paintPlain()

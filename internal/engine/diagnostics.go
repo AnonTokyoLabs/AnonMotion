@@ -17,6 +17,7 @@ import (
 	amencoder "github.com/AnonTokyoLabs/AnonMotion/internal/encoder"
 	ammedia "github.com/AnonTokyoLabs/AnonMotion/internal/engine/media"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 //go:embed benchmark_scene.tsx
@@ -158,7 +159,7 @@ func probeRenderers(ctx context.Context) RendererStatus {
 		Frames: 1,
 		Draw: func(p *hk.Painter, _ hk.Frame) {
 			w, h := p.Size()
-			p.Fill(hk.Rect{W: w, H: h}, hk.RGB(15, 23, 42), 0)
+			p.Fill(geom.Rect{W: w, H: h}, hk.RGB(15, 23, 42), 0)
 		},
 	}
 

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 // addTriangleAxisAligned emits a triangle strictly in the axis-aligned (cos=1, sin=0)
@@ -32,7 +33,7 @@ func (b *TriBatch) addTriangleAxisAligned(p0, p1, p2 [2]float32, ext0, ext1, ext
 	col := style.rgba
 	opaque := style.opaque
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, geom.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		nx0, ny0, c0,
 		nx1, ny1, c1,
@@ -47,7 +48,7 @@ func (b *TriBatch) addTriangleAxisAligned(p0, p1, p2 [2]float32, ext0, ext1, ext
 	b.runs = append(b.runs, triRun{cos: 1, sin: 0, start: idx, count: 1})
 }
 
-func sumQuadArea(quads []hk.Rect) float64 {
+func sumQuadArea(quads []geom.Rect) float64 {
 	var total float64
 	for _, q := range quads {
 		total += float64(q.W) * float64(q.H)
@@ -157,10 +158,10 @@ func TestTriBatchOBBAreaAndRunMerging(t *testing.T) {
 func TestTriBatchOBBPixelEquivalence(t *testing.T) {
 	// Include triangles across all quadrants and near top-right (where R(-theta) yields negative Y).
 	tris := [][3][2]float32{
-		{{20, 20}, {220, 180}, {28, 12}},      // ~39° needle
-		{{240, 15}, {70, 175}, {246, 22}},     // ~137° needle (negative rotated Y)
-		{{10, 100}, {250, 130}, {10, 110}},    // shallow ~7° needle
-		{{120, 10}, {145, 190}, {128, 10}},    // steep ~82° needle
+		{{20, 20}, {220, 180}, {28, 12}},   // ~39° needle
+		{{240, 15}, {70, 175}, {246, 22}},  // ~137° needle (negative rotated Y)
+		{{10, 100}, {250, 130}, {10, 110}}, // shallow ~7° needle
+		{{120, 10}, {145, 190}, {128, 10}}, // steep ~82° needle
 	}
 	styles := []triStyle{
 		makeTriStyle(hk.RGB(240, 120, 200)),
@@ -268,18 +269,18 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 
 	var cmds []DrawCmd
 	for _, tc := range cases {
-		rect := hk.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
+		rect := geom.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
 		if !TryEmitGPURadialCircle(&cmds, rect, tc.r, tc.spec) {
 			t.Fatalf("expected TryEmitGPURadialCircle to accept concentric circle %+v", tc)
 		}
 	}
-	if len(cmds) != 1 || cmds[0].Kind != CmdRadialCircleBatch || len(cmds[0].RadialCircles.Quads) != 3 {
+	if len(cmds) != 1 || cmds[0].Kind != CmdRadialCircleBatch || len(cmds[0].RadialCircleBatch().Quads) != 3 {
 		t.Fatalf("expected 3 circles merged into 1 CmdRadialCircleBatch, got %+v", cmds)
 	}
 
 	// Non-concentric or 4-stop gradients must fall back cleanly.
 	var fallback []DrawCmd
-	if TryEmitGPURadialCircle(&fallback, hk.Rect{X: 0, Y: 0, W: 100, H: 100}, 50, GradSpec{
+	if TryEmitGPURadialCircle(&fallback, geom.Rect{X: 0, Y: 0, W: 100, H: 100}, 50, GradSpec{
 		Mode: GradRadial, X0: 40, Y0: 50, X1: 50, Y1: 50, R0: 0, R1: 50,
 		Stops: []hk.GradientStop{{At: 0, Color: hk.RGB(255, 0, 0)}, {At: 1, Color: hk.RGBA(0, 0, 0, 0)}},
 	}) {
@@ -287,11 +288,11 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 	}
 
 	got := renderDraw(260, 200, 1, func(p *hk.Painter) {
-		cmds[0].RadialCircles.Draw(p)
+		cmds[0].RadialCircleBatch().Draw(p)
 	})
 	want := renderDraw(260, 200, 1, func(p *hk.Painter) {
 		for _, tc := range cases {
-			rect := hk.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
+			rect := geom.Rect{X: tc.cx - tc.r, Y: tc.cy - tc.r, W: tc.r * 2, H: tc.r * 2}
 			stops := tc.spec.Stops
 			if tc.spec.R0 > 0 {
 				remapped := make([]hk.GradientStop, 0, len(stops)+1)
@@ -301,7 +302,7 @@ func TestRadialCircleBatchPixelEquivalenceAndMerging(t *testing.T) {
 				}
 				stops = remapped
 			}
-			p.FillRadialGradient(rect, hk.RadialGradient{Center: hk.Point{X: 0.5, Y: 0.5}, Radius: tc.spec.R1, Stops: stops}, tc.r)
+			p.FillGradient(rect, hk.RadialGradient{Center: geom.Point{X: 0.5, Y: 0.5}, Radius: tc.spec.R1, Stops: stops}, tc.r)
 		}
 	})
 	assertImagesClose(t, "RadialCircleBatch vs FillRadialGradient", got, want, 2, 0.001)

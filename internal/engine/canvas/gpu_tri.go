@@ -12,10 +12,10 @@ import (
 
 const triInstanceStride = 16
 
-//go:embed shaders/tri.kage
+//go:embed shaders/tri.ts
 var gpuTriShaderSrc string
 
-//go:embed shaders/tri_grad.kage
+//go:embed shaders/tri_grad.ts
 var gpuTriGradShaderSrc string
 
 var (
@@ -24,8 +24,7 @@ var (
 )
 
 func colorToVec4(c hk.Color) [4]float32 {
-	s := c.SRGB()
-	return [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0}
+	return [4]float32{float32(c.R) / 255.0, float32(c.G) / 255.0, float32(c.B) / 255.0, float32(c.A) / 255.0}
 }
 
 type GradMode uint8
@@ -45,7 +44,7 @@ type GradSpec struct {
 
 func (s GradSpec) isOpaque() bool {
 	for _, st := range s.Stops {
-		if st.Color.SRGB().A < 255 {
+		if st.Color.A < 255 {
 			return false
 		}
 	}
@@ -147,7 +146,7 @@ func (g *TriGradBatch) Draw(p *hk.Painter) {
 			rG1 = [2]float32{g.grad.X1 - theta, 0}
 		}
 		opts := baseUniforms(rG0, rG1)
-		p.Transform(hk.Matrix{A: c, B: s, C: -s, D: c}, func() {
+		p.Transform(geom.Matrix{A: c, B: s, C: -s, D: c}, func() {
 			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, opts)
 		})
 	}
@@ -159,11 +158,7 @@ type triStyle struct {
 }
 
 func makeTriStyle(c hk.Color) triStyle {
-	s := c.SRGB()
-	return triStyle{
-		rgba:   [4]float32{float32(s.R) / 255.0, float32(s.G) / 255.0, float32(s.B) / 255.0, float32(s.A) / 255.0},
-		opaque: s.A == 255,
-	}
+	return triStyle{rgba: colorToVec4(c), opaque: c.A == 255}
 }
 
 func triEdgeMode(isExt, opaque bool, pa, pb [2]float32) float32 {
@@ -188,7 +183,7 @@ type triRun struct {
 // 6 canonical 15-degree buckets over [0°, 90°) — rotating by k*90° produces
 // the exact same tight OBB, so both +45° and -45° diagonal strokes share bucket 3.
 var obbBucketCosSin = [6][2]float32{
-	{1, 0},                                    // 0°
+	{1, 0}, // 0°
 	{0.9659258262890683, 0.25881904510252074}, // 15°
 	{0.8660254037844387, 0.5},                 // 30°
 	{0.7071067811865476, 0.7071067811865476},  // 45°
@@ -244,7 +239,7 @@ func nearestOBBBucket(uy float32) [2]float32 {
 }
 
 type TriBatch struct {
-	Quads []hk.Rect
+	Quads []geom.Rect
 	data  []float32
 	runs  []triRun
 }
@@ -258,7 +253,7 @@ func (b *TriBatch) reserve(extraTris int) {
 		if newCap < 64 {
 			newCap = 64
 		}
-		nq := make([]hk.Rect, len(b.Quads), newCap)
+		nq := make([]geom.Rect, len(b.Quads), newCap)
 		copy(nq, b.Quads)
 		b.Quads = nq
 	}
@@ -273,6 +268,84 @@ func (b *TriBatch) reserve(extraTris int) {
 	}
 }
 
+func (b *TriBatch) appendRun(idx int, useCos, useSin float32) {
+	if n := len(b.runs); n > 0 {
+		last := &b.runs[n-1]
+		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
+			last.count++
+			return
+		}
+	}
+	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+}
+
+// chooseOBB selects a tight quantized or exact OBB orientation for skinny
+// diagonal shapes while keeping tiny shapes in the active batch run.
+func (b *TriBatch) chooseOBB(
+	shapeArea, triggerRatio, reuseRatio, exactRatio float32,
+	axis func() (ux, uy float32, ok bool),
+	bounds func(c, s float32) (minX, minY, maxX, maxY, area float32),
+) (minX, minY, maxX, maxY, useCos, useSin float32, ok bool) {
+	var aabbArea float32
+	minX, minY, maxX, maxY, aabbArea = bounds(1, 0)
+	if maxX <= minX || maxY <= minY {
+		return 0, 0, 0, 0, 1, 0, false
+	}
+	useCos, useSin = 1, 0
+
+	if aabbArea <= 256 {
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				minX, minY, maxX, maxY, _ = bounds(last.cos, last.sin)
+				useCos, useSin = last.cos, last.sin
+			}
+		}
+	} else if aabbArea > shapeArea*triggerRatio {
+		chosen := false
+		if n := len(b.runs); n > 0 {
+			last := b.runs[n-1]
+			if last.cos != 1 || last.sin != 0 {
+				tMinX, tMinY, tMaxX, tMaxY, tArea := bounds(last.cos, last.sin)
+				if tArea < aabbArea*0.85 && (tArea <= shapeArea*reuseRatio || tArea <= 1600) {
+					minX, minY, maxX, maxY = tMinX, tMinY, tMaxX, tMaxY
+					useCos, useSin = last.cos, last.sin
+					chosen = true
+				}
+			}
+		}
+		if !chosen {
+			if ux, uy, hasAxis := axis(); hasAxis {
+				// Fold unit vector into [0°, 90°) by multiples of 90°.
+				if ux < 0 {
+					ux, uy = -ux, -uy
+				}
+				if uy < 0 {
+					ux, uy = -uy, ux
+				}
+				bk := nearestOBBBucket(uy)
+				bMinX, bMinY, bMaxX, bMaxY, bArea := bounds(bk[0], bk[1])
+				if bArea > 2500 && bArea > shapeArea*exactRatio {
+					eMinX, eMinY, eMaxX, eMaxY, eArea := bounds(ux, uy)
+					if eArea < aabbArea*0.85 && eArea < bArea*0.85 {
+						minX, minY, maxX, maxY = eMinX, eMinY, eMaxX, eMaxY
+						useCos, useSin = ux, uy
+						chosen = true
+					}
+				}
+				if !chosen && (bk[0] != 1 || bk[1] != 0) && bArea < aabbArea*0.85 {
+					minX, minY, maxX, maxY = bMinX, bMinY, bMaxX, bMaxY
+					useCos, useSin = bk[0], bk[1]
+				}
+			}
+		}
+	}
+	if maxX <= minX || maxY <= minY {
+		return 0, 0, 0, 0, 1, 0, false
+	}
+	return minX, minY, maxX, maxY, useCos, useSin, true
+}
+
 func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, style triStyle) {
 	area2 := (p1[0]-p0[0])*(p2[1]-p0[1]) - (p1[1]-p0[1])*(p2[0]-p0[0])
 	absArea2 := float32(math.Abs(float64(area2)))
@@ -283,38 +356,9 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 		p1, p2 = p2, p1
 		ext0, ext2 = ext2, ext0
 	}
-	triArea := absArea2 * 0.5
-	rp0, rp1, rp2, minX, minY, maxX, maxY, aabbArea := triRotBounds(p0, p1, p2, 1, 0)
-	if maxX <= minX || maxY <= minY {
-		return
-	}
-	useCos, useSin := float32(1), float32(0)
-
-	// Decide orientation: keep tiny triangles in the active run to avoid
-	// splitting diagonal stroke batches on joins/caps; rotate skinny diagonal
-	// triangles into a tight quantized or exact OBB to eliminate AABB overdraw.
-	if aabbArea <= 256 {
-		if n := len(b.runs); n > 0 {
-			last := b.runs[n-1]
-			if last.cos != 1 || last.sin != 0 {
-				rp0, rp1, rp2, minX, minY, maxX, maxY, _ = triRotBounds(p0, p1, p2, last.cos, last.sin)
-				useCos, useSin = last.cos, last.sin
-			}
-		}
-	} else if aabbArea > triArea*2.6 {
-		chosen := false
-		if n := len(b.runs); n > 0 {
-			last := b.runs[n-1]
-			if last.cos != 1 || last.sin != 0 {
-				tr0, tr1, tr2, tMinX, tMinY, tMaxX, tMaxY, tArea := triRotBounds(p0, p1, p2, last.cos, last.sin)
-				if tArea < aabbArea*0.85 && (tArea <= triArea*3.2 || tArea <= 1600) {
-					rp0, rp1, rp2, minX, minY, maxX, maxY = tr0, tr1, tr2, tMinX, tMinY, tMaxX, tMaxY
-					useCos, useSin = last.cos, last.sin
-					chosen = true
-				}
-			}
-		}
-		if !chosen {
+	minX, minY, maxX, maxY, useCos, useSin, ok := b.chooseOBB(
+		absArea2*0.5, 2.6, 3.2, 3.5,
+		func() (float32, float32, bool) {
 			e0x, e0y := p1[0]-p0[0], p1[1]-p0[1]
 			e1x, e1y := p2[0]-p1[0], p2[1]-p1[1]
 			e2x, e2y := p0[0]-p2[0], p0[1]-p2[1]
@@ -326,36 +370,23 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 			if d2 > dMax {
 				ex, ey, dMax = e2x, e2y, d2
 			}
-			if dMax > 1e-6 {
-				invL := 1.0 / float32(math.Sqrt(float64(dMax)))
-				ux, uy := ex*invL, ey*invL
-				// Fold unit vector into [0°, 90°) by multiples of 90°.
-				if ux < 0 {
-					ux, uy = -ux, -uy
-				}
-				if uy < 0 {
-					ux, uy = -uy, ux
-				}
-				bk := nearestOBBBucket(uy)
-				br0, br1, br2, bMinX, bMinY, bMaxX, bMaxY, bArea := triRotBounds(p0, p1, p2, bk[0], bk[1])
-				if bArea > 2500 && bArea > triArea*3.5 {
-					er0, er1, er2, eMinX, eMinY, eMaxX, eMaxY, eArea := triRotBounds(p0, p1, p2, ux, uy)
-					if eArea < aabbArea*0.85 && eArea < bArea*0.85 {
-						rp0, rp1, rp2, minX, minY, maxX, maxY = er0, er1, er2, eMinX, eMinY, eMaxX, eMaxY
-						useCos, useSin = ux, uy
-						chosen = true
-					}
-				}
-				if !chosen && (bk[0] != 1 || bk[1] != 0) && bArea < aabbArea*0.85 {
-					rp0, rp1, rp2, minX, minY, maxX, maxY = br0, br1, br2, bMinX, bMinY, bMaxX, bMaxY
-					useCos, useSin = bk[0], bk[1]
-				}
+			if dMax <= 1e-6 {
+				return 0, 0, false
 			}
-		}
-	}
-
-	if maxX <= minX || maxY <= minY {
+			invL := 1.0 / float32(math.Sqrt(float64(dMax)))
+			return ex * invL, ey * invL, true
+		},
+		func(c, s float32) (float32, float32, float32, float32, float32) {
+			_, _, _, x0, y0, x1, y1, area := triRotBounds(p0, p1, p2, c, s)
+			return x0, y0, x1, y1, area
+		},
+	)
+	if !ok {
 		return
+	}
+	rp0, rp1, rp2 := p0, p1, p2
+	if useCos != 1 || useSin != 0 {
+		rp0, rp1, rp2 = rotPt(p0, useCos, useSin), rotPt(p1, useCos, useSin), rotPt(p2, useCos, useSin)
 	}
 	v0 := [2]float32{rp0[0] - minX, rp0[1] - minY}
 	v1 := [2]float32{rp1[0] - minX, rp1[1] - minY}
@@ -367,7 +398,7 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 	opaque := style.opaque
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, geom.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		nx0, ny0, c0,
 		nx1, ny1, c1,
@@ -375,20 +406,12 @@ func (b *TriBatch) addTriangle(p0, p1, p2 [2]float32, ext0, ext1, ext2 bool, sty
 		col[0], col[1], col[2], col[3],
 		triEdgeMode(ext0, opaque, p0, p1), triEdgeMode(ext1, opaque, p1, p2), triEdgeMode(ext2, opaque, p2, p0),
 	)
-	if n := len(b.runs); n > 0 {
-		last := &b.runs[n-1]
-		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
-			last.count++
-			return
-		}
-	}
-	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+	b.appendRun(idx, useCos, useSin)
 }
 
-func quadRotBounds(p0, p1, p2, p3 [2]float32, c, s float32) (rp0, rp1, rp2, rp3 [2]float32, minX, minY, maxX, maxY, area float32) {
-	if c == 1 && s == 0 {
-		rp0, rp1, rp2, rp3 = p0, p1, p2, p3
-	} else {
+func quadRotBounds(p0, p1, p2, p3 [2]float32, c, s float32) (minX, minY, maxX, maxY, area float32) {
+	rp0, rp1, rp2, rp3 := p0, p1, p2, p3
+	if c != 1 || s != 0 {
 		rp0, rp1, rp2, rp3 = rotPt(p0, c, s), rotPt(p1, c, s), rotPt(p2, c, s), rotPt(p3, c, s)
 	}
 	minX = float32(math.Floor(float64(min(rp0[0], rp1[0], rp2[0], rp3[0])) - 1.5))
@@ -425,60 +448,14 @@ func (b *TriBatch) addStrokeQuad(p0, l0, r0, r1, l1 [2]float32, dx, dy, nx, ny, 
 		br1c = [2]float32{r1[0] + dx*hw, r1[1] + dy*hw}
 		extraLen += hw
 	}
-	quadArea := (lLen + rLen + 2*extraLen) * hw
-	_, _, _, _, minX, minY, maxX, maxY, aabbArea := quadRotBounds(bl0c, br0c, br1c, bl1c, 1, 0)
-	if maxX <= minX || maxY <= minY {
-		return true
-	}
-	useCos, useSin := float32(1), float32(0)
-
-	if aabbArea <= 256 {
-		if n := len(b.runs); n > 0 {
-			last := b.runs[n-1]
-			if last.cos != 1 || last.sin != 0 {
-				_, _, _, _, minX, minY, maxX, maxY, _ = quadRotBounds(bl0c, br0c, br1c, bl1c, last.cos, last.sin)
-				useCos, useSin = last.cos, last.sin
-			}
-		}
-	} else if aabbArea > quadArea*1.8 {
-		chosen := false
-		if n := len(b.runs); n > 0 {
-			last := b.runs[n-1]
-			if last.cos != 1 || last.sin != 0 {
-				_, _, _, _, tMinX, tMinY, tMaxX, tMaxY, tArea := quadRotBounds(bl0c, br0c, br1c, bl1c, last.cos, last.sin)
-				if tArea < aabbArea*0.85 && (tArea <= quadArea*2.6 || tArea <= 1600) {
-					minX, minY, maxX, maxY = tMinX, tMinY, tMaxX, tMaxY
-					useCos, useSin = last.cos, last.sin
-					chosen = true
-				}
-			}
-		}
-		if !chosen {
-			ux, uy := dx, dy
-			if ux < 0 {
-				ux, uy = -ux, -uy
-			}
-			if uy < 0 {
-				ux, uy = -uy, ux
-			}
-			bk := nearestOBBBucket(uy)
-			_, _, _, _, bMinX, bMinY, bMaxX, bMaxY, bArea := quadRotBounds(bl0c, br0c, br1c, bl1c, bk[0], bk[1])
-			if bArea > 2500 && bArea > quadArea*2.8 {
-				_, _, _, _, eMinX, eMinY, eMaxX, eMaxY, eArea := quadRotBounds(bl0c, br0c, br1c, bl1c, ux, uy)
-				if eArea < aabbArea*0.85 && eArea < bArea*0.85 {
-					minX, minY, maxX, maxY = eMinX, eMinY, eMaxX, eMaxY
-					useCos, useSin = ux, uy
-					chosen = true
-				}
-			}
-			if !chosen && (bk[0] != 1 || bk[1] != 0) && bArea < aabbArea*0.85 {
-				minX, minY, maxX, maxY = bMinX, bMinY, bMaxX, bMaxY
-				useCos, useSin = bk[0], bk[1]
-			}
-		}
-	}
-
-	if maxX <= minX || maxY <= minY {
+	minX, minY, maxX, maxY, useCos, useSin, ok := b.chooseOBB(
+		(lLen+rLen+2*extraLen)*hw, 1.8, 2.6, 2.8,
+		func() (float32, float32, bool) { return dx, dy, true },
+		func(c, s float32) (float32, float32, float32, float32, float32) {
+			return quadRotBounds(bl0c, br0c, br1c, bl1c, c, s)
+		},
+	)
+	if !ok {
 		return true
 	}
 	rp0, rn := p0, [2]float32{nx, ny}
@@ -511,7 +488,7 @@ func (b *TriBatch) addStrokeQuad(p0, l0, r0, r1, l1 [2]float32, dx, dy, nx, ny, 
 	}
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, geom.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	b.data = append(b.data,
 		rn[0], rn[1], cCenter,
 		snx, sny, sc,
@@ -519,14 +496,7 @@ func (b *TriBatch) addStrokeQuad(p0, l0, r0, r1, l1 [2]float32, dx, dy, nx, ny, 
 		col[0], col[1], col[2], col[3],
 		hw+2.0, m1, m2,
 	)
-	if n := len(b.runs); n > 0 {
-		last := &b.runs[n-1]
-		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
-			last.count++
-			return true
-		}
-	}
-	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+	b.appendRun(idx, useCos, useSin)
 	return true
 }
 
@@ -552,7 +522,7 @@ func (b *TriBatch) addRoundDot(p [2]float32, hw float32, style triStyle) {
 	col := style.rgba
 
 	idx := len(b.Quads)
-	b.Quads = append(b.Quads, hk.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
+	b.Quads = append(b.Quads, geom.Rect{X: minX, Y: minY, W: maxX - minX, H: maxY - minY})
 	// d0 = pos.y - cy, d1 = pos.x - cx, d2 = -(pos.x - cx) => ax = -abs(pos.x - cx).
 	b.data = append(b.data,
 		0, 1, -cy,
@@ -561,14 +531,7 @@ func (b *TriBatch) addRoundDot(p [2]float32, hw float32, style triStyle) {
 		col[0], col[1], col[2], col[3],
 		hw+2.0, 2.0, 2.0,
 	)
-	if n := len(b.runs); n > 0 {
-		last := &b.runs[n-1]
-		if last.cos == useCos && last.sin == useSin && last.count < shader.MaxInstances {
-			last.count++
-			return
-		}
-	}
-	b.runs = append(b.runs, triRun{cos: useCos, sin: useSin, start: idx, count: 1})
+	b.appendRun(idx, useCos, useSin)
 }
 
 func (b *TriBatch) Draw(p *hk.Painter) {
@@ -584,7 +547,7 @@ func (b *TriBatch) Draw(p *hk.Painter) {
 			continue
 		}
 		c, s := run.cos, run.sin
-		p.Transform(hk.Matrix{A: c, B: s, C: -s, D: c}, func() {
+		p.Transform(geom.Matrix{A: c, B: s, C: -s, D: c}, func() {
 			sh.DrawInstances(p, shader.Instances{Rects: q, Data: d, Stride: triInstanceStride}, shader.Options{})
 		})
 	}
@@ -592,18 +555,9 @@ func (b *TriBatch) Draw(p *hk.Painter) {
 
 func appendTriGradBatchCmd(cmds *[]DrawCmd, tmp TriBatch, grad GradSpec) {
 	if len(tmp.Quads) > 0 {
-		*cmds = append(*cmds, DrawCmd{Kind: CmdTriGradBatch, TriGrads: &TriGradBatch{Tris: tmp, grad: grad}})
+		*cmds = append(*cmds, MakeTriGradBatch(&TriGradBatch{Tris: tmp, grad: grad}))
 	}
 }
-
-type ringBBox struct{ minX, minY, maxX, maxY float32 }
-
-func computeRingBBox(r [][2]float32) ringBBox {
-	rb := geom.RingBounds(r)
-	return ringBBox{rb.X, rb.Y, rb.X + rb.W, rb.Y + rb.H}
-}
-
-func RingsBounds(rings [][][2]float32) hk.Rect { return geom.RingsBounds(rings) }
 
 func TriangulateRingInto(dst *TriBatch, ring [][2]float32, col hk.Color) bool {
 	style := makeTriStyle(col)
@@ -638,23 +592,24 @@ func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col hk.Color, ev
 	}
 	est := estimateRingTris(rings)
 	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdTriBatch {
-		dst := (*cmds)[n-1].Tris
-		prevQ, prevD, prevR := len(dst.Quads), len(dst.data), len(dst.runs)
-		prevLastCount := 0
-		if prevR > 0 {
-			prevLastCount = dst.runs[prevR-1].count
-		}
-		dst.reserve(est)
-		if !TriangulateRingsInto(dst, rings, col, evenOdd) {
-			dst.Quads = dst.Quads[:prevQ]
-			dst.data = dst.data[:prevD]
-			dst.runs = dst.runs[:prevR]
+		if dst := (*cmds)[n-1].TriBatch(); dst != nil {
+			prevQ, prevD, prevR := len(dst.Quads), len(dst.data), len(dst.runs)
+			prevLastCount := 0
 			if prevR > 0 {
-				dst.runs[prevR-1].count = prevLastCount
+				prevLastCount = dst.runs[prevR-1].count
 			}
-			return false
+			dst.reserve(est)
+			if !TriangulateRingsInto(dst, rings, col, evenOdd) {
+				dst.Quads = dst.Quads[:prevQ]
+				dst.data = dst.data[:prevD]
+				dst.runs = dst.runs[:prevR]
+				if prevR > 0 {
+					dst.runs[prevR-1].count = prevLastCount
+				}
+				return false
+			}
+			return true
 		}
-		return true
 	}
 	dst := &TriBatch{}
 	dst.reserve(est)
@@ -662,7 +617,7 @@ func TryEmitGPUFillRings(cmds *[]DrawCmd, rings [][][2]float32, col hk.Color, ev
 		return false
 	}
 	if len(dst.Quads) > 0 {
-		*cmds = append(*cmds, DrawCmd{Kind: CmdTriBatch, Tris: dst})
+		*cmds = append(*cmds, MakeTriBatch(dst))
 	}
 	return true
 }

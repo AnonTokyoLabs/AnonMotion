@@ -78,8 +78,8 @@ type videoPassState struct {
 	poolWorkers    int
 	hasAudioPass   bool
 	enablePrefetch bool
-	hasPremixed    bool
-	premixedAudio  *hk.Sound
+	hasPremixed bool
+	premixedPCM []int16
 
 	poolOnce sync.Once
 	poolMu   sync.Mutex
@@ -369,8 +369,8 @@ func (vm *workerVM) precomputeFrameAt(frameIdx int, sub float64) *precompFrame {
 	vm.precomp = nil
 	vm.precompOut = pf
 	vm.frameShaderGen++
-	vm.frameShaderDescs = vm.frameShaderDescs[:0]
-	vm.frameMat3Ds = vm.frameMat3Ds[:0]
+	vm.shaderDescSlab.resetFrame()
+	vm.mat3DSlab.resetFrame()
 	vm.frameStack.Reset()
 	vm.frameStack.Push(f)
 	defer func() {

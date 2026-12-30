@@ -13,7 +13,9 @@ export interface EffectDescriptor {
   readonly __amEffect: true;
   readonly __amShader?: true;
   readonly name: string;
-  readonly kage: string;
+  readonly hlsl: string;
+  readonly msl: string;
+  readonly glsl: string;
   readonly uniforms: Record<string, any>;
   readonly maxOffset?: [number, number];
   readonly enabled?: boolean;

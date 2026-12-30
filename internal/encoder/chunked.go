@@ -20,7 +20,6 @@ type chunkPlan struct {
 	encWorkers     int
 	totalJSWorkers int
 	enc            hk.Encoder
-	selfExe        string
 	ffmpegPath     string
 	preArgs        []string
 	videoArgs      []string
@@ -102,9 +101,6 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 	if src.HasStatefulUI {
 		warmup = min(int(math.Ceil(max(comp.FPS, 1))), 30)
 	}
-	if p.enc == hk.FFmpeg {
-		defer withProxyEnv(p.ffmpegPath, p.preArgs, p.videoArgs, true)()
-	}
 
 	numChunks := planChunkCount(total, p.encWorkers, warmup, p.enc)
 	needsPrefetch := src.PrefetchCapable && p.totalJSWorkers > p.encWorkers
@@ -154,7 +150,10 @@ func renderVideoChunked(ctx context.Context, src Source, outPath string, opts Op
 				chunkOpts.From, chunkOpts.To = cWarmup, cWarmup+(cTo-cFrom)
 				chunkOpts.Workers, chunkOpts.ConstantFrameRate, chunkOpts.Encoder = 1, true, p.enc
 				if p.enc == hk.FFmpeg {
-					chunkOpts.FFmpeg = p.selfExe
+					chunkOpts.FFmpeg = p.ffmpegPath
+					chunkOpts.FFmpegPreArgs = p.preArgs
+					chunkOpts.FFmpegVideoArgs = p.videoArgs
+					chunkOpts.NoFaststart = true
 				}
 				if opts.Progress != nil {
 					prevDone := 0

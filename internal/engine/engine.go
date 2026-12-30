@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"sync"
 	"sync/atomic"
 
@@ -15,6 +14,7 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 )
@@ -312,8 +312,8 @@ type zeroMarginEffect struct {
 	inner hk.LayerEffect
 }
 
-func (z zeroMarginEffect) EffectMargin() hk.Point { return hk.Point{} }
-func (z zeroMarginEffect) PaintEffect(p *hk.Painter, box hk.Rect, content *hk.Bitmap, inset hk.Point) {
+func (z zeroMarginEffect) EffectMargin() geom.Point { return geom.Point{} }
+func (z zeroMarginEffect) PaintEffect(p *hk.Painter, box geom.Rect, content *hk.Bitmap, inset geom.Point) {
 	z.inner.PaintEffect(p, box, content, inset)
 }
 
@@ -345,8 +345,11 @@ func (e *Engine) Composition() hk.Composition {
 		},
 	}
 	if e.HasAudio() {
-		comp.AudioTrack = func(f hk.Frame) {
-			e.renderAudioFrame(f)
+		comp.AudioPCM = func(_ context.Context, from, to int) ([]int16, error) {
+			if ps := e.activePass.Load(); ps != nil && ps.hasPremixed && ps.from == from && ps.to == to {
+				return ps.premixedPCM, nil
+			}
+			return e.MixSoundtrackPCM(from, to)
 		}
 	}
 	return comp
@@ -371,57 +374,15 @@ func (e *Engine) withVideoPassMode(ctx context.Context, from, to, workers int, h
 		ps.ensurePool(e)
 	}
 	if hasAudioPass && e.HasAudio() {
-		mixed, err := e.mixSoundtrackFloat32(from, to)
+		pcm, err := e.MixSoundtrackPCM(from, to)
 		if err != nil {
 			return err
 		}
 		ps.hasPremixed = true
-		if len(mixed) > 0 {
-			samples := mixed
-			if from > 0 {
-				fps := e.spec.FPS
-				if fps <= 0 {
-					fps = 30
-				}
-				padSamples := int(math.Round(float64(from) * playerSampleRate / fps))
-				if padSamples > 0 {
-					padded := make([]float32, padSamples*2+len(mixed))
-					copy(padded[padSamples*2:], mixed)
-					samples = padded
-				}
-			}
-			ps.premixedAudio = hk.SoundOf(playerSampleRate, 2, samples)
-		}
+		ps.premixedPCM = pcm
 	}
 	e.activePass.Store(ps)
 	return fn()
-}
-
-func (e *Engine) renderAudioFrame(f hk.Frame) {
-	if e.Err() != nil || !e.HasAudio() {
-		return
-	}
-	if ps := e.activePass.Load(); ps != nil && ps.hasPremixed {
-		idx := f.Index()
-		if ps.premixedAudio != nil && idx >= ps.from && idx < ps.to {
-			f.Audio(ps.premixedAudio, hk.AudioOptions{Volume: 1})
-		}
-		return
-	}
-	e.audioMu.Lock()
-	defer e.audioMu.Unlock()
-	if e.audioVM == nil {
-		vm, err := e.newBoundVM(defaultWorkerMemoryLimit)
-		if err != nil {
-			e.recordErr(err)
-			return
-		}
-		e.audioVM = vm
-	}
-	vm := e.audioVM
-	vm.audioOnly, vm.precomp, vm.audioCollector, vm.muteAudio = true, nil, nil, false
-	defer func() { vm.audioOnly = false }()
-	e.recordErr(vm.render(f))
 }
 
 func (e *Engine) paintRootNode(p *hk.Painter, vm *workerVM, root *ui.Element, f hk.Frame) {
@@ -608,9 +569,9 @@ type workerVM struct {
 	theme         *ui.Theme
 	anim          *ui.AnimStore
 	retryRoot     *ui.Element
-	retryFrameIdx     int
-	retryExact        float64
-	retryActive       bool
+	retryFrameIdx int
+	retryExact    float64
+	retryActive   bool
 
 	frameStack        adt.Stack[hk.Frame]
 	stacks            adt.Stack[siblingStack]
@@ -618,7 +579,6 @@ type workerVM struct {
 	motionAnims       map[string]*motionValueState
 	motionColorAnims  map[string]*motionColorState
 	motionStartTimes  map[string]motionStartEntry
-	textStyles        adt.Stack[inheritedTextStyle]
 	contextStack      adt.Stack[contextEntry]
 	rootFrameIdx      int
 	audioOnly         bool
@@ -635,15 +595,20 @@ type workerVM struct {
 	vcBitmapCache     map[uint64]*vcCacheEntry
 	vcCacheFrame      uint64
 	renderTexSlots    []*hk.Bitmap
-	shaderPadFn       *engine.Object
-	audioDummyShader  *engine.Object
-	frameShaderDescs  []*compiledShaderDesc
-	frameShaderGen    uint64
-	permShaderDescs   []*compiledShaderDesc
-	frameMat3Ds       []*compiledMaterial3D
-	permMat3Ds        []*compiledMaterial3D
-	audioDummyMat3D   *engine.Object
-	mat3DProto        *engine.Object
+	shaderPadFn      *engine.Object
+	audioDummyShader *engine.Object
+	shaderDescSlab   frameSlab[*compiledShaderDesc]
+	mat3DSlab        frameSlab[*compiledMaterial3D]
+	frameShaderGen   uint64
+	audioDummyMat3D  *engine.Object
+	mat3DProto       *engine.Object
+
+	canvasCtxVal moejs.Value
+	canvasCmdCap int
+	canvasRec    canvasRecorder
+	lastColorJS  *engine.String
+	lastColorStr string
+	lastColor    hk.Color
 }
 
 func (vm *workerVM) resetAnimState() {
@@ -660,9 +625,8 @@ func (vm *workerVM) acquireOffscreenCanvas(slot, w, h int) *hk.Canvas {
 		vm.offscreenCanvases = append(vm.offscreenCanvases, nil)
 	}
 	if cv := vm.offscreenCanvases[slot]; cv != nil {
-		if cw, ch := cv.Size(); cw == w && ch == h {
-			return cv
-		}
+		cv.Resize(w, h)
+		return cv
 	}
 	cv := hk.NewCanvas(w, h)
 	vm.offscreenCanvases[slot] = cv
@@ -965,19 +929,17 @@ func (vm *workerVM) buildTree(f hk.Frame) (*ui.Element, error) {
 	vm.rootFrameIdx, vm.offscreenSlot, vm.canvas3DSlot = fIdx, 0, 0
 	vm.renderTexSlots = nil
 	vm.frameShaderGen++
-	vm.frameShaderDescs = vm.frameShaderDescs[:0]
-	vm.frameMat3Ds = vm.frameMat3Ds[:0]
+	vm.shaderDescSlab.resetFrame()
+	vm.mat3DSlab.resetFrame()
 	vm.motionSlot = 0
 	vm.frameStack.Reset()
 	vm.frameStack.Push(f)
 	vm.stacks.Reset()
 	vm.stacks.Push(siblingStack{layerStage: true, fullViewport: true})
-	vm.textStyles.Reset()
 	vm.contextStack.Reset()
 	defer func() {
 		vm.frameStack.Reset()
 		vm.stacks.Reset()
-		vm.textStyles.Reset()
 		vm.contextStack.Reset()
 	}()
 
@@ -1160,20 +1122,17 @@ func (e *Engine) setupAssetsAPI(vm *workerVM) moejs.Value {
 		}),
 		"shader": moejs.NativeFunc(func(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
 			a0 := moejs.Arg(args, 0)
-			var src string
 			if a0.IsObject() {
-				if k, ok := propString(r, a0.AsObject(), engine.InternKey("kage")); ok && k != "" {
-					src = k
+				if cd, ok := vm.resolveShaderDesc(a0); ok && cd.shader != nil {
+					id := e.assets.RegisterShader(cd.shader)
+					return makeAssetHandle(r, "shader", id)
 				}
 			}
-			if src == "" {
-				s, err := r.ToString(a0)
-				if err != nil {
-					return moejs.Undefined(), err
-				}
-				src = s.GoString()
+			s, err := r.ToString(a0)
+			if err != nil {
+				return moejs.Undefined(), err
 			}
-			id, err := e.assets.CompileShader(src)
+			id, err := e.assets.CompileShader(s.GoString())
 			if err != nil {
 				return moejs.Undefined(), err
 			}

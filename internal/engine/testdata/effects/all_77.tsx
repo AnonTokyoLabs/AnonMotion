@@ -128,9 +128,12 @@ export default () => (
       for (let i = 0; i < ALL_EFFECTS.length; i++) {
         const e = ALL_EFFECTS[i];
         try {
-          assets.shader(e.kage);
+          if (!e.hlsl || e.hlsl.length === 0) {
+            throw new Error("empty HLSL output");
+          }
+          assets.shader(e);
         } catch (err) {
-          throw new Error("Effect #" + i + " (" + e.name + ") failed Kage compile: " + err);
+          throw new Error("Effect #" + i + " (" + e.name + ") failed shader compile: " + err);
         }
       }
       const variants: [string, fx.EffectDescriptor | null, string][] = [
@@ -142,10 +145,10 @@ export default () => (
         ["snowFall(layers=99->6)", fx.snowFall({ time: 0.8, layers: 99 }), "i < 6"],
       ];
       for (const [label, e, wantBound] of variants) {
-        if (!e || e.kage.indexOf(wantBound) < 0) {
-          throw new Error(label + " missing specialized loop bound " + wantBound + ":\n" + e?.kage);
+        if (!e || e.hlsl.indexOf(wantBound) < 0) {
+          throw new Error(label + " missing specialized loop bound " + wantBound + ":\n" + e?.hlsl);
         }
-        assets.shader(e.kage);
+        assets.shader(e);
       }
       return { count: ALL_EFFECTS.length };
     }}

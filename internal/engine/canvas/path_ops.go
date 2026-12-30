@@ -53,10 +53,6 @@ func BuildArcPath(cx, cy, r, startDeg, endDeg float64, sector bool) *hk.Path {
 	return &p
 }
 
-func AffineMatrixToTransform(a, b, c, d, e, f float64) hk.Matrix {
-	return geom.FromAffine6(a, b, c, d, e, f)
-}
-
 // flattenPathStream adaptively flattens an inline Canvas 2D path stream into
 // either closed polygon rings (closedFill=true) or simplified stroke polylines.
 func flattenPathStream(data []float32, pc, end int, closedFill bool) [][][2]float32 {
@@ -205,106 +201,45 @@ func FlattenStrokePolys(data []float32, pc, end int) [][][2]float32 {
 
 // DashPolys applies a Canvas 2D line dash pattern and offset to flattened polylines.
 func DashPolys(polys [][][2]float32, pattern []float32, offset float32) [][][2]float32 {
-	if len(pattern) == 0 {
+	pat, period := geom.NormalizeDash(pattern)
+	if period <= 1e-5 {
 		return polys
 	}
-	pat := pattern
-	if len(pat)%2 == 1 {
-		pat = append(append(make([]float32, 0, len(pattern)*2), pattern...), pattern...)
-	}
-	var totalPat float64
-	for _, d := range pat {
-		totalPat += float64(d)
-	}
-	if totalPat <= 1e-5 {
-		return polys
-	}
-	startOff := math.Mod(float64(offset), totalPat)
-	if startOff < 0 {
-		startOff += totalPat
-	}
-
+	var d geom.Dasher[float32]
 	var out [][][2]float32
 	for _, pts := range polys {
 		if len(pts) < 2 {
 			continue
 		}
-		patIdx, rem, off := 0, float64(pat[0]), startOff
-		for off > 0 {
-			if off >= rem {
-				off -= rem
-				patIdx = (patIdx + 1) % len(pat)
-				rem = float64(pat[patIdx])
-			} else {
-				rem -= off
-				off = 0
+		d.Dash(pts, false, pat, period, offset, func(seg [][2]float32, _ [2]float32, _ bool) {
+			if len(seg) >= 2 {
+				out = append(out, append([][2]float32(nil), seg...))
 			}
-		}
-		drawing := patIdx%2 == 0
-		var cur [][2]float32
-		if drawing {
-			cur = append(cur, pts[0])
-		}
-		for i := 1; i < len(pts); i++ {
-			ax, ay, bx, by := float64(pts[i-1][0]), float64(pts[i-1][1]), float64(pts[i][0]), float64(pts[i][1])
-			segLen := math.Hypot(bx-ax, by-ay)
-			if segLen <= 1e-6 {
-				continue
-			}
-			for pos := 0.0; pos < segLen-1e-6; {
-				step := min(rem, segLen-pos)
-				pos += step
-				rem -= step
-				t := pos / segLen
-				px, py := float32(ax+(bx-ax)*t), float32(ay+(by-ay)*t)
-				if drawing {
-					if len(cur) == 0 {
-						t0 := (pos - step) / segLen
-						cur = append(cur, [2]float32{float32(ax + (bx-ax)*t0), float32(ay + (by-ay)*t0)})
-					}
-					cur = append(cur, [2]float32{px, py})
-				}
-				if rem <= 1e-6 {
-					if drawing && len(cur) >= 2 {
-						out = append(out, cur)
-						cur = nil
-					}
-					patIdx = (patIdx + 1) % len(pat)
-					rem = float64(pat[patIdx])
-					drawing = patIdx%2 == 0
-					if drawing && pos < segLen-1e-6 {
-						cur = [][2]float32{{px, py}}
-					}
-				}
-			}
-		}
-		if drawing && len(cur) >= 2 {
-			out = append(out, cur)
-		}
+		})
 	}
 	return out
 }
 
 // DetectAxisAlignedRect checks if rings consists of a single axis-aligned 4-vertex rectangle.
-func DetectAxisAlignedRect(rings [][][2]float32) (hk.Rect, bool) {
+func DetectAxisAlignedRect(rings [][][2]float32) (geom.Rect, bool) {
 	if len(rings) != 1 || len(rings[0]) != 4 {
-		return hk.Rect{}, false
+		return geom.Rect{}, false
 	}
 	r := rings[0]
-	b := computeRingBBox(r)
+	b := geom.RingBounds(r)
+	maxX, maxY := b.X+b.W, b.Y+b.H
 	const eps = 1e-3
 	for _, pt := range r {
-		onX := math.Abs(float64(pt[0]-b.minX)) < eps || math.Abs(float64(pt[0]-b.maxX)) < eps
-		onY := math.Abs(float64(pt[1]-b.minY)) < eps || math.Abs(float64(pt[1]-b.maxY)) < eps
+		onX := math.Abs(float64(pt[0]-b.X)) < eps || math.Abs(float64(pt[0]-maxX)) < eps
+		onY := math.Abs(float64(pt[1]-b.Y)) < eps || math.Abs(float64(pt[1]-maxY)) < eps
 		if !onX || !onY {
-			return hk.Rect{}, false
+			return geom.Rect{}, false
 		}
 	}
-	w, h := b.maxX-b.minX, b.maxY-b.minY
-	if w <= 0 || h <= 0 {
-		return hk.Rect{}, false
+	if b.W <= 0 || b.H <= 0 {
+		return geom.Rect{}, false
 	}
-	return hk.Rect{X: b.minX, Y: b.minY, W: w, H: h}, true
+	return b, true
 }
 
 func simplifyCollinearInPlace(pts [][2]float32) [][2]float32 {
@@ -317,6 +252,6 @@ func SimplifyCollinear(pts [][2]float32) [][2]float32 {
 
 func EmitGPUStrokePolys(cmds *[]DrawCmd, polys [][][2]float32, lw float32, col hk.Color) {
 	for _, pts := range polys {
-		*cmds = append(*cmds, DrawCmd{Kind: CmdPolyline, Points: pts, Width: lw, Color: col})
+		*cmds = append(*cmds, MakePolyline(pts, lw, col))
 	}
 }

@@ -5,61 +5,46 @@ import (
 	"time"
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 )
 
 // AnimationOptions describes a spring or timed easing animation (matching TSX AnimationOptions).
 type AnimationOptions struct {
-	Spring    hk.SpringOptions
+	Spring    curve.SpringOptions
 	Duration  time.Duration
-	Ease      hk.Easing
+	Ease      curve.Easing
 	Delay     time.Duration
 	Oklab     bool
 	NonMotion bool
 }
 
-// Progress evaluates the normalized animation progress at elapsed time.
-func (a AnimationOptions) Progress(elapsed time.Duration) float32 {
-	if a.Delay > 0 {
-		elapsed -= a.Delay
-		if elapsed <= 0 {
-			return 0
-		}
-	}
-	if a.Duration > 0 && a.Spring == (hk.SpringOptions{}) {
-		if elapsed >= a.Duration {
-			return 1
-		}
-		t := float32(elapsed) / float32(a.Duration)
+// Eval evaluates normalized animation progress and completion in a single pass.
+func (a AnimationOptions) Eval(elapsed time.Duration) (float32, bool) {
+	if a.Duration > 0 && a.Spring == (curve.SpringOptions{}) {
 		ease := a.Ease
 		if ease == nil {
-			ease = hk.EaseOut
+			ease = curve.EaseOut
 		}
-		return ease(t)
+		return curve.AnimProgress(elapsed, a.Delay, a.Duration, ease, curve.SpringOptions{})
 	}
 	sp := a.Spring
-	if sp == (hk.SpringOptions{}) {
-		sp = hk.Smooth
+	if sp == (curve.SpringOptions{}) {
+		sp = curve.Smooth
 	}
-	return float32(sp.Progress(elapsed))
+	return curve.AnimProgress(elapsed, a.Delay, 0, nil, sp)
+}
+
+// Progress evaluates the normalized animation progress at elapsed time.
+func (a AnimationOptions) Progress(elapsed time.Duration) float32 {
+	p, _ := a.Eval(elapsed)
+	return p
 }
 
 // Done reports whether the animation has settled at elapsed time.
 func (a AnimationOptions) Done(elapsed time.Duration) bool {
-	if a.Delay > 0 {
-		elapsed -= a.Delay
-		if elapsed <= 0 {
-			return false
-		}
-	}
-	if a.Duration > 0 && a.Spring == (hk.SpringOptions{}) {
-		return elapsed >= a.Duration
-	}
-	sp := a.Spring
-	if sp == (hk.SpringOptions{}) {
-		sp = hk.Smooth
-	}
-	settle := sp.SettleTime()
-	return settle > 0 && elapsed >= settle
+	_, done := a.Eval(elapsed)
+	return done
 }
 
 // TransitionOptions configures declarative enter/exit/layout/color transitions
@@ -120,7 +105,7 @@ type contentTrack struct {
 type elementTrack struct {
 	seen         bool
 	enterStart   time.Duration
-	lastBox      hk.Rect
+	lastBox      geom.Rect
 	posStart     time.Duration
 	fromX, fromY float32
 	posActive    bool

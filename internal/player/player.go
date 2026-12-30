@@ -3,6 +3,7 @@ package player
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"sync"
 	"time"
@@ -150,6 +151,7 @@ type Player struct {
 	hkMu      sync.Mutex
 	hkEng     *engine.Engine
 	hkPlayer  *hk.Player
+	frameImg  *image.RGBA
 	frameBmp  *ui.Bitmap
 	frameW    int
 	frameH    int
@@ -551,10 +553,11 @@ func (p *Player) renderStageFrame(eng *engine.Engine, frame int) (*ui.Bitmap, []
 	if spec.Frames > 0 && frame >= spec.Frames {
 		frame = spec.Frames - 1
 	}
-	img, err := p.hkPlayer.RenderFrame(frame)
+	img, err := p.hkPlayer.RenderFrameRGBA(frame, p.frameImg)
 	if err != nil {
 		return nil, nil, err
 	}
+	p.frameImg = img
 	if jsErr := eng.Err(); jsErr != nil {
 		return nil, nil, jsErr
 	}
@@ -836,7 +839,13 @@ var ratePresets = []struct {
 	{"-1x", -1.0}, {"0.5x", 0.5}, {"1x", 1.0}, {"1.5x", 1.5}, {"2x", 2.0},
 }
 
-var playbackRateOptions = []string{"-1x", "0.5x", "1x", "1.5x", "2x"}
+var playbackRateOptions = func() []string {
+	out := make([]string, len(ratePresets))
+	for i, p := range ratePresets {
+		out[i] = p.label
+	}
+	return out
+}()
 
 func formatRateLabel(r float64) string {
 	for _, p := range ratePresets {

@@ -6,6 +6,7 @@ import (
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/math/lin"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 // GLTFMorphTarget holds sparse or dense per-vertex position/normal deltas for one glTF morph target.
@@ -16,8 +17,8 @@ type GLTFMorphTarget struct {
 
 // GLTFPrimitive holds one renderable primitive inside a glTF mesh (static or rigged/morphed).
 type GLTFPrimitive struct {
-	StaticMesh *hk.Mesh3D
-	Vertices   []hk.Vertex3D
+	StaticMesh *scene3d.Mesh
+	Vertices   []scene3d.Vertex
 	Tangents   [][4]float32
 	Indices    []uint32
 	Joints     [][4]uint16
@@ -70,14 +71,14 @@ type GLTFAnimation struct {
 // and returns a reusable dynamic hk.Mesh3D (tagged with cacheKey for zero GPU
 // buffer churn across frames).
 func SkinMesh(
-	base *hk.Mesh3D,
+	base *scene3d.Mesh,
 	skinIndices []uint32,
 	skinWeights []float32,
 	boneMatrices []float32,
 	bindMatrix [16]float32,
 	bindMatrixInv [16]float32,
 	cacheKey uint64,
-) *hk.Mesh3D {
+) *scene3d.Mesh {
 	if base == nil || base.VertexCount() == 0 {
 		return base
 	}
@@ -91,41 +92,56 @@ func SkinMesh(
 	}
 
 	// Pre-combine Three.js skinning transform per bone: M_i = bindMatrixInv * boneMat[i] * bindMatrix.
-	useBind := bindMatrix != ([16]float32{}) && !isIdentMat4(bindMatrix)
+	useBind := bindMatrix != ([16]float32{}) && !lin.Mat4(bindMatrix).IsIdentity()
 	combined := make([][16]float32, nBones)
 	for b := range nBones {
 		var bm [16]float32
 		copy(bm[:], boneMatrices[b*16:b*16+16])
 		if useBind {
-			combined[b] = mulMat4Col(bindMatrixInv, mulMat4Col(bm, bindMatrix))
+			combined[b] = lin.Mat4(bindMatrixInv).Mul(lin.Mat4(bm).Mul(bindMatrix))
 		} else {
 			combined[b] = bm
 		}
 	}
 
-	outVerts := make([]hk.Vertex3D, nVerts)
+	outVerts := make([]scene3d.Vertex, nVerts)
+	copy(outVerts, srcVerts)
 	var outTans [][4]float32
-	hasTan := len(srcTans) == nVerts
-	if hasTan {
+	if len(srcTans) == nVerts {
 		outTans = make([][4]float32, nVerts)
+		copy(outTans, srcTans)
 	}
+	applyLBS(outVerts, outTans, combined, func(i int) (joints [4]int, weights [4]float32) {
+		b4 := i * 4
+		return [4]int{int(skinIndices[b4]), int(skinIndices[b4+1]), int(skinIndices[b4+2]), int(skinIndices[b4+3])},
+			[4]float32{skinWeights[b4], skinWeights[b4+1], skinWeights[b4+2], skinWeights[b4+3]}
+	})
 
-	for i := range nVerts {
-		sv := srcVerts[i]
-		p := sv.Pos
-		n := sv.Normal
-		base4 := i * 4
+	if cacheKey != 0 {
+		return scene3d.NewDynamicMesh(cacheKey, outVerts, outTans, srcIdx)
+	}
+	return scene3d.NewMesh(outVerts, outTans, srcIdx)
+}
+
+// applyLBS performs 4-bone linear blend skinning in-place on verts (and optional tans).
+func applyLBS(verts []scene3d.Vertex, tans [][4]float32, boneMats [][16]float32, influences func(i int) ([4]int, [4]float32)) {
+	nBones := len(boneMats)
+	hasTan := len(tans) == len(verts)
+	for i := range verts {
+		p := verts[i].Pos
+		n := verts[i].Normal
+		js, ws := influences(i)
 		var px, py, pz, nx, ny, nz, tx, ty, tz, wSum float32
 		for k := range 4 {
-			w := skinWeights[base4+k]
+			w := ws[k]
 			if w == 0 {
 				continue
 			}
-			bi := int(skinIndices[base4+k])
+			bi := js[k]
 			if bi < 0 || bi >= nBones {
 				continue
 			}
-			m := combined[bi]
+			m := boneMats[bi]
 			px += (m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12]) * w
 			py += (m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13]) * w
 			pz += (m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14]) * w
@@ -133,7 +149,7 @@ func SkinMesh(
 			ny += (m[1]*n[0] + m[5]*n[1] + m[9]*n[2]) * w
 			nz += (m[2]*n[0] + m[6]*n[1] + m[10]*n[2]) * w
 			if hasTan {
-				t := srcTans[i]
+				t := tans[i]
 				tx += (m[0]*t[0] + m[4]*t[1] + m[8]*t[2]) * w
 				ty += (m[1]*t[0] + m[5]*t[1] + m[9]*t[2]) * w
 				tz += (m[2]*t[0] + m[6]*t[1] + m[10]*t[2]) * w
@@ -142,22 +158,14 @@ func SkinMesh(
 		}
 		if wSum > 1e-6 {
 			invW := 1.0 / wSum
-			p = [3]float32{px * invW, py * invW, pz * invW}
-			n = norm3f([3]float32{nx, ny, nz})
+			verts[i].Pos = [3]float32{px * invW, py * invW, pz * invW}
+			verts[i].Normal = lin.Vec3{nx, ny, nz}.Norm()
 			if hasTan {
-				tn := norm3f([3]float32{tx, ty, tz})
-				outTans[i] = [4]float32{tn[0], tn[1], tn[2], srcTans[i][3]}
+				tn := lin.Vec3{tx, ty, tz}.Norm()
+				tans[i] = [4]float32{tn[0], tn[1], tn[2], tans[i][3]}
 			}
-		} else if hasTan {
-			outTans[i] = srcTans[i]
 		}
-		outVerts[i] = hk.Vertex3D{Pos: p, Normal: n, UV: sv.UV}
 	}
-
-	if cacheKey != 0 {
-		return hk.NewDynamicMesh3D(cacheKey, outVerts, outTans, srcIdx)
-	}
-	return hk.NewMesh3D(outVerts, outTans, srcIdx)
 }
 
 // EvaluateGLTF evaluates an animated/skinned/morphed glTF 2.0 Model3D at timeSec
@@ -169,7 +177,7 @@ func EvaluateGLTF(
 	timeSec float64,
 	loop bool,
 	morphWeights []float32,
-	parentInsts []hk.Instance3D,
+	parentInsts []scene3d.Instance,
 	cacheKey uint64,
 	renderOrder int32,
 	castShadow, recvShadow bool,
@@ -196,10 +204,10 @@ func EvaluateGLTF(
 	if clip == nil && !model.IsRigged && len(morphWeights) == 0 {
 		draws := make([]hk.DrawCmd3D, 0, len(model.Parts))
 		for _, part := range model.Parts {
-			partInsts := make([]hk.Instance3D, len(parentInsts))
+			partInsts := make([]scene3d.Instance, len(parentInsts))
 			for k, in := range parentInsts {
 				partInsts[k] = in
-				partInsts[k].World = MulMat4Col(in.World, part.LocalWorld)
+				partInsts[k].World = lin.Mat4(in.World).Mul(part.LocalWorld)
 			}
 			draws = append(draws, hk.DrawCmd3D{
 				Mesh: part.Mesh, Material: part.Material, Instances: partInsts,
@@ -261,7 +269,7 @@ func EvaluateGLTF(
 			case "rotation":
 				v := evalGLTFChannelVec(ch, t, true)
 				if len(v) >= 4 {
-					rots[ni] = quatNormf([4]float32{v[0], v[1], v[2], v[3]})
+					rots[ni] = lin.Quat{v[0], v[1], v[2], v[3]}.Norm()
 				}
 			case "weights":
 				v := evalGLTFChannelVec(ch, t, false)
@@ -275,7 +283,7 @@ func EvaluateGLTF(
 	// Compute world matrices for all nodes via scene root traversal.
 	worlds := make([][16]float32, nNodes)
 	computed := make([]bool, nNodes)
-	ident := [16]float32{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+	ident := lin.Mat4Identity()
 	var evalWorld func(ni int) [16]float32
 	evalWorld = func(ni int) [16]float32 {
 		if ni < 0 || ni >= nNodes {
@@ -288,10 +296,10 @@ func EvaluateGLTF(
 		if useMat[ni] {
 			local = model.Nodes[ni].RestMatrix
 		} else {
-			local = trsMat4(trans[ni], rots[ni], scales[ni])
+			local = lin.ComposeTRS(trans[ni], rots[ni], scales[ni])
 		}
 		if p := model.Nodes[ni].Parent; p >= 0 {
-			worlds[ni] = mulMat4Col(evalWorld(p), local)
+			worlds[ni] = lin.Mat4(evalWorld(p)).Mul(local)
 		} else {
 			worlds[ni] = local
 		}
@@ -320,7 +328,7 @@ func EvaluateGLTF(
 		hasSkin := nd.Skin >= 0 && nd.Skin < len(model.Skins)
 		if hasSkin {
 			skin := &model.Skins[nd.Skin]
-			invMeshWorld = invertMat4Col(meshWorld)
+			invMeshWorld = lin.Mat4(meshWorld).Invert()
 			jointMats = make([][16]float32, len(skin.Joints))
 			for j, jNode := range skin.Joints {
 				jw := ident
@@ -331,7 +339,7 @@ func EvaluateGLTF(
 				if j < len(skin.InverseBind) {
 					ibm = skin.InverseBind[j]
 				}
-				jointMats[j] = mulMat4Col(invMeshWorld, mulMat4Col(jw, ibm))
+				jointMats[j] = lin.Mat4(invMeshWorld).Mul(lin.Mat4(jw).Mul(ibm))
 			}
 		}
 
@@ -349,10 +357,10 @@ func EvaluateGLTF(
 			if needsMorph || needsSkin {
 				mesh = deformGLTFPrim(pr, activeW, jointMats, needsSkin, cacheKey+partSlot)
 			}
-			partInsts := make([]hk.Instance3D, len(parentInsts))
+			partInsts := make([]scene3d.Instance, len(parentInsts))
 			for k, in := range parentInsts {
 				partInsts[k] = in
-				partInsts[k].World = MulMat4Col(in.World, meshWorld)
+				partInsts[k].World = lin.Mat4(in.World).Mul(meshWorld)
 			}
 			draws = append(draws, hk.DrawCmd3D{
 				Mesh: mesh, Material: pr.Material, Instances: partInsts,
@@ -363,9 +371,9 @@ func EvaluateGLTF(
 	return draws
 }
 
-func deformGLTFPrim(pr *GLTFPrimitive, morphW []float32, jointMats [][16]float32, doSkin bool, cacheKey uint64) *hk.Mesh3D {
+func deformGLTFPrim(pr *GLTFPrimitive, morphW []float32, jointMats [][16]float32, doSkin bool, cacheKey uint64) *scene3d.Mesh {
 	nVerts := len(pr.Vertices)
-	outVerts := make([]hk.Vertex3D, nVerts)
+	outVerts := make([]scene3d.Vertex, nVerts)
 	copy(outVerts, pr.Vertices)
 
 	// 1. Apply morph target deltas first.
@@ -393,57 +401,20 @@ func deformGLTFPrim(pr *GLTFPrimitive, morphW []float32, jointMats [][16]float32
 		copy(outTans, pr.Tangents)
 	}
 	if doSkin {
-		nJoints := len(jointMats)
-		for i := range nVerts {
-			p := outVerts[i].Pos
-			n := outVerts[i].Normal
+		applyLBS(outVerts, outTans, jointMats, func(i int) ([4]int, [4]float32) {
 			js := pr.Joints[i]
-			ws := pr.Weights[i]
-			var px, py, pz, nx, ny, nz, tx, ty, tz, wSum float32
-			for k := range 4 {
-				w := ws[k]
-				if w == 0 {
-					continue
-				}
-				ji := int(js[k])
-				if ji < 0 || ji >= nJoints {
-					continue
-				}
-				m := jointMats[ji]
-				px += (m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12]) * w
-				py += (m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13]) * w
-				pz += (m[2]*p[0] + m[6]*p[1] + m[10]*p[2] + m[14]) * w
-				nx += (m[0]*n[0] + m[4]*n[1] + m[8]*n[2]) * w
-				ny += (m[1]*n[0] + m[5]*n[1] + m[9]*n[2]) * w
-				nz += (m[2]*n[0] + m[6]*n[1] + m[10]*n[2]) * w
-				if outTans != nil {
-					t := outTans[i]
-					tx += (m[0]*t[0] + m[4]*t[1] + m[8]*t[2]) * w
-					ty += (m[1]*t[0] + m[5]*t[1] + m[9]*t[2]) * w
-					tz += (m[2]*t[0] + m[6]*t[1] + m[10]*t[2]) * w
-				}
-				wSum += w
-			}
-			if wSum > 1e-6 {
-				invW := 1.0 / wSum
-				outVerts[i].Pos = [3]float32{px * invW, py * invW, pz * invW}
-				outVerts[i].Normal = norm3f([3]float32{nx, ny, nz})
-				if outTans != nil {
-					tn := norm3f([3]float32{tx, ty, tz})
-					outTans[i] = [4]float32{tn[0], tn[1], tn[2], outTans[i][3]}
-				}
-			}
-		}
+			return [4]int{int(js[0]), int(js[1]), int(js[2]), int(js[3])}, pr.Weights[i]
+		})
 	} else {
 		for i := range nVerts {
-			outVerts[i].Normal = norm3f(outVerts[i].Normal)
+			outVerts[i].Normal = lin.Vec3(outVerts[i].Normal).Norm()
 		}
 	}
 
 	if cacheKey != 0 {
-		return hk.NewDynamicMesh3D(cacheKey, outVerts, outTans, pr.Indices)
+		return scene3d.NewDynamicMesh(cacheKey, outVerts, outTans, pr.Indices)
 	}
-	return hk.NewMesh3D(outVerts, outTans, pr.Indices)
+	return scene3d.NewMesh(outVerts, outTans, pr.Indices)
 }
 
 func evalGLTFChannelVec(ch *GLTFAnimChannel, t float32, isQuat bool) []float32 {
@@ -510,7 +481,7 @@ func evalGLTFChannelVec(ch *GLTFAnimChannel, t float32, isQuat bool) []float32 {
 		return out
 	}
 	if isQuat && stride == 4 {
-		q := quatSlerpf([4]float32{v0[0], v0[1], v0[2], v0[3]}, [4]float32{v1[0], v1[1], v1[2], v1[3]}, s)
+		q := lin.Quat{v0[0], v0[1], v0[2], v0[3]}.Slerp(lin.Quat{v1[0], v1[1], v1[2], v1[3]}, s)
 		copy(out, q[:])
 		return out
 	}
@@ -528,12 +499,3 @@ func hasNonZeroWeights(w []float32) bool {
 	}
 	return false
 }
-
-func isIdentMat4(m [16]float32) bool                   { return lin.Mat4(m).IsIdentity() }
-func norm3f(v [3]float32) [3]float32                   { return lin.Vec3(v).Norm() }
-func quatNormf(q [4]float32) [4]float32                { return lin.Quat(q).Norm() }
-func quatSlerpf(a, b [4]float32, t float32) [4]float32 { return lin.Quat(a).Slerp(b, t) }
-func trsMat4(t [3]float32, q [4]float32, s [3]float32) [16]float32 {
-	return lin.ComposeTRS(t, q, s)
-}
-func invertMat4Col(m [16]float32) [16]float32 { return lin.Mat4(m).Invert() }

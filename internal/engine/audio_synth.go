@@ -3,6 +3,7 @@ package engine
 import (
 	"math"
 
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
 )
@@ -92,10 +93,10 @@ func (a *AssetRegistry) SynthesizeTrack(vm *workerVM, durationSec float64, build
 			if t < attack {
 				env = t / attack
 			} else if envMode == "sustain" {
-				env = 1.0 - smoothstepF(0.86, 1.0, p)
+				env = 1.0 - curve.Smoothstep((p-0.86)/0.14)
 			} else {
 				rem := (t - attack) / max(durSec-attack, 0.001)
-				env = math.Exp(-4.5*rem) * (1.0 - smoothstepF(0.88, 1.0, p))
+				env = math.Exp(-4.5*rem) * (1.0 - curve.Smoothstep((p-0.88)/0.12))
 			}
 			val := sample * env * gain
 			addSample(idx, val*panL, val*panR)
@@ -234,8 +235,8 @@ func (a *AssetRegistry) SynthesizeTrack(vm *workerVM, durationSec float64, build
 			if !ok {
 				return nil
 			}
-			pcm, found := a.SoundPCM(id)
-			if !found || len(pcm.Samples) == 0 {
+			snd, found := a.Sound(id)
+			if !found || len(snd.Samples()) == 0 {
 				return nil
 			}
 			gain, rate, srcStart, durSec, pan := 1.0, 1.0, 0.0, 0.0, 0.0
@@ -253,9 +254,10 @@ func (a *AssetRegistry) SynthesizeTrack(vm *workerVM, durationSec float64, build
 				}
 				pan = min(max(propFloatOr(r, o, "pan", 0), -1), 1)
 			}
-			srcFrames := len(pcm.Samples) / pcm.Channels
-			srcStartF := srcStart * float64(pcm.Rate)
-			step := (float64(pcm.Rate) / synthSampleRate) * rate
+			samples, ch, sRate := snd.Samples(), snd.Channels(), snd.SampleRate()
+			srcFrames := len(samples) / ch
+			srcStartF := srcStart * float64(sRate)
+			step := (float64(sRate) / synthSampleRate) * rate
 			maxOut := int(math.Floor((float64(srcFrames) - srcStartF) / max(step, 1e-6)))
 			if durSec > 0 {
 				maxOut = min(maxOut, int(math.Round(durSec*synthSampleRate)))
@@ -277,12 +279,12 @@ func (a *AssetRegistry) SynthesizeTrack(vm *workerVM, durationSec float64, build
 				}
 				frac := sp - float64(si)
 				var sl, sr float64
-				if pcm.Channels == 1 {
-					v := float64(pcm.Samples[si])*(1-frac) + float64(pcm.Samples[si+1])*frac
+				if ch == 1 {
+					v := float64(samples[si])*(1-frac) + float64(samples[si+1])*frac
 					sl, sr = v, v
 				} else {
-					sl = float64(pcm.Samples[si*2])*(1-frac) + float64(pcm.Samples[(si+1)*2])*frac
-					sr = float64(pcm.Samples[si*2+1])*(1-frac) + float64(pcm.Samples[(si+1)*2+1])*frac
+					sl = float64(samples[si*2])*(1-frac) + float64(samples[(si+1)*2])*frac
+					sr = float64(samples[si*2+1])*(1-frac) + float64(samples[(si+1)*2+1])*frac
 				}
 				addSample(di, sl*gain*panL, sr*gain*panR)
 			}
@@ -315,9 +317,4 @@ func (a *AssetRegistry) SynthesizeTrack(vm *workerVM, durationSec float64, build
 	}
 
 	return a.registerSound(synthSampleRate, 2, pcm), nil
-}
-
-func smoothstepF(edge0, edge1, x float64) float64 {
-	t := min(max((x-edge0)/max(edge1-edge0, 1e-6), 0), 1)
-	return t * t * (3 - 2*t)
 }

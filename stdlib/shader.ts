@@ -81,7 +81,7 @@ export const shader: any = Object.assign(makeShaderEntry("Fragment"), {
   material: makeMaterial3DEntry(),
 });
 
-// GPU-only built-in stubs (lowered directly to Kage in Go; never executed on CPU).
+// GPU-only built-in stubs (lowered directly to GPU shaders in Go; never executed on CPU).
 const gpuStub: any = () => {
   throw new Error("@anonmotion/shader built-ins can only be called inside GPU shaders");
 };

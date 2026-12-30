@@ -1,6 +1,6 @@
 // Composable GPU Effects Standard Library ("@anonmotion/effects").
 // All 79 GPU effects across 7 categories — compiled lazily in native Go
-// to GPU Kage shaders and cached process-wide for zero per-frame compile overhead.
+// directly to GPU shaders (HLSL/MSL/GLSL) and cached process-wide for zero per-frame compile overhead.
 
 export type { EffectDescriptor } from "./effects/common";
 export * from "./effects/color";

@@ -11,8 +11,8 @@ import (
 	"sync/atomic"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/stdlib"
+	"github.com/AnonTokyoLabs/haruhikage/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/evanw/esbuild/pkg/api"
 )
@@ -46,7 +46,7 @@ func getStdlibModule(canonical string) (*moejs.Module, error) {
 		if err != nil {
 			return nil, fmt.Errorf("anonmotion: %w", err)
 		}
-		if code, err = amshader.TransformJSShaders("stdlib/"+filename, code); err != nil {
+		if code, err = shader.TransformJSShaders("stdlib/"+filename, code); err != nil {
 			return nil, fmt.Errorf("anonmotion: shader transform stdlib %s: %w", canonical, err)
 		}
 		mod, err := moejs.Compile(canonical, code)
@@ -524,7 +524,7 @@ func transformToJS(filename, source string) (code string, isJSON bool, err error
 	if err != nil {
 		return "", false, fmt.Errorf("anonmotion: %w", err)
 	}
-	if code, err = amshader.TransformJSShaders(filename, code); err != nil {
+	if code, err = shader.TransformJSShaders(filename, code); err != nil {
 		return "", false, fmt.Errorf("anonmotion: %w", err)
 	}
 	return code, false, nil

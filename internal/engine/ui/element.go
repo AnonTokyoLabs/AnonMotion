@@ -7,6 +7,7 @@ import (
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/glass"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
 	"github.com/AnonTokyoLabs/haruhikage/math/lin"
 )
 
@@ -168,7 +169,7 @@ type Style struct {
 	Blur         float32
 	Glass        *glass.Glass
 	BackdropBlur *glass.Blur
-	Effect       hk.LayerEffect
+	Effects      []hk.LayerEffect
 
 	// Transforms
 	Pose           Transform
@@ -347,8 +348,8 @@ type Element struct {
 	ImageSrc       hk.ImageSource
 	ObjectFit      hk.Fit
 	ImageGrayscale bool
-	Draw           func(p *hk.Painter, r hk.Rect)
-	DrawOver       func(p *hk.Painter, r hk.Rect)
+	Draw           func(p *hk.Painter, r geom.Rect)
+	DrawOver       func(p *hk.Painter, r geom.Rect)
 
 	// Animation metadata (mirroring BaseElementProps)
 	Key               string
@@ -478,21 +479,21 @@ func stepMatrix4(t *Transform, w, h float32) lin.Mat4f64 {
 	return m
 }
 
-func flattenMat4(m lin.Mat4f64) (hk.Matrix, bool) {
+func flattenMat4(m lin.Mat4f64) (geom.Matrix, bool) {
 	a, b, c, d, x, y, g, h, behind, ok := m.Flatten2D()
 	if !ok {
-		return hk.Matrix{}, false
+		return geom.Matrix{}, false
 	}
-	return hk.Matrix{A: a, B: b, C: c, D: d, X: x, Y: y, G: g, H: h, Behind: behind}, true
+	return geom.Matrix{A: a, B: b, C: c, D: d, X: x, Y: y, G: g, H: h, Behind: behind}, true
 }
 
 // computeElementMatrix computes the combined 2D/3D projective transform matrix
 // for st over box r. Returns (matrix, hasTransform, hiddenByBackface).
-func computeElementMatrix(st *Style, r hk.Rect, extraDX, extraDY float32) (hk.Matrix, bool, bool) {
+func computeElementMatrix(st *Style, r geom.Rect, extraDX, extraDY float32) (geom.Matrix, bool, bool) {
 	hasList := len(st.Transforms) > 0
 	hasPose := !st.Pose.IsZero() || extraDX != 0 || extraDY != 0
 	if !hasList && !hasPose {
-		return hk.Identity, false, false
+		return geom.Identity, false, false
 	}
 	ox, oy := r.X+r.W/2, r.Y+r.H/2
 	if st.Pose.OriginXSet {
@@ -514,17 +515,17 @@ func computeElementMatrix(st *Style, r hk.Rect, extraDX, extraDY float32) (hk.Ma
 		m = stepMatrix4(&p, r.W, r.H).Mul(m)
 	}
 	if st.BackfaceHidden && m.FacesAway() {
-		return hk.Matrix{}, false, true
+		return geom.Matrix{}, false, true
 	}
 	flat, ok := flattenMat4(m)
 	if !ok {
-		return hk.Matrix{}, false, true
+		return geom.Matrix{}, false, true
 	}
-	if flat == hk.Identity && !flat.Behind {
-		return hk.Identity, false, false
+	if flat == geom.Identity && !flat.Behind {
+		return geom.Identity, false, false
 	}
 	// Wrap around pivot (ox, oy): T(ox, oy) * flat * T(-ox, -oy)
-	res := hk.Translation(-ox, -oy).Then(flat).Then(hk.Translation(ox, oy))
+	res := geom.Translation(-ox, -oy).Then(flat).Then(geom.Translation(ox, oy))
 	res.Behind = flat.Behind
 	return res, true, false
 }

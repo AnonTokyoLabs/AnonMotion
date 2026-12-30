@@ -26,9 +26,6 @@ import (
 )
 
 func main() {
-	if encoder.InitFFmpegProxy() {
-		return
-	}
 	log.SetFlags(0)
 	if len(os.Args) < 2 {
 		usage()
@@ -275,11 +272,25 @@ func runList(args []string) error {
 	return nil
 }
 
+func parseRawFormat(s string) (hk.RawFormat, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "rgb", "rgb24":
+		return hk.RawRGB24, nil
+	case "rgba", "rgba32":
+		return hk.RawRGBA, nil
+	case "bgra", "bgra32":
+		return hk.RawBGRA, nil
+	default:
+		return 0, fmt.Errorf("unknown -raw format %q (expected rgb24, rgba, or bgra)", s)
+	}
+}
+
 func runRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
 	compID, propsRaw := bindCommonFlags(fs)
-	out := fs.String("o", "out.mp4", "output file (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3 or image pattern frames/%04d.png)")
+	out := fs.String("o", "out.mp4", "output file (.mp4/.mov/.webm/.gif/.webp/.wav/.mp3, image pattern frames/%04d.png, or - with -raw)")
 	framesRange := fs.String("frames", "", "optional frame range START-END (inclusive, e.g. 60-180) or single frame N")
+	rawFmt := fs.String("raw", "", "stream raw pixel frames without container/image encoding: rgb24, rgba, bgra (use -o - for stdout)")
 	codec := fs.String("codec", "", "video codec: h264, hevc, prores, prores4444, vp9")
 	renderer := fs.String("renderer", "auto", "renderer: auto, gpu, cpu")
 	workers := fs.Int("workers", 0, "parallel workers (0 = auto)")
@@ -298,6 +309,22 @@ func runRender(args []string) error {
 		return err
 	}
 	defer stopProf()
+
+	var pixFmt hk.RawFormat
+	isRaw := strings.TrimSpace(*rawFmt) != ""
+	if isRaw {
+		pixFmt, err = parseRawFormat(*rawFmt)
+		if err != nil {
+			return err
+		}
+	} else if *out == "-" {
+		return fmt.Errorf("-o - requires -raw (rgb24, rgba, or bgra)")
+	}
+
+	logOut := io.Writer(os.Stdout)
+	if *out == "-" {
+		logOut = os.Stderr
+	}
 
 	loadStart := time.Now()
 	eng, err := engine.LoadFile(entry, engOpts)
@@ -320,7 +347,7 @@ func runRender(args []string) error {
 				if p.Elapsed > 0 {
 					rate = float64(p.Done) / p.Elapsed.Seconds()
 				}
-				fmt.Printf("\r[%s] %d/%d frames (%.1f fps)", p.Renderer, p.Done, p.Frames, rate)
+				fmt.Fprintf(logOut, "\r[%s] %d/%d frames (%.1f fps)", p.Renderer, p.Done, p.Frames, rate)
 			}
 		},
 	}
@@ -333,44 +360,58 @@ func runRender(args []string) error {
 	if *useFFmpeg || hwencSet {
 		ro.Encoder = hk.FFmpeg
 	}
-	if err := ensureParentDir(*out); err != nil {
-		return err
+	if *out != "-" {
+		if err := ensureParentDir(*out); err != nil {
+			return err
+		}
 	}
 
 	var selectedEnc string
 	start := time.Now()
-	if strings.Contains(*out, "%") {
-		if !eng.HasStatefulUI() && spec.MotionBlur.Samples <= 1 {
-			end := toFrame
-			if end <= 0 || end > spec.Frames {
-				end = spec.Frames
-			}
-			frames := make([]int, max(0, end-fromFrame))
-			for i := range frames {
-				frames[i] = fromFrame + i
-			}
-			err = renderFramesToPNGs(context.Background(), eng, frames, ro, func(f int) string {
-				return fmt.Sprintf(*out, f)
-			})
-		} else {
-			if eng.HasStatefulUI() {
-				ro.Workers = 1
-			}
-			err = hk.Images(context.Background(), comp, *out, ro)
+	if isRaw {
+		if eng.HasStatefulUI() {
+			ro.Workers = 1
 		}
+		var rawDest io.Writer = os.Stdout
+		var rawFile *os.File
+		if *out != "-" {
+			rawFile, err = os.Create(*out)
+			if err != nil {
+				return err
+			}
+			rawDest = rawFile
+		}
+		err = hk.Raw(context.Background(), comp, rawDest, pixFmt, ro)
+		if rawFile != nil {
+			if cerr := rawFile.Close(); err == nil {
+				err = cerr
+			}
+		}
+	} else if strings.Contains(*out, "%") {
+		if eng.HasStatefulUI() {
+			ro.Workers = 1
+		}
+		err = hk.Images(context.Background(), comp, *out, ro)
 	} else {
 		err = eng.RenderVideoWithOptions(context.Background(), *out, encoder.Options{
 			Options: ro, EncWorkers: *encWorkers, HWEncoder: *hwenc, Preset: *preset, SelectedEncoder: &selectedEnc,
 		})
 	}
-	fmt.Println()
+	fmt.Fprintln(logOut)
 	if err != nil {
 		return err
 	}
 	if jsErr := eng.Err(); jsErr != nil {
 		return fmt.Errorf("JS error during render: %w", jsErr)
 	}
-	abs, _ := filepath.Abs(*out)
+	target := *out
+	if target != "-" {
+		if abs, aerr := filepath.Abs(*out); aerr == nil {
+			target = abs
+		}
+	} else {
+		target = "stdout (" + strings.ToLower(strings.TrimSpace(*rawFmt)) + ")"
+	}
 	encInfo := ""
 	if selectedEnc != "" {
 		encInfo = ", encoder: " + selectedEnc
@@ -379,8 +420,8 @@ func runRender(args []string) error {
 	if renderedCount <= 0 {
 		renderedCount = spec.Frames
 	}
-	fmt.Printf("Rendered %s (%s: %dx%d, %d frames @ %.0ffps%s) in %v (load/setup: %v)\n",
-		abs, spec.ID, spec.Width, spec.Height, renderedCount, spec.FPS, encInfo,
+	fmt.Fprintf(logOut, "Rendered %s (%s: %dx%d, %d frames @ %.0ffps%s) in %v (load/setup: %v)\n",
+		target, spec.ID, spec.Width, spec.Height, renderedCount, spec.FPS, encInfo,
 		time.Since(start).Round(time.Millisecond), loadDur.Round(time.Millisecond))
 	return nil
 }

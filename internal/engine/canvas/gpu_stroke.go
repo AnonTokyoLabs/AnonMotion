@@ -295,13 +295,15 @@ func TryEmitGPUStrokeRibbon(cmds *[]DrawCmd, polys [][][2]float32, lw float32, c
 		return true
 	}
 	if n := len(*cmds); n > 0 && (*cmds)[n-1].Kind == CmdTriBatch {
-		ExpandStrokePolysInto((*cmds)[n-1].Tris, polys, lw, capCode, joinCode, miterLimit, col)
-		return true
+		if dst := (*cmds)[n-1].TriBatch(); dst != nil {
+			ExpandStrokePolysInto(dst, polys, lw, capCode, joinCode, miterLimit, col)
+			return true
+		}
 	}
 	dst := &TriBatch{}
 	ExpandStrokePolysInto(dst, polys, lw, capCode, joinCode, miterLimit, col)
 	if len(dst.Quads) > 0 {
-		*cmds = append(*cmds, DrawCmd{Kind: CmdTriBatch, Tris: dst})
+		*cmds = append(*cmds, MakeTriBatch(dst))
 	}
 	return true
 }

@@ -2,7 +2,6 @@ package encoder
 
 import (
 	"os/exec"
-	"slices"
 	"testing"
 
 	hk "github.com/AnonTokyoLabs/haruhikage"
@@ -33,44 +32,6 @@ func TestProbeHWEncoder(t *testing.T) {
 
 	if _, _, err := ProbeHWEncoder(ffmpegPath, hk.H264, "bogus-mode", 0, false); err == nil {
 		t.Fatal("expected error for unknown -hwenc mode")
-	}
-}
-
-func TestRewriteFFmpegVideoArgs(t *testing.T) {
-	in := []string{
-		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "bgra", "-i", "pipe:0",
-		"-c:a", "aac", "-b:a", "192000",
-		"-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-crf", "18",
-		"-movflags", "+faststart", "-color_primaries", "bt709", "out.mp4",
-	}
-	nvenc := []string{"-c:v", "h264_nvenc", "-preset", "p4", "-pix_fmt", "yuv420p", "-rc", "vbr", "-cq", "19", "-b:v", "0"}
-	got := rewriteFFmpegVideoArgs(in, nvenc)
-	want := []string{
-		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "bgra", "-i", "pipe:0",
-		"-c:a", "aac", "-b:a", "192000",
-		"-c:v", "h264_nvenc", "-preset", "p4", "-pix_fmt", "yuv420p", "-rc", "vbr", "-cq", "19", "-b:v", "0",
-		"-movflags", "+faststart", "-color_primaries", "bt709", "out.mp4",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("mismatch:\ngot:  %v\nwant: %v", got, want)
-	}
-}
-
-func TestRewriteFFmpegVideoArgsNV12VAAPI(t *testing.T) {
-	in := []string{
-		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "nv12", "-i", "pipe:0",
-		"-c:v", "libx264", "-preset", "medium", "-pix_fmt", "yuv420p", "-crf", "18",
-		"-movflags", "+faststart", "out.mp4",
-	}
-	vaapi := []string{"-vf", "hwupload,scale_vaapi=format=nv12:out_color_matrix=bt709:out_range=tv", "-c:v", "h264_vaapi", "-qp", "21"}
-	got := stripFFmpegFaststart(rewriteFFmpegVideoArgs(in, vaapi))
-	want := []string{
-		"-hide_banner", "-f", "rawvideo", "-pix_fmt", "nv12", "-i", "pipe:0",
-		"-vf", "format=nv12,hwupload", "-c:v", "h264_vaapi", "-qp", "21",
-		"out.mp4",
-	}
-	if !slices.Equal(got, want) {
-		t.Fatalf("mismatch:\ngot:  %v\nwant: %v", got, want)
 	}
 }
 

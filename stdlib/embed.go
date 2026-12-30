@@ -55,7 +55,7 @@ var Modules = []ModuleInfo{
 	{Canonical: "@anonmotion/_internal/animation", File: "animation.ts", Internal: true},
 	{Canonical: "@anonmotion/_internal/motion", File: "motion.ts", Internal: true},
 	pubMod("canvas", "Canvas & PixelCanvas drawing primitives, pure-JS HTML5 Canvas 2D runtime, Path2D, and createVirtualCanvas"),
-	pubMod("shader", "ShaderFill and GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR Kage compiler)"),
+	pubMod("shader", "ShaderFill and GPU shaders in pure TypeScript (shader / shader.color / shader.layer / shader.distort, 'use gpu', Sampler -> Typed IR GPU shader compiler)"),
 	pubMod("effects", "79 composable GPU effects across Color, Blur & Shadow, Reveal, Distort, Stylize, Generate & Transform"),
 	pubMod("player", "Embeddable <Player> component for nested composition previews"),
 	pubMod("transitions", "TransitionSeries, linearTiming, springTiming, fade, slide, wipe, flip, clockWipe"),

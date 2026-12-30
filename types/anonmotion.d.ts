@@ -344,7 +344,7 @@ declare module "anonmotion" {
     video(path: string, opts?: VideoLoadOptions): VideoHandle;
     track(durationSec: number, build: (t: TrackBuilder) => void): SoundHandle;
     duck(target: SoundHandle | string, sidechain: SoundHandle | string, opts?: AudioDuckConfig): SoundHandle;
-    shader(kageSource: string | ShaderDescriptor | EffectDescriptor): ShaderHandle;
+    shader(shaderSource: string | ShaderDescriptor | EffectDescriptor): ShaderHandle;
     shaderFile(path: string): ShaderHandle;
     font(path: string, family?: string): string;
     googleFont(family: string, opts?: { weight?: number; italic?: boolean } | number): string;

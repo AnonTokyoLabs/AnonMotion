@@ -105,10 +105,6 @@ func renderVideoFastFFmpeg(ctx context.Context, src Source, outPath string, opts
 	if err != nil {
 		return err
 	}
-	selfExe, exeErr := os.Executable()
-	if !ffmpegProxySupported.Load() || exeErr != nil {
-		return renderVideoAsyncFFmpeg(ctx, src, ffmpegPath, outPath, opts)
-	}
 
 	comp := src.Composition
 	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
@@ -127,61 +123,23 @@ func renderVideoFastFFmpeg(ctx context.Context, src Source, outPath string, opts
 		if encWorkers := chooseEncWorkers(opts.EncWorkers, totalFrames, 48); encWorkers > 1 {
 			return renderVideoChunked(ctx, src, outPath, opts, chunkPlan{
 				from: from, to: to, encWorkers: encWorkers, totalJSWorkers: defaultWorkers(opts.Workers),
-				enc: hk.FFmpeg, selfExe: selfExe, ffmpegPath: ffmpegPath,
+				enc: hk.FFmpeg, ffmpegPath: ffmpegPath,
 				preArgs: preArgs, videoArgs: videoArgs, isWebM: isWebM, isMP4: isMP4,
 			})
 		}
 	}
 
 	videoOpts := opts.Options
-	videoOpts.Encoder, videoOpts.FFmpeg = hk.FFmpeg, selfExe
+	videoOpts.Encoder = hk.FFmpeg
+	videoOpts.FFmpeg = ffmpegPath
+	videoOpts.FFmpegPreArgs = preArgs
+	videoOpts.FFmpegVideoArgs = videoArgs
 	if src.SinglePassOnly || src.HasStatefulUI {
 		videoOpts.Workers = 1
 	}
-	defer withProxyEnv(ffmpegPath, preArgs, videoArgs, false)()
 	return src.WithPass(ctx, from, to, opts.Workers, true, func() error {
 		return hk.Video(ctx, comp, outPath, videoOpts)
 	})
-}
-
-func renderVideoAsyncFFmpeg(ctx context.Context, src Source, ffmpegPath, outPath string, opts Options) error {
-	comp := src.Composition
-	from, to := clampRange(opts.From, opts.To, comp.Frames)
-	if from >= to {
-		return fmt.Errorf("anonmotion: invalid frame range [%d, %d)", from, to)
-	}
-
-	codec, isWebM, isMP4 := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
-	alpha := comp.Transparent && (codec == hk.ProRes4444 || codec == hk.VP9)
-	encName, preArgs, videoArgs, err := probeHWEncoderFull(ffmpegPath, codec, opts.HWEncoder, opts.Preset, opts.Bitrate, alpha, "rgba")
-	if err != nil {
-		return err
-	}
-	setSelected(opts.SelectedEncoder, encName)
-
-	var soundFile string
-	pcm, err := src.MixAudio(from, to)
-	if err != nil {
-		return err
-	}
-	if len(pcm) > 0 {
-		if soundFile, err = writeTempSoundPCM(filepath.Dir(outPath), pcm); err != nil {
-			return err
-		}
-		defer os.Remove(soundFile)
-	}
-
-	args := append(append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y"}, preArgs...),
-		rawRGBAInputArgs(comp.Width, comp.Height, comp.FPS)...)
-	if soundFile != "" {
-		args = append(args, audioMuxArgs(soundFile, src.SampleRate, opts.AudioBitrate, isWebM, false)...)
-	}
-	args = append(args, videoArgs...)
-	if isMP4 {
-		args = append(args, "-movflags", "+faststart")
-	}
-	args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
-	return renderFramesToFFmpeg(ctx, src, from, to, opts, ffmpegPath, args, outPath, alpha)
 }
 
 func rawRGBAInputArgs(w, h int, fps float64) []string {

@@ -9,12 +9,12 @@ import (
 	"strconv"
 	"strings"
 
-	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 // LoadHDRIFile decodes a Radiance RGBE (.hdr) equirectangular environment map
 // into an immutable linear RGBA32F hk.EnvMap3D.
-func LoadHDRIFile(path string) (*hk.EnvMap3D, int, int, error) {
+func LoadHDRIFile(path string) (*scene3d.EnvMap, int, int, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, 0, 0, fmt.Errorf("hdri: read %q: %w", path, err)
@@ -23,7 +23,7 @@ func LoadHDRIFile(path string) (*hk.EnvMap3D, int, int, error) {
 }
 
 // DecodeHDRI parses a Radiance .hdr (RGBE) byte stream into a linear RGBA32F EnvMap3D.
-func DecodeHDRI(data []byte) (*hk.EnvMap3D, int, int, error) {
+func DecodeHDRI(data []byte) (*scene3d.EnvMap, int, int, error) {
 	// Parse ASCII header lines until blank line, followed by resolution line ("-Y H +X W").
 	pos := 0
 	readLine := func() (string, bool) {
@@ -163,5 +163,5 @@ func DecodeHDRI(data []byte) (*hk.EnvMap3D, int, int, error) {
 		}
 	}
 
-	return hk.NewEnvMap3D(w, h, rgba), w, h, nil
+	return scene3d.NewEnvMap(w, h, rgba), w, h, nil
 }

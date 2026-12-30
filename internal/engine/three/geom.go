@@ -7,8 +7,9 @@ import (
 	"math"
 	"unsafe"
 
-	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
 	"github.com/AnonTokyoLabs/haruhikage/math/lin"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 )
 
 // Geometry kind IDs shared with stdlib/3d/geom.ts.
@@ -61,7 +62,7 @@ func paramAt(p []float32, idx int, def float64) float64 {
 
 // BuildGeometry builds any of the 16 built-in Three.js-compatible procedural
 // 3D geometries directly in pure Go, avoiding interpreted JS vertex loops.
-func BuildGeometry(kind int, params, extra []float32) (*hk.Mesh3D, error) {
+func BuildGeometry(kind int, params, extra []float32) (*scene3d.Mesh, error) {
 	switch kind {
 	case GeomPlane:
 		return buildPlane(
@@ -233,7 +234,7 @@ func ComputeVertexNormals(positions []float32, indices []uint32) []float32 {
 }
 
 // MergeMeshes concatenates multiple static Mesh3D instances directly in Go.
-func MergeMeshes(meshes []*hk.Mesh3D) *hk.Mesh3D {
+func MergeMeshes(meshes []*scene3d.Mesh) *scene3d.Mesh {
 	totalV, totalI := 0, 0
 	for _, m := range meshes {
 		if m == nil {
@@ -242,7 +243,7 @@ func MergeMeshes(meshes []*hk.Mesh3D) *hk.Mesh3D {
 		totalV += m.VertexCount()
 		totalI += m.IndexCount()
 	}
-	verts := make([]hk.Vertex3D, 0, totalV)
+	verts := make([]scene3d.Vertex, 0, totalV)
 	idx := make([]uint32, 0, totalI)
 	for _, m := range meshes {
 		if m == nil {
@@ -254,11 +255,11 @@ func MergeMeshes(meshes []*hk.Mesh3D) *hk.Mesh3D {
 			idx = append(idx, k+base)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
 // MeshToArrays unpacks a Mesh3D into flat slices for lazy JS BufferGeometry hydration.
-func MeshToArrays(m *hk.Mesh3D) (pos, norm, uv []float32, idx []uint32) {
+func MeshToArrays(m *scene3d.Mesh) (pos, norm, uv []float32, idx []uint32) {
 	if m == nil {
 		return nil, nil, nil, nil
 	}
@@ -278,17 +279,17 @@ func MeshToArrays(m *hk.Mesh3D) (pos, norm, uv []float32, idx []uint32) {
 	return pos, norm, uv, idx
 }
 
-func buildPlane(width, height float64, ws, hs int) *hk.Mesh3D {
+func buildPlane(width, height float64, ws, hs int) *scene3d.Mesh {
 	gx, gy := max(1, ws), max(1, hs)
 	gx1, gy1 := gx+1, gy+1
 	wHalf, hHalf := width*0.5, height*0.5
 	sw, sh := width/float64(gx), height/float64(gy)
-	verts := make([]hk.Vertex3D, 0, gx1*gy1)
+	verts := make([]scene3d.Vertex, 0, gx1*gy1)
 	for iy := 0; iy < gy1; iy++ {
 		y := float64(iy)*sh - hHalf
 		v := float32(1.0 - float64(iy)/float64(gy))
 		for ix := 0; ix < gx1; ix++ {
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(float64(ix)*sw - wHalf), float32(-y), 0},
 				Normal: [3]float32{0, 0, 1},
 				UV:     [2]float32{float32(float64(ix) / float64(gx)), v},
@@ -305,12 +306,12 @@ func buildPlane(width, height float64, ws, hs int) *hk.Mesh3D {
 			idx = append(idx, a, b, d, b, c, d)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildBox(width, height, depth float64, ws, hs, ds int) *hk.Mesh3D {
+func buildBox(width, height, depth float64, ws, hs, ds int) *scene3d.Mesh {
 	gx, gy, gz := max(1, ws), max(1, hs), max(1, ds)
-	verts := make([]hk.Vertex3D, 0, 2*((gz+1)*(gy+1)+(gx+1)*(gz+1)+(gx+1)*(gy+1)))
+	verts := make([]scene3d.Vertex, 0, 2*((gz+1)*(gy+1)+(gx+1)*(gz+1)+(gx+1)*(gy+1)))
 	idx := make([]uint32, 0, 12*(gz*gy+gx*gz+gx*gy))
 	buildFace := func(u, v, w int, udir, vdir, pw, ph, pd float64, segX, segY int) {
 		sw, sh := pw/float64(segX), ph/float64(segY)
@@ -332,7 +333,7 @@ func buildBox(width, height, depth float64, ws, hs, ds int) *hk.Mesh3D {
 				p[u] = float32(px * udir)
 				p[v] = float32(py * vdir)
 				p[w] = float32(dHalf)
-				verts = append(verts, hk.Vertex3D{
+				verts = append(verts, scene3d.Vertex{
 					Pos:    p,
 					Normal: nVec,
 					UV:     [2]float32{float32(float64(ix) / float64(segX)), uvY},
@@ -355,14 +356,14 @@ func buildBox(width, height, depth float64, ws, hs, ds int) *hk.Mesh3D {
 	buildFace(0, 2, 1, 1, -1, width, depth, -height, gx, gz)  // -Y
 	buildFace(0, 1, 2, 1, -1, width, height, depth, gx, gy)   // +Z
 	buildFace(0, 1, 2, -1, -1, width, height, -depth, gx, gy) // -Z
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildSphere(radius float64, ws, hs int, phiStart, phiLength, thetaStart, thetaLength float64) *hk.Mesh3D {
+func buildSphere(radius float64, ws, hs int, phiStart, phiLength, thetaStart, thetaLength float64) *scene3d.Mesh {
 	wSeg, hSeg := max(3, ws), max(2, hs)
 	thetaEnd := math.Min(thetaStart+thetaLength, math.Pi)
 	stride := wSeg + 1
-	verts := make([]hk.Vertex3D, 0, (hSeg+1)*stride)
+	verts := make([]scene3d.Vertex, 0, (hSeg+1)*stride)
 	for iy := 0; iy <= hSeg; iy++ {
 		v := float64(iy) / float64(hSeg)
 		uOff := 0.0
@@ -383,7 +384,7 @@ func buildSphere(radius float64, ws, hs int, phiStart, phiLength, thetaStart, th
 			if l < 1e-9 {
 				l = 1
 			}
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(px), float32(py), float32(pz)},
 				Normal: [3]float32{float32(px / l), float32(py / l), float32(pz / l)},
 				UV:     [2]float32{float32(u + uOff), float32(1 - v)},
@@ -405,15 +406,15 @@ func buildSphere(radius float64, ws, hs int, phiStart, phiLength, thetaStart, th
 			}
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, thetaStart, thetaLength float64) *hk.Mesh3D {
+func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, thetaStart, thetaLength float64) *scene3d.Mesh {
 	rs, hs := max(3, radSeg), max(1, hSeg)
 	halfH := height * 0.5
 	slope := (rb - rt) / height
 	stride := rs + 1
-	verts := make([]hk.Vertex3D, 0, (hs+1)*stride+4*rs+4)
+	verts := make([]scene3d.Vertex, 0, (hs+1)*stride+4*rs+4)
 	idx := make([]uint32, 0, rs*hs*6+rs*6)
 	for y := 0; y <= hs; y++ {
 		v := float64(y) / float64(hs)
@@ -427,7 +428,7 @@ func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, the
 			if nl < 1e-9 {
 				nl = 1
 			}
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(r * st), py, float32(r * ct)},
 				Normal: [3]float32{float32(st / nl), float32(slope / nl), float32(ct / nl)},
 				UV:     [2]float32{float32(u), float32(1 - v)},
@@ -457,7 +458,7 @@ func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, the
 		ny := float32(sign)
 		py := float32(halfH * sign)
 		for x := 0; x < rs; x++ {
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{0, py, 0},
 				Normal: [3]float32{0, ny, 0},
 				UV:     [2]float32{0.5, 0.5},
@@ -468,7 +469,7 @@ func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, the
 			u := float64(x) / float64(rs)
 			theta := u*thetaLength + thetaStart
 			ct, st := math.Cos(theta), math.Sin(theta)
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(r * st), py, float32(r * ct)},
 				Normal: [3]float32{0, ny, 0},
 				UV:     [2]float32{float32(ct*0.5 + 0.5), float32(st*0.5*sign + 0.5)},
@@ -488,12 +489,12 @@ func buildCylinder(rt, rb, height float64, radSeg, hSeg int, openEnded bool, the
 		buildCap(true)
 		buildCap(false)
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildTorus(radius, tube float64, radSeg, tubSeg int, arc float64) *hk.Mesh3D {
+func buildTorus(radius, tube float64, radSeg, tubSeg int, arc float64) *scene3d.Mesh {
 	rs, ts := max(3, radSeg), max(3, tubSeg)
-	verts := make([]hk.Vertex3D, 0, (rs+1)*(ts+1))
+	verts := make([]scene3d.Vertex, 0, (rs+1)*(ts+1))
 	for j := 0; j <= rs; j++ {
 		v := (float64(j) / float64(rs)) * math.Pi * 2
 		cv, sv := math.Cos(v), math.Sin(v)
@@ -507,7 +508,7 @@ func buildTorus(radius, tube float64, radSeg, tubSeg int, arc float64) *hk.Mesh3
 			if nl < 1e-9 {
 				nl = 1
 			}
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(px), float32(py), float32(pz)},
 				Normal: [3]float32{float32(nx / nl), float32(ny / nl), float32(nz / nl)},
 				UV:     [2]float32{float32(float64(i) / float64(ts)), float32(float64(j) / float64(rs))},
@@ -525,12 +526,12 @@ func buildTorus(radius, tube float64, radSeg, tubSeg int, arc float64) *hk.Mesh3
 			idx = append(idx, a, b, d, b, c, d)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildTorusKnot(radius, tube float64, tubSeg, radSeg int, p, q float64) *hk.Mesh3D {
+func buildTorusKnot(radius, tube float64, tubSeg, radSeg int, p, q float64) *scene3d.Mesh {
 	ts, rs := max(3, tubSeg), max(3, radSeg)
-	verts := make([]hk.Vertex3D, 0, (ts+1)*(rs+1))
+	verts := make([]scene3d.Vertex, 0, (ts+1)*(rs+1))
 	evalCurve := func(u float64) [3]float64 {
 		cu, su := math.Cos(u), math.Sin(u)
 		qu := (q / p) * u
@@ -541,10 +542,10 @@ func buildTorusKnot(radius, tube float64, tubSeg, radSeg int, p, q float64) *hk.
 		u := (float64(i) / float64(ts)) * p * math.Pi * 2
 		p1 := evalCurve(u)
 		p2 := evalCurve(u + 0.01)
-		T := [3]float64{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]}
-		N := [3]float64{p2[0] + p1[0], p2[1] + p1[1], p2[2] + p1[2]}
-		B := norm3f64(cross3f64(T, N))
-		N = norm3f64(cross3f64(B, T))
+		T := lin.Vec3f64{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]}
+		N := lin.Vec3f64{p2[0] + p1[0], p2[1] + p1[1], p2[2] + p1[2]}
+		B := lin.Vec3f64(T.Cross(N)).Norm()
+		N = lin.Vec3f64(B.Cross(T)).Norm()
 		for j := 0; j <= rs; j++ {
 			v := (float64(j) / float64(rs)) * math.Pi * 2
 			cx, cy := -tube*math.Cos(v), tube*math.Sin(v)
@@ -556,7 +557,7 @@ func buildTorusKnot(radius, tube float64, tubSeg, radSeg int, p, q float64) *hk.
 			if nl < 1e-9 {
 				nl = 1
 			}
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(vx), float32(vy), float32(vz)},
 				Normal: [3]float32{float32(dx / nl), float32(dy / nl), float32(dz / nl)},
 				UV:     [2]float32{float32(float64(i) / float64(ts)), float32(float64(j) / float64(rs))},
@@ -574,19 +575,19 @@ func buildTorusKnot(radius, tube float64, tubSeg, radSeg int, p, q float64) *hk.
 			idx = append(idx, a, b, d, b, c, d)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildCircle(radius float64, segments int, thetaStart, thetaLength float64) *hk.Mesh3D {
+func buildCircle(radius float64, segments int, thetaStart, thetaLength float64) *scene3d.Mesh {
 	seg := max(3, segments)
-	verts := make([]hk.Vertex3D, 0, seg+2)
-	verts = append(verts, hk.Vertex3D{
+	verts := make([]scene3d.Vertex, 0, seg+2)
+	verts = append(verts, scene3d.Vertex{
 		Pos: [3]float32{0, 0, 0}, Normal: [3]float32{0, 0, 1}, UV: [2]float32{0.5, 0.5},
 	})
 	for s := 0; s <= seg; s++ {
 		a := thetaStart + (float64(s)/float64(seg))*thetaLength
 		x, y := radius*math.Cos(a), radius*math.Sin(a)
-		verts = append(verts, hk.Vertex3D{
+		verts = append(verts, scene3d.Vertex{
 			Pos:    [3]float32{float32(x), float32(y), 0},
 			Normal: [3]float32{0, 0, 1},
 			UV:     [2]float32{float32((x/radius + 1) * 0.5), float32((y/radius + 1) * 0.5)},
@@ -596,19 +597,19 @@ func buildCircle(radius float64, segments int, thetaStart, thetaLength float64) 
 	for i := uint32(1); i <= uint32(seg); i++ {
 		idx = append(idx, i, i+1, 0)
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildRing(innerRadius, outerRadius float64, thetaSeg, phiSeg int, thetaStart, thetaLength float64) *hk.Mesh3D {
+func buildRing(innerRadius, outerRadius float64, thetaSeg, phiSeg int, thetaStart, thetaLength float64) *scene3d.Mesh {
 	ts, ps := max(3, thetaSeg), max(1, phiSeg)
 	rStep := (outerRadius - innerRadius) / float64(ps)
-	verts := make([]hk.Vertex3D, 0, (ps+1)*(ts+1))
+	verts := make([]scene3d.Vertex, 0, (ps+1)*(ts+1))
 	for j := 0; j <= ps; j++ {
 		r := innerRadius + float64(j)*rStep
 		for i := 0; i <= ts; i++ {
 			a := thetaStart + (float64(i)/float64(ts))*thetaLength
 			x, y := r*math.Cos(a), r*math.Sin(a)
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(x), float32(y), 0},
 				Normal: [3]float32{0, 0, 1},
 				UV:     [2]float32{float32((x/outerRadius + 1) * 0.5), float32((y/outerRadius + 1) * 0.5)},
@@ -627,10 +628,10 @@ func buildRing(innerRadius, outerRadius float64, thetaSeg, phiSeg int, thetaStar
 			idx = append(idx, a, b, d, b, c, d)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildLathe(ptsXY []float32, segments int, phiStart, phiLength float64) *hk.Mesh3D {
+func buildLathe(ptsXY []float32, segments int, phiStart, phiLength float64) *scene3d.Mesh {
 	n := len(ptsXY) / 2
 	if n < 2 {
 		return buildPlane(1, 1, 1, 1)
@@ -652,14 +653,14 @@ func buildLathe(ptsXY []float32, segments int, phiStart, phiLength float64) *hk.
 		}
 		initN[j] = [2]float64{dy / nl, -dx / nl}
 	}
-	verts := make([]hk.Vertex3D, 0, (seg+1)*n)
+	verts := make([]scene3d.Vertex, 0, (seg+1)*n)
 	for i := 0; i <= seg; i++ {
 		phi := phiStart + (float64(i)/float64(seg))*phiLength
 		sp, cp := math.Sin(phi), math.Cos(phi)
 		u := float32(float64(i) / float64(seg))
 		for j := 0; j < n; j++ {
 			px, py := float64(ptsXY[j*2]), float64(ptsXY[j*2+1])
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(px * sp), float32(py), float32(px * cp)},
 				Normal: [3]float32{float32(initN[j][0] * sp), float32(initN[j][1]), float32(initN[j][0] * cp)},
 				UV:     [2]float32{u, float32(float64(j) / float64(max(1, n-1)))},
@@ -677,10 +678,10 @@ func buildLathe(ptsXY []float32, segments int, phiStart, phiLength float64) *hk.
 			idx = append(idx, a, b, d, c, d, b)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildCapsule(radius, length float64, capSeg, radSeg int) *hk.Mesh3D {
+func buildCapsule(radius, length float64, capSeg, radSeg int) *scene3d.Mesh {
 	cs := max(2, capSeg)
 	half := length * 0.5
 	pts := make([]float32, 0, (cs+1)*4)
@@ -695,7 +696,7 @@ func buildCapsule(radius, length float64, capSeg, radSeg int) *hk.Mesh3D {
 	return buildLathe(pts, radSeg, 0, math.Pi*2)
 }
 
-func buildPolyhedron(rawVerts []float64, faces []int, radius float64, detail int) *hk.Mesh3D {
+func buildPolyhedron(rawVerts []float64, faces []int, radius float64, detail int) *scene3d.Mesh {
 	cols := max(1, detail+1)
 	vAt := func(i int) [3]float64 {
 		return [3]float64{rawVerts[i*3], rawVerts[i*3+1], rawVerts[i*3+2]}
@@ -703,11 +704,11 @@ func buildPolyhedron(rawVerts []float64, faces []int, radius float64, detail int
 	lerp3 := func(a, b [3]float64, t float64) [3]float64 {
 		return [3]float64{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t}
 	}
-	verts := make([]hk.Vertex3D, 0, (len(faces)/3)*cols*cols*3)
+	verts := make([]scene3d.Vertex, 0, (len(faces)/3)*cols*cols*3)
 	idx := make([]uint32, 0, (len(faces)/3)*cols*cols*3)
 	pushV := func(v [3]float64) {
-		n := norm3f64(v)
-		verts = append(verts, hk.Vertex3D{
+		n := lin.Vec3f64(v).Norm()
+		verts = append(verts, scene3d.Vertex{
 			Pos:    [3]float32{float32(n[0] * radius), float32(n[1] * radius), float32(n[2] * radius)},
 			Normal: [3]float32{float32(n[0]), float32(n[1]), float32(n[2])},
 			UV: [2]float32{
@@ -757,17 +758,17 @@ func buildPolyhedron(rawVerts []float64, faces []int, radius float64, detail int
 		for t := 0; t+2 < len(idx); t += 3 {
 			i0, i1, i2 := idx[t], idx[t+1], idx[t+2]
 			p0, p1, p2 := verts[i0].Pos, verts[i1].Pos, verts[i2].Pos
-			e1 := [3]float64{float64(p1[0] - p0[0]), float64(p1[1] - p0[1]), float64(p1[2] - p0[2])}
-			e2 := [3]float64{float64(p2[0] - p0[0]), float64(p2[1] - p0[1]), float64(p2[2] - p0[2])}
-			fn := norm3f64(cross3f64(e1, e2))
+			e1 := lin.Vec3f64{float64(p1[0] - p0[0]), float64(p1[1] - p0[1]), float64(p1[2] - p0[2])}
+			e2 := lin.Vec3f64{float64(p2[0] - p0[0]), float64(p2[1] - p0[1]), float64(p2[2] - p0[2])}
+			fn := lin.Vec3f64(e1.Cross(e2)).Norm()
 			nf := [3]float32{float32(fn[0]), float32(fn[1]), float32(fn[2])}
 			verts[i0].Normal, verts[i1].Normal, verts[i2].Normal = nf, nf, nf
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildIcosahedron(radius float64, detail int) *hk.Mesh3D {
+func buildIcosahedron(radius float64, detail int) *scene3d.Mesh {
 	t := (1 + math.Sqrt(5)) * 0.5
 	return buildPolyhedron(
 		[]float64{-1, t, 0, 1, t, 0, -1, -t, 0, 1, -t, 0, 0, -1, t, 0, 1, t, 0, -1, -t, 0, 1, -t, t, 0, -1, t, 0, 1, -t, 0, -1, -t, 0, 1},
@@ -777,7 +778,7 @@ func buildIcosahedron(radius float64, detail int) *hk.Mesh3D {
 	)
 }
 
-func buildOctahedron(radius float64, detail int) *hk.Mesh3D {
+func buildOctahedron(radius float64, detail int) *scene3d.Mesh {
 	return buildPolyhedron(
 		[]float64{1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1},
 		[]int{0, 2, 4, 0, 4, 3, 0, 3, 5, 0, 5, 2, 1, 2, 5, 1, 5, 3, 1, 3, 4, 1, 4, 2},
@@ -785,7 +786,7 @@ func buildOctahedron(radius float64, detail int) *hk.Mesh3D {
 	)
 }
 
-func buildTetrahedron(radius float64, detail int) *hk.Mesh3D {
+func buildTetrahedron(radius float64, detail int) *scene3d.Mesh {
 	return buildPolyhedron(
 		[]float64{1, 1, 1, -1, -1, 1, -1, 1, -1, 1, -1, -1},
 		[]int{2, 1, 0, 0, 3, 2, 1, 3, 0, 2, 3, 1},
@@ -793,7 +794,7 @@ func buildTetrahedron(radius float64, detail int) *hk.Mesh3D {
 	)
 }
 
-func buildDodecahedron(radius float64, detail int) *hk.Mesh3D {
+func buildDodecahedron(radius float64, detail int) *scene3d.Mesh {
 	t := (1 + math.Sqrt(5)) * 0.5
 	r := 1 / t
 	return buildPolyhedron(
@@ -862,7 +863,7 @@ func triangulate2DCCW(pts [][2]float64) []uint32 {
 	return out
 }
 
-func buildExtrude(ptsXY []float32, depth float64, bevelOn bool, bThick, bSize float64) *hk.Mesh3D {
+func buildExtrude(ptsXY []float32, depth float64, bevelOn bool, bThick, bSize float64) *scene3d.Mesh {
 	n := len(ptsXY) / 2
 	if n < 3 {
 		return buildBox(1, 1, depth, 1, 1, 1)
@@ -942,14 +943,14 @@ func buildExtrude(ptsXY []float32, depth float64, bevelOn bool, bThick, bSize fl
 		rings = [][][3]float64{makeRing(0, 0), makeRing(0, depth)}
 	}
 
-	verts := make([]hk.Vertex3D, 0, 2*n+(len(rings)-1)*n*4)
+	verts := make([]scene3d.Vertex, 0, 2*n+(len(rings)-1)*n*4)
 	idx := make([]uint32, 0, len(tris)*2+(len(rings)-1)*n*6)
 
 	// Back cap (-Z)
 	backZ := float32(rings[0][0][2])
 	vi := uint32(len(verts))
 	for i := range n {
-		verts = append(verts, hk.Vertex3D{
+		verts = append(verts, scene3d.Vertex{
 			Pos:    [3]float32{float32(pts[i][0]), float32(pts[i][1]), backZ},
 			Normal: [3]float32{0, 0, -1},
 			UV:     [2]float32{float32((pts[i][0] - minX) / spanX), float32((pts[i][1] - minY) / spanY)},
@@ -963,7 +964,7 @@ func buildExtrude(ptsXY []float32, depth float64, bevelOn bool, bThick, bSize fl
 	frontZ := float32(rings[len(rings)-1][0][2])
 	vi = uint32(len(verts))
 	for i := range n {
-		verts = append(verts, hk.Vertex3D{
+		verts = append(verts, scene3d.Vertex{
 			Pos:    [3]float32{float32(pts[i][0]), float32(pts[i][1]), frontZ},
 			Normal: [3]float32{0, 0, 1},
 			UV:     [2]float32{float32((pts[i][0] - minX) / spanX), float32((pts[i][1] - minY) / spanY)},
@@ -981,25 +982,25 @@ func buildExtrude(ptsXY []float32, depth float64, bevelOn bool, bThick, bSize fl
 		for i := range n {
 			j := (i + 1) % n
 			a, b, c, d := r0[i], r0[j], r1[j], r1[i]
-			e1 := [3]float64{b[0] - a[0], b[1] - a[1], b[2] - a[2]}
-			e2 := [3]float64{d[0] - a[0], d[1] - a[1], d[2] - a[2]}
-			nn := norm3f64(cross3f64(e1, e2))
+			e1 := lin.Vec3f64{b[0] - a[0], b[1] - a[1], b[2] - a[2]}
+			e2 := lin.Vec3f64{d[0] - a[0], d[1] - a[1], d[2] - a[2]}
+			nn := lin.Vec3f64(e1.Cross(e2)).Norm()
 			nf := [3]float32{float32(nn[0]), float32(nn[1]), float32(nn[2])}
 			u0, u1 := float32(i)/float32(n), float32(i+1)/float32(n)
 			base := uint32(len(verts))
 			verts = append(verts,
-				hk.Vertex3D{Pos: [3]float32{float32(a[0]), float32(a[1]), float32(a[2])}, Normal: nf, UV: [2]float32{u0, v0}},
-				hk.Vertex3D{Pos: [3]float32{float32(b[0]), float32(b[1]), float32(b[2])}, Normal: nf, UV: [2]float32{u1, v0}},
-				hk.Vertex3D{Pos: [3]float32{float32(c[0]), float32(c[1]), float32(c[2])}, Normal: nf, UV: [2]float32{u1, v1}},
-				hk.Vertex3D{Pos: [3]float32{float32(d[0]), float32(d[1]), float32(d[2])}, Normal: nf, UV: [2]float32{u0, v1}},
+				scene3d.Vertex{Pos: [3]float32{float32(a[0]), float32(a[1]), float32(a[2])}, Normal: nf, UV: [2]float32{u0, v0}},
+				scene3d.Vertex{Pos: [3]float32{float32(b[0]), float32(b[1]), float32(b[2])}, Normal: nf, UV: [2]float32{u1, v0}},
+				scene3d.Vertex{Pos: [3]float32{float32(c[0]), float32(c[1]), float32(c[2])}, Normal: nf, UV: [2]float32{u1, v1}},
+				scene3d.Vertex{Pos: [3]float32{float32(d[0]), float32(d[1]), float32(d[2])}, Normal: nf, UV: [2]float32{u0, v1}},
 			)
 			idx = append(idx, base, base+1, base+2, base, base+2, base+3)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
+	return scene3d.NewMesh(verts, nil, idx)
 }
 
-func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed, isCatmullRom bool, tension float64) *hk.Mesh3D {
+func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed, isCatmullRom bool, tension float64) *scene3d.Mesh {
 	nPts := len(ptsXYZ) / 3
 	if nPts < 2 {
 		return buildCylinder(radius, radius, 1, radSeg, 1, false, 0, math.Pi*2)
@@ -1011,9 +1012,9 @@ func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed,
 	if isCatmullRom {
 		for i := 0; i <= ts; i++ {
 			u := float32(i) / float32(ts)
-			p, tan, _ := EvalCatmullRom3D(ptsXYZ, closed, float32(tension), u)
+			p, tan, _ := curve.EvalCatmullRom3D(ptsXYZ, closed, float32(tension), u)
 			centers[i] = [3]float64{float64(p[0]), float64(p[1]), float64(p[2])}
-			tangents[i] = norm3f64([3]float64{float64(tan[0]), float64(tan[1]), float64(tan[2])})
+			tangents[i] = lin.Vec3f64{float64(tan[0]), float64(tan[1]), float64(tan[2])}.Norm()
 		}
 	} else {
 		samplePoly := func(u float64) [3]float64 {
@@ -1039,7 +1040,7 @@ func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed,
 			centers[i] = samplePoly(u)
 			p1 := samplePoly(math.Max(0, u-1e-4))
 			p2 := samplePoly(math.Min(1, u+1e-4))
-			tangents[i] = norm3f64([3]float64{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]})
+			tangents[i] = lin.Vec3f64{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]}.Norm()
 		}
 	}
 
@@ -1060,32 +1061,32 @@ func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed,
 	if tz <= minC {
 		initAxis = [3]float64{0, 0, 1}
 	}
-	vec := norm3f64(cross3f64(tangents[0], initAxis))
-	normals[0] = norm3f64(cross3f64(tangents[0], vec))
-	binormals[0] = norm3f64(cross3f64(tangents[0], normals[0]))
+	vec := lin.Vec3f64(lin.Vec3f64(tangents[0]).Cross(initAxis)).Norm()
+	normals[0] = lin.Vec3f64(lin.Vec3f64(tangents[0]).Cross(vec)).Norm()
+	binormals[0] = lin.Vec3f64(lin.Vec3f64(tangents[0]).Cross(normals[0])).Norm()
 
 	for i := 1; i <= ts; i++ {
 		normals[i] = normals[i-1]
-		axis := cross3f64(tangents[i-1], tangents[i])
-		if math.Sqrt(dot3f64(axis, axis)) > 1e-6 {
-			axis = norm3f64(axis)
-			theta := math.Acos(clampf64(dot3f64(tangents[i-1], tangents[i]), -1, 1))
-			normals[i] = rotAxis3f64(normals[i], axis, theta)
+		axis := lin.Vec3f64(tangents[i-1]).Cross(tangents[i])
+		if math.Sqrt(axis.Dot(axis)) > 1e-6 {
+			axis = axis.Norm()
+			theta := math.Acos(curve.Clamp64(lin.Vec3f64(tangents[i-1]).Dot(tangents[i]), -1, 1))
+			normals[i] = lin.Vec3f64(normals[i]).RotAxis(axis, theta)
 		}
-		binormals[i] = norm3f64(cross3f64(tangents[i], normals[i]))
+		binormals[i] = lin.Vec3f64(lin.Vec3f64(tangents[i]).Cross(normals[i])).Norm()
 	}
 	if closed {
-		theta := math.Acos(clampf64(dot3f64(normals[0], normals[ts]), -1, 1)) / float64(ts)
-		if dot3f64(tangents[0], cross3f64(normals[0], normals[ts])) > 0 {
+		theta := math.Acos(curve.Clamp64(lin.Vec3f64(normals[0]).Dot(normals[ts]), -1, 1)) / float64(ts)
+		if lin.Vec3f64(tangents[0]).Dot(lin.Vec3f64(normals[0]).Cross(normals[ts])) > 0 {
 			theta = -theta
 		}
 		for i := 1; i <= ts; i++ {
-			normals[i] = rotAxis3f64(normals[i], tangents[i], theta*float64(i))
-			binormals[i] = norm3f64(cross3f64(tangents[i], normals[i]))
+			normals[i] = lin.Vec3f64(normals[i]).RotAxis(tangents[i], theta*float64(i))
+			binormals[i] = lin.Vec3f64(lin.Vec3f64(tangents[i]).Cross(normals[i])).Norm()
 		}
 	}
 
-	verts := make([]hk.Vertex3D, 0, (ts+1)*(rs+1))
+	verts := make([]scene3d.Vertex, 0, (ts+1)*(rs+1))
 	for i := 0; i <= ts; i++ {
 		P, N, B := centers[i], normals[i], binormals[i]
 		u := float32(float64(i) / float64(ts))
@@ -1100,7 +1101,7 @@ func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed,
 				nl = 1
 			}
 			nx, ny, nz = nx/nl, ny/nl, nz/nl
-			verts = append(verts, hk.Vertex3D{
+			verts = append(verts, scene3d.Vertex{
 				Pos:    [3]float32{float32(P[0] + radius*nx), float32(P[1] + radius*ny), float32(P[2] + radius*nz)},
 				Normal: [3]float32{float32(nx), float32(ny), float32(nz)},
 				UV:     [2]float32{u, float32(float64(j) / float64(rs))},
@@ -1118,22 +1119,5 @@ func buildTube(ptsXYZ []float32, tubSeg int, radius float64, radSeg int, closed,
 			idx = append(idx, a, b, d, b, c, d)
 		}
 	}
-	return hk.NewMesh3D(verts, nil, idx)
-}
-
-func cross3f64(a, b [3]float64) [3]float64 { return lin.Vec3f64(a).Cross(b) }
-func dot3f64(a, b [3]float64) float64      { return lin.Vec3f64(a).Dot(b) }
-func norm3f64(v [3]float64) [3]float64     { return lin.Vec3f64(v).Norm() }
-func rotAxis3f64(v, axis [3]float64, angle float64) [3]float64 {
-	return lin.Vec3f64(v).RotAxis(axis, angle)
-}
-
-func clampf64(v, lo, hi float64) float64 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
+	return scene3d.NewMesh(verts, nil, idx)
 }

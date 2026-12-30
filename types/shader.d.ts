@@ -13,7 +13,9 @@ declare module "@anonmotion/shader" {
     readonly __amEffect: true;
     readonly __amShader?: true;
     readonly name: string;
-    readonly kage: string;
+    readonly hlsl: string;
+    readonly msl: string;
+    readonly glsl: string;
     readonly uniforms: Record<string, any>;
     readonly maxOffset?: [number, number];
     readonly enabled?: boolean;
@@ -24,7 +26,9 @@ declare module "@anonmotion/shader" {
     readonly __amShader: true;
     readonly __amEffect?: boolean;
     readonly name: string;
-    readonly kage: string;
+    readonly hlsl: string;
+    readonly msl: string;
+    readonly glsl: string;
     readonly uniforms: Record<string, any>;
     readonly imageIds?: readonly number[];
     readonly maxOffset?: [number, number];

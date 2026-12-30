@@ -3,31 +3,28 @@ import { ShaderFill } from "@anonmotion/shader";
 import { PixelCanvas } from "@anonmotion/canvas";
 import { rasterizeGlyph } from "@anonmotion/layout-utils";
 
-const GRADIENT_KAGE = `package main
-var Time float
-func Fragment(dst vec4, pos vec2) vec4 {
-	uv := pos / max(rectSize(), vec2(1.0))
-	return vec4(uv.x, uv.y, 0.5 + 0.5*sin(Time*6.28), 1.0)
+const GRADIENT_SHADER = `const Time = uniform.float();
+function Fragment(pos) {
+	const uv = pos / max(rectSize(), vec2(1.0));
+	return vec4(uv.x, uv.y, 0.5 + 0.5 * sin(Time * 6.28), 1.0);
 }
 `;
 
-const INVERT_FX_KAGE = `package main
-var Mix float
-func LayerEffect(pos vec2) vec4 {
-	c := layerSample(pos)
-	inv := vec3(c.a) - c.rgb
-	return vec4(mix(c.rgb, inv, Mix), c.a)
+const INVERT_FX_SHADER = `const Mix = uniform.float();
+function LayerEffect(pos) {
+	const c = layerSample(pos);
+	const inv = vec3(c.a) - c.rgb;
+	return vec4(mix(c.rgb, inv, Mix), c.a);
 }
 `;
 
-const PIXEL_FX_KAGE = `package main
-var SrcW float
-var SrcH float
-var Gain float
-func Fragment(dst vec4, pos vec2) vec4 {
-	uv := pos / max(rectSize(), vec2(1.0))
-	c := image0Sample(floor(uv * vec2(SrcW, SrcH)) + vec2(0.5))
-	return vec4(clamp(c.rgb * Gain, vec3(0.0), vec3(1.0)), c.a)
+const PIXEL_FX_SHADER = `const SrcW = uniform.float();
+const SrcH = uniform.float();
+const Gain = uniform.float();
+function Fragment(pos) {
+	const uv = pos / max(rectSize(), vec2(1.0));
+	const c = image0Sample(floor(uv * vec2(SrcW, SrcH)) + vec2(0.5));
+	return vec4(clamp(c.rgb * Gain, vec3(0.0), vec3(1.0)), c.a);
 }
 `;
 
@@ -74,9 +71,9 @@ export default () => (
     durationInFrames={4}
     scale={1}
     setup={(assets) => ({
-      grad: assets.shader(GRADIENT_KAGE),
-      invertFx: assets.shader(INVERT_FX_KAGE),
-      pixelFx: assets.shader(PIXEL_FX_KAGE),
+      grad: assets.shader(GRADIENT_SHADER),
+      invertFx: assets.shader(INVERT_FX_SHADER),
+      pixelFx: assets.shader(PIXEL_FX_SHADER),
     })}
   />
 );

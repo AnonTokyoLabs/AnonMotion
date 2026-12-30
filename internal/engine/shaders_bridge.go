@@ -1,16 +1,16 @@
 package engine
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math"
 	"strings"
 
 	"github.com/AnonTokyoLabs/AnonMotion/internal/adt"
-	amshader "github.com/AnonTokyoLabs/AnonMotion/internal/engine/shader"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
 	hk "github.com/AnonTokyoLabs/haruhikage"
 	"github.com/AnonTokyoLabs/haruhikage/glass"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 	"github.com/AnonTokyoLabs/haruhikage/shader"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
@@ -34,23 +34,26 @@ var (
 	keyAmVec         = engine.InternKey("__amVec")
 	keyAmMat         = engine.InternKey("__amMat")
 	keyVecV          = engine.InternKey("v")
-	keyKage          = engine.InternKey("kage")
+	keyHlsl          = engine.InternKey("hlsl")
+	keyMsl           = engine.InternKey("msl")
+	keyGlsl          = engine.InternKey("glsl")
 	keyImageIds      = engine.InternKey("imageIds")
-	keyShaderDescID   = engine.InternKey("__amDescId")
-	keyShaderDescGen  = engine.InternKey("__amDescGen")
-	keyAmMaterial3D   = engine.InternKey("__amMaterial3D")
-	keyMat3DId        = engine.InternKey("__amMat3DId")
-	keyMat3DGen       = engine.InternKey("__amMat3DGen")
-	keyDisplace       = engine.InternKey("displace")
-	keySurface        = engine.InternKey("surface")
-	keyIsTexture      = engine.InternKey("isTexture")
-	keyTexImage       = engine.InternKey("image")
-	keyTexColorSpace  = engine.InternKey("colorSpace")
-	keyTexMagFilter   = engine.InternKey("magFilter")
-	keyTexMinFilter   = engine.InternKey("minFilter")
-	keyHlslUniforms   = engine.InternKey("hlslUniforms")
-	keyHlslDisplace   = engine.InternKey("hlslDisplace")
-	keyHlslSurface    = engine.InternKey("hlslSurface")
+	keyShaderDescID  = engine.InternKey("__amDescId")
+	keyShaderDescGen = engine.InternKey("__amDescGen")
+	keyShaderTmplKey = engine.InternKey("__amTmplKey")
+	keyAmMaterial3D  = engine.InternKey("__amMaterial3D")
+	keyMat3DId       = engine.InternKey("__amMat3DId")
+	keyMat3DGen      = engine.InternKey("__amMat3DGen")
+	keyDisplace      = engine.InternKey("displace")
+	keySurface       = engine.InternKey("surface")
+	keyIsTexture     = engine.InternKey("isTexture")
+	keyTexImage      = engine.InternKey("image")
+	keyTexColorSpace = engine.InternKey("colorSpace")
+	keyTexMagFilter  = engine.InternKey("magFilter")
+	keyTexMinFilter  = engine.InternKey("minFilter")
+	keyHlslUniforms  = engine.InternKey("hlslUniforms")
+	keyHlslDisplace  = engine.InternKey("hlslDisplace")
+	keyHlslSurface   = engine.InternKey("hlslSurface")
 )
 
 func extractAssetHandle(r *engine.Realm, v engine.Value) (string, int64, bool) {
@@ -77,53 +80,77 @@ func jsRegisterGPUFunc(r *engine.Realm, _ engine.Value, args []engine.Value) (en
 	return fn, nil
 }
 
+type frameSlabEntry[T any] struct {
+	val T
+	gen uint64
+}
+
+// frameSlab stores per-frame (positive ID, generation-checked) and permanent
+// (negative ID) Go descriptors referenced by JS wrapper objects.
+type frameSlab[T any] struct {
+	frame []frameSlabEntry[T]
+	perm  []T
+}
+
+func (s *frameSlab[T]) resetFrame() { s.frame = s.frame[:0] }
+
+func (s *frameSlab[T]) register(v T, inFrame bool, gen uint64) (int64, uint64) {
+	if inFrame {
+		s.frame = append(s.frame, frameSlabEntry[T]{val: v, gen: gen})
+		return int64(len(s.frame)), gen
+	}
+	s.perm = append(s.perm, v)
+	return -int64(len(s.perm)), 0
+}
+
+func (s *frameSlab[T]) lookup(v engine.Value, idKey, genKey engine.PropertyKey, curGen uint64) (T, bool) {
+	var zero T
+	if !v.IsObject() {
+		return zero, false
+	}
+	o := v.AsObject()
+	idVal, ok := o.GetOwnDataValue(idKey)
+	if !ok || !idVal.IsNumber() {
+		return zero, false
+	}
+	id := int(idVal.AsNumber())
+	if id > 0 && id <= len(s.frame) {
+		genVal, hasGen := o.GetOwnDataValue(genKey)
+		if !hasGen || !genVal.IsNumber() || uint64(genVal.AsNumber()) != curGen {
+			return zero, false
+		}
+		ent := s.frame[id-1]
+		if ent.gen != curGen {
+			return zero, false
+		}
+		return ent.val, true
+	}
+	if id < 0 && -id <= len(s.perm) {
+		return s.perm[-id-1], true
+	}
+	return zero, false
+}
+
 type compiledShaderDesc struct {
 	name      string
-	kage      string
+	shader    *shader.Shader
+	tmplKey   string
 	isEffect  bool
 	enabled   bool
 	gen       uint64
 	uniforms  map[string]any // already coerced Go uniform values for shader.Options
 	imageIDs  [4]int64
-	maxOffset hk.Point
+	maxOffset geom.Point
 }
 
 func (vm *workerVM) registerShaderDesc(cd *compiledShaderDesc) int64 {
-	if len(vm.frameStack) > 0 {
-		cd.gen = vm.frameShaderGen
-		vm.frameShaderDescs = append(vm.frameShaderDescs, cd)
-		return int64(len(vm.frameShaderDescs))
-	}
-	cd.gen = 0
-	vm.permShaderDescs = append(vm.permShaderDescs, cd)
-	return -int64(len(vm.permShaderDescs))
+	id, gen := vm.shaderDescSlab.register(cd, len(vm.frameStack) > 0, vm.frameShaderGen)
+	cd.gen = gen
+	return id
 }
 
 func (vm *workerVM) lookupShaderDesc(v engine.Value) (*compiledShaderDesc, bool) {
-	if !v.IsObject() {
-		return nil, false
-	}
-	o := v.AsObject()
-	idVal, ok := o.GetOwnDataValue(keyShaderDescID)
-	if !ok || !idVal.IsNumber() {
-		return nil, false
-	}
-	id := int(idVal.AsNumber())
-	if id > 0 && id <= len(vm.frameShaderDescs) {
-		genVal, hasGen := o.GetOwnDataValue(keyShaderDescGen)
-		if !hasGen || !genVal.IsNumber() || uint64(genVal.AsNumber()) != vm.frameShaderGen {
-			return nil, false
-		}
-		cd := vm.frameShaderDescs[id-1]
-		if cd.gen != vm.frameShaderGen {
-			return nil, false
-		}
-		return cd, true
-	}
-	if id < 0 && -id <= len(vm.permShaderDescs) {
-		return vm.permShaderDescs[-id-1], true
-	}
-	return nil, false
+	return vm.shaderDescSlab.lookup(v, keyShaderDescID, keyShaderDescGen, vm.frameShaderGen)
 }
 
 func (vm *workerVM) materializeShaderDesc(o *engine.Object) (*compiledShaderDesc, bool) {
@@ -137,7 +164,11 @@ func (vm *workerVM) materializeShaderDesc(o *engine.Object) (*compiledShaderDesc
 	if en, ok := propVal(r, o, keyEnabled); ok && en.IsFalse() {
 		enabled = false
 	}
-	kageSrc, _ := propString(r, o, keyKage)
+	tmplKey, _ := propString(r, o, keyShaderTmplKey)
+	var sh *shader.Shader
+	if tmplKey != "" {
+		sh, _ = shader.LookupTemplate(tmplKey)
+	}
 	name, _ := propString(r, o, keyShaderName)
 	uniforms := map[string]any{}
 	if uv, ok := propVal(r, o, keyUniforms); ok && uv.IsObject() {
@@ -145,7 +176,7 @@ func (vm *workerVM) materializeShaderDesc(o *engine.Object) (*compiledShaderDesc
 			mergeUniforms(uniforms, raw)
 		}
 	}
-	var maxOffset hk.Point
+	var maxOffset geom.Point
 	if mv, ok := propVal(r, o, keyMaxOffset); ok && mv.IsObject() {
 		maxOffset = parsePoint2Val(r, mv)
 	}
@@ -163,7 +194,8 @@ func (vm *workerVM) materializeShaderDesc(o *engine.Object) (*compiledShaderDesc
 	}
 	return &compiledShaderDesc{
 		name:      name,
-		kage:      kageSrc,
+		shader:    sh,
+		tmplKey:   tmplKey,
 		isEffect:  okFx && isFx.IsTrue(),
 		enabled:   enabled,
 		uniforms:  uniforms,
@@ -191,13 +223,13 @@ func bindImageIDs(vm *workerVM, ids [4]int64, dst *[4]*hk.Bitmap) {
 	}
 }
 
-func parsePoint2Val(r *engine.Realm, v engine.Value) hk.Point {
+func parsePoint2Val(r *engine.Realm, v engine.Value) geom.Point {
 	if !v.IsObject() {
-		return hk.Point{}
+		return geom.Point{}
 	}
 	o := v.AsObject()
 	if o.Class() != engine.ClassArray || o.ArrayLength() < 2 {
-		return hk.Point{}
+		return geom.Point{}
 	}
 	var x, y float64
 	if o.IsDenseArray() {
@@ -218,7 +250,7 @@ func parsePoint2Val(r *engine.Realm, v engine.Value) hk.Point {
 			y = e1.AsNumber()
 		}
 	}
-	return hk.Point{X: float32(x), Y: float32(y)}
+	return geom.Point{X: float32(x), Y: float32(y)}
 }
 
 func (vm *workerVM) jsShaderDescPadding(r *engine.Realm, this engine.Value, args []engine.Value) (engine.Value, error) {
@@ -231,7 +263,7 @@ func (vm *workerVM) jsShaderDescPadding(r *engine.Realm, this engine.Value, args
 		py = math.Max(0, argNum(r, args, 1, 0))
 	}
 	if cd, ok := vm.lookupShaderDesc(this); ok {
-		cd.maxOffset = hk.Point{X: float32(px), Y: float32(py)}
+		cd.maxOffset = geom.Point{X: float32(px), Y: float32(py)}
 		return this, nil
 	}
 	if vm.audioOnly || vm.precompOut != nil {
@@ -240,6 +272,33 @@ func (vm *workerVM) jsShaderDescPadding(r *engine.Realm, this engine.Value, args
 	arr := r.NewArray(moejs.Number(px), moejs.Number(py))
 	_ = this.AsObject().SetProp(r, keyMaxOffset, engine.ObjectValue(arr))
 	return this, nil
+}
+
+func readFloatArrayInto(r *engine.Realm, arr *engine.Object, dst []float64) int {
+	if arr.Class() != engine.ClassArray {
+		return 0
+	}
+	n := min(int(arr.ArrayLength()), len(dst))
+	if arr.IsDenseArray() {
+		elems := arr.Elements()
+		n = min(n, len(elems))
+		for i := range n {
+			if elems[i].IsNumber() {
+				dst[i] = elems[i].AsNumber()
+			} else {
+				dst[i] = 0
+			}
+		}
+		return n
+	}
+	for i := range n {
+		if el, err := arr.GetIndex(r, uint32(i)); err == nil && el.IsNumber() {
+			dst[i] = el.AsNumber()
+		} else {
+			dst[i] = 0
+		}
+	}
+	return n
 }
 
 func readFloatSliceProp(r *engine.Realm, o *engine.Object, key engine.PropertyKey) []float64 {
@@ -254,22 +313,8 @@ func readFloatSliceProp(r *engine.Realm, o *engine.Object, key engine.PropertyKe
 	if arr.Class() != engine.ClassArray {
 		return nil
 	}
-	n := arr.ArrayLength()
-	out := make([]float64, n)
-	if arr.IsDenseArray() {
-		elems := arr.Elements()
-		for i := uint32(0); i < n && int(i) < len(elems); i++ {
-			if elems[i].IsNumber() {
-				out[i] = elems[i].AsNumber()
-			}
-		}
-		return out
-	}
-	for i := uint32(0); i < n; i++ {
-		if el, err := arr.GetIndex(r, i); err == nil && el.IsNumber() {
-			out[i] = el.AsNumber()
-		}
-	}
+	out := make([]float64, arr.ArrayLength())
+	readFloatArrayInto(r, arr, out)
 	return out
 }
 
@@ -305,146 +350,134 @@ func extractExtVal(
 	seenFns adt.Set[*engine.Object],
 	seenObjs map[*engine.Object]int,
 	depth int,
-) (amshader.ExtVal, bool, error) {
+) (shader.ExtVal, bool, error) {
 	if v.IsNullish() {
-		return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+		return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 	}
 	if v.IsNumber() {
-		return amshader.ExtVal{Kind: amshader.ExtNumber, Num: v.AsNumber()}, true, nil
+		return shader.ExtVal{Kind: shader.ExtNumber, Num: v.AsNumber()}, true, nil
 	}
 	if v.IsBool() {
-		return amshader.ExtVal{Kind: amshader.ExtBool, Bool: v.AsBool()}, true, nil
+		return shader.ExtVal{Kind: shader.ExtBool, Bool: v.AsBool()}, true, nil
 	}
 	if !v.IsObject() {
-		return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+		return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 	}
 	o := v.AsObject()
 	if o.IsCallable() {
 		metaVal, ok := o.GetOwnDataValue(keyGpuMeta)
 		if !ok || !metaVal.IsObject() {
-			return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+			return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 		}
 		metaObj := metaVal.AsObject()
 		astID, _ := propString(r, metaObj, keyAssetID)
 		if seenFns.Has(o) {
-			return amshader.ExtVal{Kind: amshader.ExtFunc, AstID: astID}, true, nil
+			return shader.ExtVal{Kind: shader.ExtFunc, AstID: astID}, true, nil
 		}
 		seenFns.Add(o)
 		defer seenFns.Delete(o)
-		var subExt map[string]amshader.ExtVal
+		var subExt map[string]shader.ExtVal
 		if extFn, hasExt := metaObj.GetOwnDataValue(keyExt); hasExt && extFn.IsObject() && extFn.AsObject().IsCallable() {
 			rawExt, err := r.Call(extFn, moejs.Undefined(), nil)
 			if err != nil {
-				return amshader.ExtVal{}, false, err
+				return shader.ExtVal{}, false, err
 			}
 			if rawExt.IsObject() {
 				subExt, err = extractExtMap(r, rawExt.AsObject(), seenFns, seenObjs, 0)
 				if err != nil {
-					return amshader.ExtVal{}, false, err
+					return shader.ExtVal{}, false, err
 				}
 			}
 		}
-		return amshader.ExtVal{Kind: amshader.ExtFunc, AstID: astID, Externals: subExt}, true, nil
+		return shader.ExtVal{Kind: shader.ExtFunc, AstID: astID, Externals: subExt}, true, nil
 	}
 	if o.Class() == engine.ClassArray {
 		n := o.ArrayLength()
-		items := make([]amshader.ExtVal, n)
+		items := make([]shader.ExtVal, n)
 		if o.IsDenseArray() {
 			elems := o.Elements()
 			for i := uint32(0); i < n && int(i) < len(elems); i++ {
 				ev, _, err := extractExtVal(r, elems[i], seenFns, seenObjs, depth+1)
 				if err != nil {
-					return amshader.ExtVal{}, false, err
+					return shader.ExtVal{}, false, err
 				}
 				items[i] = ev
 			}
-			return amshader.ExtVal{Kind: amshader.ExtArray, Items: items}, true, nil
+			return shader.ExtVal{Kind: shader.ExtArray, Items: items}, true, nil
 		}
 		for i := uint32(0); i < n; i++ {
 			elem, err := o.GetIndex(r, i)
 			if err != nil {
-				return amshader.ExtVal{}, false, err
+				return shader.ExtVal{}, false, err
 			}
 			ev, _, err := extractExtVal(r, elem, seenFns, seenObjs, depth+1)
 			if err != nil {
-				return amshader.ExtVal{}, false, err
+				return shader.ExtVal{}, false, err
 			}
 			items[i] = ev
 		}
-		return amshader.ExtVal{Kind: amshader.ExtArray, Items: items}, true, nil
+		return shader.ExtVal{Kind: shader.ExtArray, Items: items}, true, nil
 	}
 	if lv, ok := o.GetOwnDataValue(keyAmVec); ok && lv.IsNumber() {
 		lanes := int(lv.AsNumber())
 		if lanes >= 2 && lanes <= 4 {
-			return amshader.ExtVal{Kind: amshader.ExtVec, Lanes: lanes, Floats: readFloatSliceProp(r, o, keyVecV)}, true, nil
+			return shader.ExtVal{Kind: shader.ExtVec, Lanes: lanes, Floats: readFloatSliceProp(r, o, keyVecV)}, true, nil
 		}
 	}
 	if dv, ok := o.GetOwnDataValue(keyAmMat); ok && dv.IsNumber() {
 		dim := int(dv.AsNumber())
 		if dim >= 2 && dim <= 4 {
-			return amshader.ExtVal{Kind: amshader.ExtMat, Lanes: dim, Floats: readFloatSliceProp(r, o, keyVecV)}, true, nil
+			return shader.ExtVal{Kind: shader.ExtMat, Lanes: dim, Floats: readFloatSliceProp(r, o, keyVecV)}, true, nil
 		}
 	}
 	if ct, ok := o.GetOwnDataValue(keyAmComptime); ok && ct.IsTrue() {
 		innerVal, _ := o.GetOwnDataValue(keyVecV)
 		inner, _, err := extractExtVal(r, innerVal, seenFns, seenObjs, depth)
 		if err != nil {
-			return amshader.ExtVal{}, false, err
+			return shader.ExtVal{}, false, err
 		}
-		return amshader.ExtVal{Kind: amshader.ExtComptime, Inner: &inner}, true, nil
+		return shader.ExtVal{Kind: shader.ExtComptime, Inner: &inner}, true, nil
 	}
-	if kind, id, ok := extractAssetHandle(r, v); ok {
-		if kind == "image" || kind == "gif" || kind == "video" {
-			return amshader.ExtVal{Kind: amshader.ExtImage, AssetKind: kind, AssetID: id}, true, nil
-		}
-		return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+	if ev, ok := readExtImageFast(r, v); ok {
+		return ev, true, nil
+	}
+	if _, _, ok := extractAssetHandle(r, v); ok {
+		return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 	}
 	if isTex, ok := o.GetOwnDataValue(keyIsTexture); ok && isTex.IsTrue() {
-		imgVal, _ := propVal(r, o, keyTexImage)
-		if kind, id, ok := extractAssetHandle(r, imgVal); ok && (kind == "image" || kind == "gif" || kind == "video") {
-			meta := &amshader.ExtTexMeta{
-				WrapS: mapThreeWrapTo3D(int(propF64(r, o, keyWrapS, 1001))),
-				WrapT: mapThreeWrapTo3D(int(propF64(r, o, keyWrapT, 1001))),
-				FlipY: propBoolKey(r, o, keyFlipY, true),
-				SRGB:  propStrKey(r, o, keyTexColorSpace, "srgb") != "srgb-linear",
-				Nearest: int(propF64(r, o, keyTexMagFilter, 1006)) == 1003 ||
-					int(propF64(r, o, keyTexMinFilter, 1006)) == 1003,
-			}
-			return amshader.ExtVal{Kind: amshader.ExtImage, AssetKind: kind, AssetID: id, TexMeta: meta}, true, nil
-		}
-		return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+		return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 	}
 	if depth < 2 {
 		if existingID, ok := seenObjs[o]; ok {
-			return amshader.ExtVal{Kind: amshader.ExtObjRef, ObjID: existingID}, true, nil
+			return shader.ExtVal{Kind: shader.ExtObjRef, ObjID: existingID}, true, nil
 		}
 		objID := len(seenObjs) + 1
 		seenObjs[o] = objID
 		keys := o.OwnEnumerableStringKeys()
-		fields := make(map[string]amshader.ExtVal, len(keys))
+		fields := make(map[string]shader.ExtVal, len(keys))
 		for _, k := range keys {
 			fv, ok := o.GetOwnDataValue(k)
 			if !ok {
 				var err error
 				fv, err = o.GetProp(r, k)
 				if err != nil {
-					return amshader.ExtVal{}, false, err
+					return shader.ExtVal{}, false, err
 				}
 			}
 			allowNestedObj := depth+1 < 2 && fv.IsObject() && !fv.AsObject().IsCallable()
 			if fv.IsNumber() || fv.IsBool() || isShaderExtFieldObj(r, fv) || allowNestedObj {
 				ev, ok, err := extractExtVal(r, fv, seenFns, seenObjs, depth+1)
 				if err != nil {
-					return amshader.ExtVal{}, false, err
+					return shader.ExtVal{}, false, err
 				}
 				if ok {
 					fields[k.GoString()] = ev
 				}
 			}
 		}
-		return amshader.ExtVal{Kind: amshader.ExtObject, ObjID: objID, Fields: fields}, true, nil
+		return shader.ExtVal{Kind: shader.ExtObject, ObjID: objID, Fields: fields}, true, nil
 	}
-	return amshader.ExtVal{Kind: amshader.ExtNull}, false, nil
+	return shader.ExtVal{Kind: shader.ExtNull}, false, nil
 }
 
 func extractExtMap(
@@ -453,7 +486,7 @@ func extractExtMap(
 	seenFns adt.Set[*engine.Object],
 	seenObjs map[*engine.Object]int,
 	depth int,
-) (map[string]amshader.ExtVal, error) {
+) (map[string]shader.ExtVal, error) {
 	keys := o.OwnEnumerableStringKeys()
 	if len(keys) == 0 {
 		return nil, nil
@@ -466,7 +499,7 @@ func extractExtMap(
 		}
 		vals[i] = v
 	}
-	out := make(map[string]amshader.ExtVal, len(keys))
+	out := make(map[string]shader.ExtVal, len(keys))
 	// Extract non-callable values first so shared plain objects register their canonical root path first.
 	for i, k := range keys {
 		v := vals[i]
@@ -591,7 +624,9 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 		desc.DefineOwnDataFast(r, keyAmEffect, moejs.Bool(cd.isEffect), 7)
 		desc.DefineOwnDataFast(r, keyShaderName, moejs.String(cd.name), 7)
 		desc.DefineOwnDataFast(r, keyEnabled, moejs.Bool(false), 7)
-		desc.DefineOwnDataFast(r, keyKage, moejs.String(""), 7)
+		desc.DefineOwnDataFast(r, keyHlsl, moejs.String(""), 7)
+		desc.DefineOwnDataFast(r, keyMsl, moejs.String(""), 7)
+		desc.DefineOwnDataFast(r, keyGlsl, moejs.String(""), 7)
 		desc.DefineOwnDataFast(r, keyPadding, engine.ObjectValue(vm.getShaderPadFn(r)), 7)
 		desc.DefineLazyProperty(r, keyUniforms, func(r *engine.Realm) engine.Value {
 			return engine.ObjectValue(r.NewObject())
@@ -607,7 +642,7 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 		return moejs.Undefined(), fmt.Errorf("shader.%s: expected an inline shader function or a function marked with \"use gpu\"", entryKind)
 	}
 
-	var externals map[string]amshader.ExtVal
+	var externals map[string]shader.ExtVal
 	if extFn, hasExt := metaObj.GetOwnDataValue(keyExt); hasExt && extFn.IsObject() && extFn.AsObject().IsCallable() {
 		rawExt, err := r.Call(extFn, moejs.Undefined(), nil)
 		if err != nil {
@@ -623,7 +658,7 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 		}
 	}
 
-	res, err := amshader.CompileAST(amshader.CompileASTRequest{
+	res, err := shader.CompileAST(shader.CompileASTRequest{
 		AstID:     astID,
 		EntryKind: entryKind,
 		Externals: externals,
@@ -632,7 +667,7 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 		return moejs.Undefined(), err
 	}
 
-	var maxOffset hk.Point
+	var maxOffset geom.Point
 	if optsObj != nil {
 		if mo, ok := propVal(r, optsObj, keyMaxOffset); ok && !mo.IsUndefined() {
 			maxOffset = parsePoint2Val(r, mo)
@@ -640,7 +675,8 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 	}
 	cd := &compiledShaderDesc{
 		name:      shaderName,
-		kage:      res.Kage,
+		shader:    res.Shader,
+		tmplKey:   res.TemplateKey,
 		isEffect:  entryKind != "Fragment",
 		enabled:   true,
 		uniforms:  res.Uniforms,
@@ -654,13 +690,20 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 	if descID > 0 {
 		desc.DefineOwnDataFast(r, keyShaderDescGen, moejs.Number(float64(cd.gen)), 0)
 	}
+	desc.DefineOwnDataFast(r, keyShaderTmplKey, moejs.String(cd.tmplKey), 0)
 	desc.DefineOwnDataFast(r, keyAmShader, moejs.Bool(true), 7)
 	desc.DefineOwnDataFast(r, keyAmEffect, moejs.Bool(cd.isEffect), 7)
 	desc.DefineOwnDataFast(r, keyShaderName, moejs.String(cd.name), 7)
 	desc.DefineOwnDataFast(r, keyEnabled, moejs.Bool(true), 7)
 	desc.DefineOwnDataFast(r, keyPadding, engine.ObjectValue(vm.getShaderPadFn(r)), 7)
-	desc.DefineLazyProperty(r, keyKage, func(_ *engine.Realm) engine.Value {
-		return moejs.String(cd.kage)
+	desc.DefineLazyProperty(r, keyHlsl, func(_ *engine.Realm) engine.Value {
+		return moejs.String(cd.shader.HLSL())
+	})
+	desc.DefineLazyProperty(r, keyMsl, func(_ *engine.Realm) engine.Value {
+		return moejs.String(cd.shader.MSL())
+	})
+	desc.DefineLazyProperty(r, keyGlsl, func(_ *engine.Realm) engine.Value {
+		return moejs.String(cd.shader.GLSL())
 	})
 	desc.DefineLazyProperty(r, keyUniforms, func(r *engine.Realm) engine.Value {
 		uObj := r.NewObject()
@@ -686,18 +729,18 @@ func (vm *workerVM) jsBuildShader(r *engine.Realm, _ engine.Value, args []engine
 func mapThreeWrapTo3D(v int) int {
 	switch v {
 	case 1000: // RepeatWrapping
-		return int(hk.WrapRepeat)
+		return int(scene3d.WrapRepeat)
 	case 1002: // MirroredRepeatWrapping
-		return int(hk.WrapMirror)
+		return int(scene3d.WrapMirror)
 	default: // ClampToEdgeWrapping (1001) or 0
-		return int(hk.WrapClamp)
+		return int(scene3d.WrapClamp)
 	}
 }
 
 type compiledMaterial3D struct {
-	shader3D     *hk.Shader3D
+	shader3D     *scene3d.Shader
 	uniformData  []byte
-	textures     [7]amshader.ExtVal
+	textures     [7]shader.ExtVal
 	mapSlot      int
 	gen          uint64
 	hlslUniforms string
@@ -712,7 +755,7 @@ type mat3DPairKey struct {
 
 type fastExtCheck struct {
 	key   engine.PropertyKey
-	kind  amshader.ExtKind
+	kind  shader.ExtKind
 	lanes int
 }
 
@@ -720,7 +763,7 @@ type fastUniformSlot struct {
 	stage      uint8 // 0 = displace, 1 = surface
 	key        engine.PropertyKey
 	byteOffset int
-	kind       amshader.UniformPackKind
+	kind       shader.UniformPackKind
 }
 
 type fastImageSlot struct {
@@ -730,7 +773,7 @@ type fastImageSlot struct {
 }
 
 type mat3DFastPlan struct {
-	tmpl           *amshader.Material3DTemplate
+	tmpl           *shader.Material3DTemplate
 	dispChecks     []fastExtCheck
 	surfChecks     []fastExtCheck
 	dispNonExtKeys []engine.PropertyKey
@@ -830,18 +873,18 @@ func extractStageMetaRaw(r *engine.Realm, v engine.Value) (string, *engine.Objec
 	return astID, rawExtObj, nil
 }
 
-func readExtImageFast(r *engine.Realm, v engine.Value) (amshader.ExtVal, bool) {
+func readExtImageFast(r *engine.Realm, v engine.Value) (shader.ExtVal, bool) {
 	if !v.IsObject() {
-		return amshader.ExtVal{}, false
+		return shader.ExtVal{}, false
 	}
 	if kind, id, ok := extractAssetHandle(r, v); ok && (kind == "image" || kind == "gif" || kind == "video") {
-		return amshader.ExtVal{Kind: amshader.ExtImage, AssetKind: kind, AssetID: id}, true
+		return shader.ExtVal{Kind: shader.ExtImage, AssetKind: kind, AssetID: id}, true
 	}
 	o := v.AsObject()
 	if isTex, ok := o.GetOwnDataValue(keyIsTexture); ok && isTex.IsTrue() {
 		imgVal, _ := propVal(r, o, keyTexImage)
 		if kind, id, ok := extractAssetHandle(r, imgVal); ok && (kind == "image" || kind == "gif" || kind == "video") {
-			meta := &amshader.ExtTexMeta{
+			meta := &shader.ExtTexMeta{
 				WrapS: mapThreeWrapTo3D(int(propF64(r, o, keyWrapS, 1001))),
 				WrapT: mapThreeWrapTo3D(int(propF64(r, o, keyWrapT, 1001))),
 				FlipY: propBoolKey(r, o, keyFlipY, true),
@@ -849,10 +892,10 @@ func readExtImageFast(r *engine.Realm, v engine.Value) (amshader.ExtVal, bool) {
 				Nearest: int(propF64(r, o, keyTexMagFilter, 1006)) == 1003 ||
 					int(propF64(r, o, keyTexMinFilter, 1006)) == 1003,
 			}
-			return amshader.ExtVal{Kind: amshader.ExtImage, AssetKind: kind, AssetID: id, TexMeta: meta}, true
+			return shader.ExtVal{Kind: shader.ExtImage, AssetKind: kind, AssetID: id, TexMeta: meta}, true
 		}
 	}
-	return amshader.ExtVal{}, false
+	return shader.ExtVal{}, false
 }
 
 func readVecElemsFast(r *engine.Realm, o *engine.Object, dst []float64) int {
@@ -860,36 +903,7 @@ func readVecElemsFast(r *engine.Realm, o *engine.Object, dst []float64) int {
 	if !ok || !v.IsObject() {
 		return 0
 	}
-	arr := v.AsObject()
-	if arr.Class() != engine.ClassArray {
-		return 0
-	}
-	n := int(arr.ArrayLength())
-	if n > len(dst) {
-		n = len(dst)
-	}
-	if arr.IsDenseArray() {
-		elems := arr.Elements()
-		if len(elems) < n {
-			n = len(elems)
-		}
-		for i := 0; i < n; i++ {
-			if elems[i].IsNumber() {
-				dst[i] = elems[i].AsNumber()
-			} else {
-				dst[i] = 0
-			}
-		}
-		return n
-	}
-	for i := 0; i < n; i++ {
-		if el, err := arr.GetIndex(r, uint32(i)); err == nil && el.IsNumber() {
-			dst[i] = el.AsNumber()
-		} else {
-			dst[i] = 0
-		}
-	}
-	return n
+	return readFloatArrayInto(r, v.AsObject(), dst)
 }
 
 func checkStageFast(r *engine.Realm, rawObj *engine.Object, checks []fastExtCheck, nonExtKeys []engine.PropertyKey) bool {
@@ -906,15 +920,15 @@ func checkStageFast(r *engine.Realm, rawObj *engine.Object, checks []fastExtChec
 			}
 		}
 		switch c.kind {
-		case amshader.ExtNumber:
+		case shader.ExtNumber:
 			if !v.IsNumber() {
 				return false
 			}
-		case amshader.ExtBool:
+		case shader.ExtBool:
 			if !v.IsBool() {
 				return false
 			}
-		case amshader.ExtVec:
+		case shader.ExtVec:
 			if !v.IsObject() {
 				return false
 			}
@@ -922,7 +936,7 @@ func checkStageFast(r *engine.Realm, rawObj *engine.Object, checks []fastExtChec
 			if !ok || !lv.IsNumber() || int(lv.AsNumber()) != c.lanes {
 				return false
 			}
-		case amshader.ExtMat:
+		case shader.ExtMat:
 			if !v.IsObject() {
 				return false
 			}
@@ -930,7 +944,7 @@ func checkStageFast(r *engine.Realm, rawObj *engine.Object, checks []fastExtChec
 			if !ok || !dv.IsNumber() || int(dv.AsNumber()) != c.lanes {
 				return false
 			}
-		case amshader.ExtImage:
+		case shader.ExtImage:
 			if _, ok := readExtImageFast(r, v); !ok {
 				return false
 			}
@@ -959,12 +973,12 @@ func checkStageFast(r *engine.Realm, rawObj *engine.Object, checks []fastExtChec
 	return true
 }
 
-func packMaterial3DFast(r *engine.Realm, plan *mat3DFastPlan, dispRaw, surfRaw *engine.Object) ([]byte, [7]amshader.ExtVal, bool) {
+func packMaterial3DFast(r *engine.Realm, plan *mat3DFastPlan, dispRaw, surfRaw *engine.Object) ([]byte, [7]shader.ExtVal, bool) {
 	if !checkStageFast(r, dispRaw, plan.dispChecks, plan.dispNonExtKeys) {
-		return nil, [7]amshader.ExtVal{}, false
+		return nil, [7]shader.ExtVal{}, false
 	}
 	if !checkStageFast(r, surfRaw, plan.surfChecks, plan.surfNonExtKeys) {
-		return nil, [7]amshader.ExtVal{}, false
+		return nil, [7]shader.ExtVal{}, false
 	}
 
 	var buf []byte
@@ -984,63 +998,27 @@ func packMaterial3DFast(r *engine.Realm, plan *mat3DFastPlan, dispRaw, surfRaw *
 				var err error
 				v, err = srcObj.GetProp(r, sl.key)
 				if err != nil {
-					return nil, [7]amshader.ExtVal{}, false
+					return nil, [7]shader.ExtVal{}, false
 				}
 			}
-			off := sl.byteOffset
 			switch sl.kind {
-			case amshader.PackFloat:
-				var f float32
+			case shader.PackFloat, shader.PackInt, shader.PackUint, shader.PackBool:
+				var num float64
+				var b bool
 				if v.IsBool() {
-					if v.AsBool() {
-						f = 1
-					}
+					b = v.AsBool()
 				} else {
-					f = float32(v.AsNumber())
+					num = v.AsNumber()
 				}
-				binary.LittleEndian.PutUint32(buf[off:], math.Float32bits(f))
-			case amshader.PackInt:
-				binary.LittleEndian.PutUint32(buf[off:], uint32(int32(v.AsNumber())))
-			case amshader.PackUint:
-				binary.LittleEndian.PutUint32(buf[off:], uint32(v.AsNumber()))
-			case amshader.PackBool:
-				if (v.IsBool() && v.AsBool()) || (v.IsNumber() && v.AsNumber() != 0) {
-					binary.LittleEndian.PutUint32(buf[off:], 1)
-				}
-			case amshader.PackVec2, amshader.PackVec3, amshader.PackVec4:
-				lanes := int(sl.kind-amshader.PackVec2) + 2
-				n := readVecElemsFast(r, v.AsObject(), tmp[:lanes])
-				for i := 0; i < n; i++ {
-					binary.LittleEndian.PutUint32(buf[off+i*4:], math.Float32bits(float32(tmp[i])))
-				}
-			case amshader.PackIVec2, amshader.PackIVec3, amshader.PackIVec4:
-				lanes := int(sl.kind-amshader.PackIVec2) + 2
-				n := readVecElemsFast(r, v.AsObject(), tmp[:lanes])
-				for i := 0; i < n; i++ {
-					binary.LittleEndian.PutUint32(buf[off+i*4:], uint32(int32(tmp[i])))
-				}
-			case amshader.PackUVec2, amshader.PackUVec3, amshader.PackUVec4:
-				lanes := int(sl.kind-amshader.PackUVec2) + 2
-				n := readVecElemsFast(r, v.AsObject(), tmp[:lanes])
-				for i := 0; i < n; i++ {
-					binary.LittleEndian.PutUint32(buf[off+i*4:], uint32(tmp[i]))
-				}
-			case amshader.PackMat2, amshader.PackMat3, amshader.PackMat4:
-				dim := int(sl.kind-amshader.PackMat2) + 2
-				n := readVecElemsFast(r, v.AsObject(), tmp[:dim*dim])
-				for col := 0; col < dim; col++ {
-					for row := 0; row < dim; row++ {
-						idx := col*dim + row
-						if idx < n {
-							binary.LittleEndian.PutUint32(buf[off+col*16+row*4:], math.Float32bits(float32(tmp[idx])))
-						}
-					}
-				}
+				shader.PackUniformSlot(buf, sl.byteOffset, sl.kind, num, b, v.IsBool(), nil)
+			default:
+				n := readVecElemsFast(r, v.AsObject(), tmp[:])
+				shader.PackUniformSlot(buf, sl.byteOffset, sl.kind, 0, false, false, tmp[:n])
 			}
 		}
 	}
 
-	var textures [7]amshader.ExtVal
+	var textures [7]shader.ExtVal
 	for _, is := range plan.imageSlots {
 		srcObj := surfRaw
 		if is.stage == 0 {
@@ -1054,20 +1032,20 @@ func packMaterial3DFast(r *engine.Realm, plan *mat3DFastPlan, dispRaw, surfRaw *
 			var err error
 			v, err = srcObj.GetProp(r, is.key)
 			if err != nil {
-				return nil, [7]amshader.ExtVal{}, false
+				return nil, [7]shader.ExtVal{}, false
 			}
 		}
 		ev, ok := readExtImageFast(r, v)
 		if !ok {
-			return nil, [7]amshader.ExtVal{}, false
+			return nil, [7]shader.ExtVal{}, false
 		}
 		textures[is.texIndex] = ev
 	}
 	return buf, textures, true
 }
 
-func buildMat3DFastPlan(tmpl *amshader.Material3DTemplate, dispRaw, surfRaw *engine.Object) *mat3DFastPlan {
-	buildChecks := func(raw *engine.Object, shapes map[string]amshader.FlatExtShape) ([]fastExtCheck, []engine.PropertyKey) {
+func buildMat3DFastPlan(tmpl *shader.Material3DTemplate, dispRaw, surfRaw *engine.Object) *mat3DFastPlan {
+	buildChecks := func(raw *engine.Object, shapes map[string]shader.FlatExtShape) ([]fastExtCheck, []engine.PropertyKey) {
 		var checks []fastExtCheck
 		var nonExt []engine.PropertyKey
 		if len(shapes) > 0 {
@@ -1120,41 +1098,13 @@ func buildMat3DFastPlan(tmpl *amshader.Material3DTemplate, dispRaw, surfRaw *eng
 }
 
 func (vm *workerVM) registerMaterial3D(cm *compiledMaterial3D) int64 {
-	if len(vm.frameStack) > 0 {
-		cm.gen = vm.frameShaderGen
-		vm.frameMat3Ds = append(vm.frameMat3Ds, cm)
-		return int64(len(vm.frameMat3Ds))
-	}
-	cm.gen = 0
-	vm.permMat3Ds = append(vm.permMat3Ds, cm)
-	return -int64(len(vm.permMat3Ds))
+	id, gen := vm.mat3DSlab.register(cm, len(vm.frameStack) > 0, vm.frameShaderGen)
+	cm.gen = gen
+	return id
 }
 
 func (vm *workerVM) lookupMaterial3D(v engine.Value) (*compiledMaterial3D, bool) {
-	if !v.IsObject() {
-		return nil, false
-	}
-	o := v.AsObject()
-	idVal, ok := o.GetOwnDataValue(keyMat3DId)
-	if !ok || !idVal.IsNumber() {
-		return nil, false
-	}
-	id := int(idVal.AsNumber())
-	if id > 0 && id <= len(vm.frameMat3Ds) {
-		genVal, hasGen := o.GetOwnDataValue(keyMat3DGen)
-		if !hasGen || !genVal.IsNumber() || uint64(genVal.AsNumber()) != vm.frameShaderGen {
-			return nil, false
-		}
-		cm := vm.frameMat3Ds[id-1]
-		if cm.gen != vm.frameShaderGen {
-			return nil, false
-		}
-		return cm, true
-	}
-	if id < 0 && -id <= len(vm.permMat3Ds) {
-		return vm.permMat3Ds[-id-1], true
-	}
-	return nil, false
+	return vm.mat3DSlab.lookup(v, keyMat3DId, keyMat3DGen, vm.frameShaderGen)
 }
 
 func (vm *workerVM) jsBuildMaterial3D(r *engine.Realm, _ engine.Value, args []engine.Value) (engine.Value, error) {
@@ -1226,16 +1176,16 @@ func (vm *workerVM) jsBuildMaterial3D(r *engine.Realm, _ engine.Value, args []en
 				uniformData:  uniformData,
 				textures:     textures,
 				mapSlot:      plan.tmpl.MapSlot,
-				hlslUniforms: plan.tmpl.HLSL.HLSLUniforms,
-				hlslDisplace: plan.tmpl.HLSL.HLSLDisplace,
-				hlslSurface:  plan.tmpl.HLSL.HLSLSurface,
+				hlslUniforms: plan.tmpl.HLSL.Uniforms,
+				hlslDisplace: plan.tmpl.HLSL.Displace,
+				hlslSurface:  plan.tmpl.HLSL.Surface,
 			}
 			matID := vm.registerMaterial3D(cm)
 			return engine.ObjectValue(vm.buildMat3DDescObj(r, copyPropsObj, matID, cm.gen)), nil
 		}
 	}
 
-	var dispExt, surfExt map[string]amshader.ExtVal
+	var dispExt, surfExt map[string]shader.ExtVal
 	if dispRawObj != nil {
 		var err error
 		dispExt, err = extractExtMap(r, dispRawObj, adt.NewSet[*engine.Object](), map[*engine.Object]int{}, 0)
@@ -1251,7 +1201,7 @@ func (vm *workerVM) jsBuildMaterial3D(r *engine.Realm, _ engine.Value, args []en
 		}
 	}
 
-	res, err := amshader.CompileMaterial3D(amshader.CompileMaterial3DRequest{
+	res, err := shader.CompileMaterial3D(shader.CompileMaterial3DRequest{
 		DisplaceAstID:     dispAstID,
 		DisplaceExternals: dispExt,
 		SurfaceAstID:      surfAstID,
@@ -1270,9 +1220,9 @@ func (vm *workerVM) jsBuildMaterial3D(r *engine.Realm, _ engine.Value, args []en
 		uniformData:  res.UniformData,
 		textures:     res.Textures,
 		mapSlot:      res.MapSlot,
-		hlslUniforms: res.HLSL.HLSLUniforms,
-		hlslDisplace: res.HLSL.HLSLDisplace,
-		hlslSurface:  res.HLSL.HLSLSurface,
+		hlslUniforms: res.HLSL.Uniforms,
+		hlslDisplace: res.HLSL.Displace,
+		hlslSurface:  res.HLSL.Surface,
 	}
 	matID := vm.registerMaterial3D(cm)
 	return engine.ObjectValue(vm.buildMat3DDescObj(r, copyPropsObj, matID, cm.gen)), nil
@@ -1294,13 +1244,13 @@ func mergeUniforms(dst map[string]any, src any) {
 	}
 }
 
-func parsePoint2(v any) hk.Point {
+func parsePoint2(v any) geom.Point {
 	if mo, ok := v.([]any); ok && len(mo) >= 2 {
 		mx, _ := asFloat(mo[0])
 		my, _ := asFloat(mo[1])
-		return hk.Point{X: float32(mx), Y: float32(my)}
+		return geom.Point{X: float32(mx), Y: float32(my)}
 	}
-	return hk.Point{}
+	return geom.Point{}
 }
 
 func lookupShaderAsset(vm *workerVM, id int64, ctx string) (*shader.Shader, error) {
@@ -1309,6 +1259,40 @@ func lookupShaderAsset(vm *workerVM, id int64, ctx string) (*shader.Shader, erro
 		return nil, fmt.Errorf("%s: unknown custom shader handle #%d", ctx, id)
 	}
 	return sh, nil
+}
+
+func resolveShaderProp(
+	vm *workerVM, r *engine.Realm, propsObj *engine.Object, sv engine.Value, label string,
+	uniforms map[string]any, imgs *[4]*hk.Bitmap,
+) (*shader.Shader, bool, error) {
+	var sh *shader.Shader
+	if cd, isCD := vm.resolveShaderDesc(sv); isCD {
+		if !cd.enabled {
+			return nil, false, nil
+		}
+		if cd.shader != nil {
+			sh = cd.shader
+			for k, v := range cd.uniforms {
+				uniforms[k] = v
+			}
+			if imgs != nil {
+				bindImageIDs(vm, cd.imageIDs, imgs)
+			}
+		}
+	} else if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
+		var err error
+		if sh, err = lookupShaderAsset(vm, id, label); err != nil {
+			return nil, true, err
+		}
+	}
+	if sh != nil {
+		if uv, ok := propVal(r, propsObj, keyUniforms); ok && uv.IsObject() {
+			if raw, err := vm.rt.ToGo(uv); err == nil {
+				mergeUniforms(uniforms, raw)
+			}
+		}
+	}
+	return sh, true, nil
 }
 
 // buildShaderFillElement mounts a full-GPU procedural shader box.
@@ -1322,27 +1306,14 @@ func (vm *workerVM) buildShaderFillElement(r *engine.Realm, propsObj *engine.Obj
 	var imgs [4]*hk.Bitmap
 
 	if sv, ok := propVal(r, propsObj, keyShader); ok && sv.IsObject() {
-		if cd, isCD := vm.resolveShaderDesc(sv); isCD {
-			if !cd.enabled {
-				return el, nil
-			}
-			if cd.kage != "" {
-				var cerr error
-				if s, cerr = amshader.GetCachedDynamic(cd.kage); cerr != nil {
-					return el, fmt.Errorf("<ShaderFill>: %w", cerr)
-				}
-				if len(cd.uniforms) > 0 {
-					for k, v := range cd.uniforms {
-						uniforms[k] = v
-					}
-				}
-				bindImageIDs(vm, cd.imageIDs, &imgs)
-			}
-		} else if kind, id, ok := extractAssetHandle(r, sv); ok && kind == "shader" {
-			var err error
-			if s, err = lookupShaderAsset(vm, id, "<ShaderFill>"); err != nil {
-				return el, err
-			}
+		var enabled bool
+		var err error
+		s, enabled, err = resolveShaderProp(vm, r, propsObj, sv, "<ShaderFill>", uniforms, &imgs)
+		if err != nil {
+			return el, err
+		}
+		if !enabled {
+			return el, nil
 		}
 	}
 	if s == nil {
@@ -1351,11 +1322,6 @@ func (vm *workerVM) buildShaderFillElement(r *engine.Realm, propsObj *engine.Obj
 
 	radius, _ := propFloat(r, propsObj, keyRadius)
 	backdropBlur, _ := propFloat(r, propsObj, keyBackdropBlur)
-	if uv, ok := propVal(r, propsObj, keyUniforms); ok && uv.IsObject() {
-		if raw, err := vm.rt.ToGo(uv); err == nil {
-			mergeUniforms(uniforms, raw)
-		}
-	}
 
 	if iv, ok := propVal(r, propsObj, keyImages); ok && iv.IsObject() {
 		arrObj := iv.AsObject()
@@ -1371,7 +1337,7 @@ func (vm *workerVM) buildShaderFillElement(r *engine.Realm, propsObj *engine.Obj
 		}
 	}
 	opts := shader.Options{Uniforms: uniforms, Images: imgs, Radius: float32(radius), BackdropBlur: float32(backdropBlur)}
-	el.Draw = func(p *hk.Painter, rect hk.Rect) { s.Draw(p, rect, opts) }
+	el.Draw = func(p *hk.Painter, rect geom.Rect) { s.Draw(p, rect, opts) }
 	return el, nil
 }
 
@@ -1399,12 +1365,8 @@ func safeShaderEffect(sh *shader.Shader, opts shader.Options, label string) (out
 }
 
 func buildUIEffectFromDesc(vm *workerVM, cd *compiledShaderDesc) (hk.LayerEffect, bool, error) {
-	if !cd.enabled || cd.kage == "" {
+	if !cd.enabled || cd.shader == nil {
 		return nil, false, nil
-	}
-	fx, err := amshader.GetCachedDynamic(cd.kage)
-	if err != nil {
-		return nil, false, err
 	}
 	uniforms := initUniforms(vm)
 	for k, v := range cd.uniforms {
@@ -1412,7 +1374,7 @@ func buildUIEffectFromDesc(vm *workerVM, cd *compiledShaderDesc) (hk.LayerEffect
 	}
 	var imgs [4]*hk.Bitmap
 	bindImageIDs(vm, cd.imageIDs, &imgs)
-	out, effectErr := safeShaderEffect(fx, shader.Options{Uniforms: uniforms, Images: imgs, MaxSampleOffset: cd.maxOffset}, "effect")
+	out, effectErr := safeShaderEffect(cd.shader, shader.Options{Uniforms: uniforms, Images: imgs, MaxSampleOffset: cd.maxOffset}, "effect")
 	if effectErr != nil {
 		return nil, false, effectErr
 	}
@@ -1425,7 +1387,7 @@ func applyEffectProp(vm *workerVM, el *ui.Element, ev engine.Value) error {
 	}
 	if gp, ok := extractGlowParams(vm.rt.Realm(), ev); ok {
 		if fx, has, err := buildGlowUIEffect(vm, ev, gp, nil, nil); err == nil && has {
-			el.Style.Effect = fx
+			el.Style.Effects = []hk.LayerEffect{fx}
 			return nil
 		}
 	}
@@ -1433,7 +1395,7 @@ func applyEffectProp(vm *workerVM, el *ui.Element, ev engine.Value) error {
 		if fx, has, err := buildUIEffectFromDesc(vm, cd); err != nil || !has {
 			return err
 		} else {
-			el.Style.Effect = fx
+			el.Style.Effects = []hk.LayerEffect{fx}
 			return nil
 		}
 	}
@@ -1444,7 +1406,7 @@ func applyEffectProp(vm *workerVM, el *ui.Element, ev engine.Value) error {
 	if fx, ok, err := buildUIEffect(vm, raw); err != nil || !ok {
 		return err
 	} else {
-		el.Style.Effect = fx
+		el.Style.Effects = []hk.LayerEffect{fx}
 		return nil
 	}
 }
@@ -1464,18 +1426,7 @@ func buildUIEffect(vm *workerVM, raw any) (hk.LayerEffect, bool, error) {
 	bindDescriptorImages(vm, m["imageIds"], &imgs)
 
 	var fx *shader.Shader
-	isFx, _ := m["__amEffect"].(bool)
-	isSh, _ := m["__amShader"].(bool)
-	if isFx || isSh {
-		kageSrc, _ := asString(m["kage"])
-		if kageSrc == "" {
-			return nil, false, nil
-		}
-		var err error
-		if fx, err = amshader.GetCachedDynamic(kageSrc); err != nil {
-			return nil, false, err
-		}
-	} else if shMap, ok := m["shader"].(map[string]any); ok {
+	if shMap, ok := m["shader"].(map[string]any); ok {
 		if kind, _ := asString(shMap["__amAsset"]); kind == "shader" {
 			if id, ok := asInt(shMap["id"]); ok {
 				var err error
@@ -1502,63 +1453,33 @@ func buildUIEffect(vm *workerVM, raw any) (hk.LayerEffect, bool, error) {
 }
 
 type rawEffectStage struct {
-	kageSrc   string
+	shader    *shader.Shader
+	tmplKey   string
 	uniforms  map[string]any
-	maxOffset hk.Point
-	kind      amshader.EffectEntryKind
+	maxOffset geom.Point
+	kind      shader.EffectKind
 	canFuse   bool
 }
 
-func parseRawEffectStage(vm *workerVM, raw any) (rawEffectStage, bool) {
-	m, ok := raw.(map[string]any)
-	if !ok {
-		return rawEffectStage{}, false
-	}
-	if en, ok := m["enabled"].(bool); ok && !en {
-		return rawEffectStage{}, false
-	}
-	isFx, _ := m["__amEffect"].(bool)
-	if !isFx {
-		return rawEffectStage{}, false
-	}
-	kageSrc, _ := asString(m["kage"])
-	if kageSrc == "" {
-		return rawEffectStage{}, false
-	}
-	kind, canFuse := amshader.InspectEffectSource(kageSrc)
-	if !canFuse {
-		return rawEffectStage{}, false
-	}
-	uniforms := initUniforms(vm)
-	mergeUniforms(uniforms, m["uniforms"])
-	return rawEffectStage{
-		kageSrc:   kageSrc,
-		uniforms:  uniforms,
-		maxOffset: parsePoint2(m["maxOffset"]),
-		kind:      kind,
-		canFuse:   true,
-	}, true
-}
-
 func buildFusedUIEffect(stages []rawEffectStage) (hk.LayerEffect, bool, error) {
-	sources := make([]string, len(stages))
+	fuseStages := make([]shader.FuseStage, len(stages))
 	for i, st := range stages {
-		sources[i] = st.kageSrc
+		fuseStages[i] = shader.FuseStage{Key: st.tmplKey, Shader: st.shader}
 	}
-	sh, uniformMaps, err := amshader.FuseEffects(sources)
+	fused, err := shader.FuseEffects(fuseStages)
 	if err != nil {
 		return nil, false, err
 	}
 	mergedUniforms := make(map[string]any, len(stages)*4)
 	for i, st := range stages {
-		uMap := uniformMaps[i]
+		uMap := fused.UniformMaps[i]
 		for k, v := range st.uniforms {
 			if renamed, ok := uMap[k]; ok {
 				mergedUniforms[renamed] = v
 			}
 		}
 	}
-	out, effectErr := safeShaderEffect(sh, shader.Options{Uniforms: mergedUniforms, MaxSampleOffset: stages[0].maxOffset}, "fused effect")
+	out, effectErr := safeShaderEffect(fused.Shader, shader.Options{Uniforms: mergedUniforms, MaxSampleOffset: stages[0].maxOffset}, "fused effect")
 	if effectErr != nil {
 		return nil, false, effectErr
 	}
@@ -1567,10 +1488,10 @@ func buildFusedUIEffect(stages []rawEffectStage) (hk.LayerEffect, bool, error) {
 
 func parseRawEffectStageVal(vm *workerVM, ev engine.Value) (rawEffectStage, bool) {
 	if cd, ok := vm.resolveShaderDesc(ev); ok {
-		if !cd.enabled || !cd.isEffect || cd.kage == "" {
+		if !cd.enabled || !cd.isEffect || cd.shader == nil {
 			return rawEffectStage{}, false
 		}
-		kind, canFuse := amshader.InspectEffectSource(cd.kage)
+		kind, canFuse := cd.shader.Inspect()
 		if !canFuse {
 			return rawEffectStage{}, false
 		}
@@ -1579,7 +1500,8 @@ func parseRawEffectStageVal(vm *workerVM, ev engine.Value) (rawEffectStage, bool
 			uniforms[k] = v
 		}
 		return rawEffectStage{
-			kageSrc:   cd.kage,
+			shader:    cd.shader,
+			tmplKey:   cd.tmplKey,
 			uniforms:  uniforms,
 			maxOffset: cd.maxOffset,
 			kind:      kind,
@@ -1658,11 +1580,7 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]hk.LayerEffect
 		}
 		if len(pending) == 1 {
 			st := pending[0]
-			sh, err := amshader.GetCachedDynamic(st.kageSrc)
-			if err != nil {
-				return err
-			}
-			fx, effectErr := safeShaderEffect(sh, shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset}, "effect")
+			fx, effectErr := safeShaderEffect(st.shader, shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset}, "effect")
 			if effectErr != nil {
 				return effectErr
 			}
@@ -1673,11 +1591,7 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]hk.LayerEffect
 		fx, has, err := buildFusedUIEffect(pending)
 		if err != nil {
 			for _, st := range pending {
-				sh, gerr := amshader.GetCachedDynamic(st.kageSrc)
-				if gerr != nil {
-					return gerr
-				}
-				singleFx, serr := safeShaderEffect(sh, shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset}, "effect")
+				singleFx, serr := safeShaderEffect(st.shader, shader.Options{Uniforms: st.uniforms, MaxSampleOffset: st.maxOffset}, "effect")
 				if serr != nil {
 					return serr
 				}
@@ -1715,7 +1629,7 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]hk.LayerEffect
 					break
 				}
 				st, fusible := parseRawEffectStageVal(vm, nxt)
-				if !fusible || st.kind != amshader.EffectKindColor {
+				if !fusible || st.kind != shader.EffectColor {
 					break
 				}
 				if len(trailing) == 0 {
@@ -1737,13 +1651,6 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]hk.LayerEffect
 		}
 		st, fusible := parseRawEffectStageVal(vm, item)
 		if !fusible {
-			if _, isCD := vm.resolveShaderDesc(item); !isCD {
-				if raw, err := vm.rt.ToGo(item); err == nil {
-					st, fusible = parseRawEffectStage(vm, raw)
-				}
-			}
-		}
-		if !fusible {
 			if err := flushPending(); err != nil {
 				return nil, err
 			}
@@ -1756,7 +1663,7 @@ func collectEffectsProp(vm *workerVM, propsObj *engine.Object) ([]hk.LayerEffect
 			}
 			continue
 		}
-		if len(pending) > 0 && st.kind != amshader.EffectKindColor {
+		if len(pending) > 0 && st.kind != shader.EffectColor {
 			if err := flushPending(); err != nil {
 				return nil, err
 			}

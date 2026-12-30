@@ -12,75 +12,78 @@ import (
 	amcanvas "github.com/AnonTokyoLabs/AnonMotion/internal/engine/canvas"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/three"
 	"github.com/AnonTokyoLabs/AnonMotion/internal/engine/ui"
+	hk "github.com/AnonTokyoLabs/haruhikage"
+	"github.com/AnonTokyoLabs/haruhikage/math/curve"
+	"github.com/AnonTokyoLabs/haruhikage/math/geom"
+	"github.com/AnonTokyoLabs/haruhikage/scene3d"
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/engine"
-	hk "github.com/AnonTokyoLabs/haruhikage"
 )
 
 // Pre-interned property keys for zero-overhead 3D scene decoding per frame.
 var (
-	keyScene3D       = engine.InternKey("__scene3d")
-	keyScene3DEval   = engine.InternKey("__scene3dEval")
-	keyHdr           = engine.InternKey("hdr")
-	keyCam           = engine.InternKey("cam")
-	keyEnvMapID      = engine.InternKey("envMapId")
-	keyLights        = engine.InternKey("lights")
-	keyAmbient       = engine.InternKey("ambient")
-	keyHemiSky       = engine.InternKey("hemiSky")
-	keyHemiGround    = engine.InternKey("hemiGround")
-	keyHemiDir       = engine.InternKey("hemiDir")
-	keyDirs          = engine.InternKey("dirs")
-	keyPoints        = engine.InternKey("points")
-	keySpots         = engine.InternKey("spots")
-	keyDir           = engine.InternKey("dir")
-	keyPos           = engine.InternKey("pos")
-	keyColor3D       = engine.InternKey("color")
-	keyDistance      = engine.InternKey("distance")
-	keyDecay         = engine.InternKey("decay")
-	keyCosInner      = engine.InternKey("cosInner")
-	keyCosOuter      = engine.InternKey("cosOuter")
-	keyShadow        = engine.InternKey("shadow")
-	keyLightIndex    = engine.InternKey("lightIndex")
-	keyMapSize       = engine.InternKey("mapSize")
-	keyBias          = engine.InternKey("bias")
-	keyNormalBias    = engine.InternKey("normalBias")
-	keyLightViewProj = engine.InternKey("lightViewProj")
-	keyGLDepth       = engine.InternKey("glDepth")
-	keyDraws         = engine.InternKey("draws")
-	keyMeshID        = engine.InternKey("meshId")
-	keyModelID       = engine.InternKey("modelId")
-	keyMatBuf        = engine.InternKey("matBuf")
-	keyTextures      = engine.InternKey("textures")
-	keyParentWorld   = engine.InternKey("parentWorld")
-	keyMatrices      = engine.InternKey("matrices")
-	keyColors3D      = engine.InternKey("colors")
-	keyEmissives     = engine.InternKey("emissives")
-	keyRenderOrder   = engine.InternKey("renderOrder")
-	keyCastShadow    = engine.InternKey("castShadow")
-	keyReceiveShadow = engine.InternKey("receiveShadow")
-	keyRTSlot        = engine.InternKey("rtSlot")
-	keyVirtualCanvas = engine.InternKey("virtualCanvas")
-	keyAssetKind3D   = engine.InternKey("assetKind")
-	keyAssetID3D     = engine.InternKey("assetId")
-	keyWrapS         = engine.InternKey("wrapS")
-	keyWrapT         = engine.InternKey("wrapT")
-	keyRepeat        = engine.InternKey("repeat")
-	keyCenter        = engine.InternKey("center")
-	keyRotation      = engine.InternKey("rotation")
-	keyFlipY         = engine.InternKey("flipY")
-	keySRGB          = engine.InternKey("srgb")
-	keyNearest       = engine.InternKey("nearest")
-	keyBuf           = engine.InternKey("buf")
-	keyLen           = engine.InternKey("len")
-	keyObjs          = engine.InternKey("objs")
-	keyNativeMeshID  = engine.InternKey("_meshId")
-	keyNativeVCount  = engine.InternKey("_vertexCount")
-	keyNativeICount  = engine.InternKey("_indexCount")
-	keyToGeomData    = engine.InternKey("toGeometryData")
-	keyPositions     = engine.InternKey("positions")
-	keyNormals       = engine.InternKey("normals")
-	keyUVs           = engine.InternKey("uvs")
-	keyTangents      = engine.InternKey("tangents")
+	keyScene3D           = engine.InternKey("__scene3d")
+	keyScene3DEval       = engine.InternKey("__scene3dEval")
+	keyHdr               = engine.InternKey("hdr")
+	keyCam               = engine.InternKey("cam")
+	keyEnvMapID          = engine.InternKey("envMapId")
+	keyLights            = engine.InternKey("lights")
+	keyAmbient           = engine.InternKey("ambient")
+	keyHemiSky           = engine.InternKey("hemiSky")
+	keyHemiGround        = engine.InternKey("hemiGround")
+	keyHemiDir           = engine.InternKey("hemiDir")
+	keyDirs              = engine.InternKey("dirs")
+	keyPoints            = engine.InternKey("points")
+	keySpots             = engine.InternKey("spots")
+	keyDir               = engine.InternKey("dir")
+	keyPos               = engine.InternKey("pos")
+	keyColor3D           = engine.InternKey("color")
+	keyDistance          = engine.InternKey("distance")
+	keyDecay             = engine.InternKey("decay")
+	keyCosInner          = engine.InternKey("cosInner")
+	keyCosOuter          = engine.InternKey("cosOuter")
+	keyShadow            = engine.InternKey("shadow")
+	keyLightIndex        = engine.InternKey("lightIndex")
+	keyMapSize           = engine.InternKey("mapSize")
+	keyBias              = engine.InternKey("bias")
+	keyNormalBias        = engine.InternKey("normalBias")
+	keyLightViewProj     = engine.InternKey("lightViewProj")
+	keyGLDepth           = engine.InternKey("glDepth")
+	keyDraws             = engine.InternKey("draws")
+	keyMeshID            = engine.InternKey("meshId")
+	keyModelID           = engine.InternKey("modelId")
+	keyMatBuf            = engine.InternKey("matBuf")
+	keyTextures          = engine.InternKey("textures")
+	keyParentWorld       = engine.InternKey("parentWorld")
+	keyMatrices          = engine.InternKey("matrices")
+	keyColors3D          = engine.InternKey("colors")
+	keyEmissives         = engine.InternKey("emissives")
+	keyRenderOrder       = engine.InternKey("renderOrder")
+	keyCastShadow        = engine.InternKey("castShadow")
+	keyReceiveShadow     = engine.InternKey("receiveShadow")
+	keyRTSlot            = engine.InternKey("rtSlot")
+	keyVirtualCanvas     = engine.InternKey("virtualCanvas")
+	keyAssetKind3D       = engine.InternKey("assetKind")
+	keyAssetID3D         = engine.InternKey("assetId")
+	keyWrapS             = engine.InternKey("wrapS")
+	keyWrapT             = engine.InternKey("wrapT")
+	keyRepeat            = engine.InternKey("repeat")
+	keyCenter            = engine.InternKey("center")
+	keyRotation          = engine.InternKey("rotation")
+	keyFlipY             = engine.InternKey("flipY")
+	keySRGB              = engine.InternKey("srgb")
+	keyNearest           = engine.InternKey("nearest")
+	keyBuf               = engine.InternKey("buf")
+	keyLen               = engine.InternKey("len")
+	keyObjs              = engine.InternKey("objs")
+	keyNativeMeshID      = engine.InternKey("_meshId")
+	keyNativeVCount      = engine.InternKey("_vertexCount")
+	keyNativeICount      = engine.InternKey("_indexCount")
+	keyToGeomData        = engine.InternKey("toGeometryData")
+	keyPositions         = engine.InternKey("positions")
+	keyNormals           = engine.InternKey("normals")
+	keyUVs               = engine.InternKey("uvs")
+	keyTangents          = engine.InternKey("tangents")
 	keyIndices           = engine.InternKey("indices")
 	keyShaderMat         = engine.InternKey("shaderMat")
 	keyCacheKey          = engine.InternKey("cacheKey")
@@ -229,8 +232,8 @@ func (vm *workerVM) registerGeometryData(pos, norm, uv, tan []float32, idx []uin
 		}
 	}
 	h := hashGeometry3D(pos, norm, uv, tan, idx)
-	id := vm.eng.assets.RegisterMesh3D(h, func() *hk.Mesh3D {
-		verts := make([]hk.Vertex3D, vCount)
+	id := vm.eng.assets.RegisterMesh3D(h, func() *scene3d.Mesh {
+		verts := make([]scene3d.Vertex, vCount)
 		for i := range vCount {
 			verts[i].Pos = [3]float32{pos[i*3], pos[i*3+1], pos[i*3+2]}
 			if i*3+2 < len(norm) {
@@ -250,7 +253,7 @@ func (vm *workerVM) registerGeometryData(pos, norm, uv, tan []float32, idx []uin
 			}
 		}
 		idxCopy := append([]uint32(nil), idx...)
-		return hk.NewMesh3D(verts, tangents, idxCopy)
+		return scene3d.NewMesh(verts, tangents, idxCopy)
 	})
 	return id, vCount, len(idx), nil
 }
@@ -269,7 +272,7 @@ func (vm *workerVM) jsBuildGeometry3D(r *engine.Realm, _ engine.Value, args []en
 	}
 	hash := three.HashGeometrySpec(kind, params, extra)
 	var buildErr error
-	id := vm.eng.assets.RegisterMesh3D(hash, func() *hk.Mesh3D {
+	id := vm.eng.assets.RegisterMesh3D(hash, func() *scene3d.Mesh {
 		m, e := three.BuildGeometry(kind, params, extra)
 		if e != nil {
 			buildErr = e
@@ -328,7 +331,7 @@ func (vm *workerVM) jsMergeGeometries3D(r *engine.Realm, _ engine.Value, args []
 	if err != nil {
 		return moejs.Undefined(), err
 	}
-	meshes := make([]*hk.Mesh3D, 0, len(idsF))
+	meshes := make([]*scene3d.Mesh, 0, len(idsF))
 	h := fnv.New64a()
 	_, _ = h.Write([]byte("AM3D_MERGE_V1"))
 	var idBuf [8]byte
@@ -340,7 +343,7 @@ func (vm *workerVM) jsMergeGeometries3D(r *engine.Realm, _ engine.Value, args []
 			_, _ = h.Write(idBuf[:])
 		}
 	}
-	id := vm.eng.assets.RegisterMesh3D(h.Sum64(), func() *hk.Mesh3D {
+	id := vm.eng.assets.RegisterMesh3D(h.Sum64(), func() *scene3d.Mesh {
 		return three.MergeMeshes(meshes)
 	})
 	mesh, _ := vm.eng.assets.Mesh3D(id)
@@ -403,7 +406,7 @@ func (vm *workerVM) jsEvalCatmullRom3D(r *engine.Realm, _ engine.Value, args []e
 	closed := moejs.Arg(args, 1).IsTrue()
 	tension := float32(argNum(r, args, 2, 0.5))
 	u := float32(argNum(r, args, 3, 0))
-	pos, tan, totalLen := three.EvalCatmullRom3D(pts, closed, tension, u)
+	pos, tan, totalLen := curve.EvalCatmullRom3D(pts, closed, tension, u)
 	arr := r.NewArrayFromSlice([]engine.Value{
 		moejs.Number(float64(pos[0])), moejs.Number(float64(pos[1])), moejs.Number(float64(pos[2])),
 		moejs.Number(float64(tan[0])), moejs.Number(float64(tan[1])), moejs.Number(float64(tan[2])),
@@ -514,9 +517,9 @@ type renderTextureCaptureEffect struct {
 	target **hk.Bitmap
 }
 
-func (fx *renderTextureCaptureEffect) EffectMargin() hk.Point { return hk.Point{} }
-func (fx *renderTextureCaptureEffect) ExactLayerSize() bool   { return true }
-func (fx *renderTextureCaptureEffect) PaintEffect(_ *hk.Painter, _ hk.Rect, content *hk.Bitmap, _ hk.Point) {
+func (fx *renderTextureCaptureEffect) EffectMargin() geom.Point { return geom.Point{} }
+func (fx *renderTextureCaptureEffect) ExactLayerSize() bool     { return true }
+func (fx *renderTextureCaptureEffect) PaintEffect(_ *hk.Painter, _ geom.Rect, content *hk.Bitmap, _ geom.Point) {
 	if fx.target != nil {
 		*fx.target = content
 	}
@@ -533,7 +536,7 @@ func (vm *workerVM) buildRenderTextureElement(r *engine.Realm, propsObj *engine.
 	el.Style.Width = ui.Px(float32(w))
 	el.Style.Height = ui.Px(float32(h))
 	if slot >= 0 && slot < len(vm.renderTexSlots) {
-		el.Style.Effect = &renderTextureCaptureEffect{target: &vm.renderTexSlots[slot]}
+		el.Style.Effects = []hk.LayerEffect{&renderTextureCaptureEffect{target: &vm.renderTexSlots[slot]}}
 	}
 	return el, nil
 }
@@ -678,35 +681,18 @@ func (vm *workerVM) acquireCachedVirtualCanvas(p *hk.Painter, vb vcTextureBindin
 	}
 	cv2d := hk.NewCanvas(vb.w, vb.h)
 	cv2d.Draw(p, func(cp *hk.Painter) {
-		amcanvas.Replay(cp, hk.Rect{W: float32(vb.w), H: float32(vb.h)}, vb.cmds, strokeCache)
+		amcanvas.Replay(cp, geom.Rect{W: float32(vb.w), H: float32(vb.h)}, vb.cmds, strokeCache)
 	})
 	vm.vcBitmapCache[vb.hash] = &vcCacheEntry{cv: cv2d, w: vb.w, h: vb.h, lastFrame: vm.vcCacheFrame}
 	return cv2d.Bitmap(), true
 }
 
 func setDrawTexBitmap(d *hk.DrawCmd3D, channel int, shaderTexSlot int, bmp *hk.Bitmap) {
-	switch channel {
-	case 0:
-		d.Material.Map.Bitmap = bmp
-	case 1:
-		d.Material.NormalMap.Bitmap = bmp
-	case 2:
-		d.Material.RoughnessMap.Bitmap = bmp
-	case 3:
-		d.Material.MetalnessMap.Bitmap = bmp
-	case 4:
-		d.Material.EmissiveMap.Bitmap = bmp
-	case 5:
-		d.Material.AOMap.Bitmap = bmp
-	case 6:
-		d.Material.AlphaMap.Bitmap = bmp
-	case 7:
-		d.Material.ToonMap.Bitmap = bmp
-	case 8:
-		d.Material.SphereMap.Bitmap = bmp
+	if slot := d.Material.TexSlot(channel); slot != nil {
+		slot.Image = bmp
 	}
 	if shaderTexSlot >= 0 && shaderTexSlot < 7 {
-		d.Material.ShaderTextures[shaderTexSlot].Bitmap = bmp
+		d.Material.ShaderTextures[shaderTexSlot].Image = bmp
 	}
 }
 
@@ -765,7 +751,7 @@ func (vm *workerVM) buildCanvas3DElement(r *engine.Realm, propsObj *engine.Objec
 	}
 
 	var prevNewlyCached []uint64
-	el.DrawOver = func(p *hk.Painter, box hk.Rect) {
+	el.DrawOver = func(p *hk.Painter, box geom.Rect) {
 		pw := max(1, int(math.Round(float64(box.W*scale))))
 		ph := max(1, int(math.Round(float64(box.H*scale))))
 
@@ -789,7 +775,7 @@ func (vm *workerVM) buildCanvas3DElement(r *engine.Realm, propsObj *engine.Objec
 			} else {
 				cv2d := vm.acquireOffscreenCanvas(vcOffSlots[i], vb.w, vb.h)
 				cv2d.Draw(p, func(cp *hk.Painter) {
-					amcanvas.Replay(cp, hk.Rect{W: float32(vb.w), H: float32(vb.h)}, vb.cmds, strokeCache)
+					amcanvas.Replay(cp, geom.Rect{W: float32(vb.w), H: float32(vb.h)}, vb.cmds, strokeCache)
 				})
 				bmp = cv2d.Bitmap()
 			}
@@ -893,7 +879,7 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 				io := item.AsObject()
 				dirV, _ := propVal(r, io, keyDir)
 				colV, _ := propVal(r, io, keyColor3D)
-				f.Lights.DirLights[f.Lights.DirCount] = hk.DirLight3D{
+				f.Lights.DirLights[f.Lights.DirCount] = scene3d.DirLight{
 					Dir:   readF32x3(r, dirV, [3]float32{0, 1, 0}),
 					Color: readF32x4(r, colV, [4]float32{1, 1, 1, 1}),
 				}
@@ -911,7 +897,7 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 				io := item.AsObject()
 				posV, _ := propVal(r, io, keyPos)
 				colV, _ := propVal(r, io, keyColor3D)
-				f.Lights.PointLights[f.Lights.PointCount] = hk.PointLight3D{
+				f.Lights.PointLights[f.Lights.PointCount] = scene3d.PointLight{
 					Pos:      readF32x3(r, posV, [3]float32{}),
 					Color:    readF32x4(r, colV, [4]float32{1, 1, 1, 1}),
 					Distance: float32(propF64(r, io, keyDistance, 0)),
@@ -932,7 +918,7 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 				posV, _ := propVal(r, io, keyPos)
 				dirV, _ := propVal(r, io, keyDir)
 				colV, _ := propVal(r, io, keyColor3D)
-				f.Lights.SpotLights[f.Lights.SpotCount] = hk.SpotLight3D{
+				f.Lights.SpotLights[f.Lights.SpotCount] = scene3d.SpotLight{
 					Pos:      readF32x3(r, posV, [3]float32{}),
 					Dir:      readF32x3(r, dirV, [3]float32{0, -1, 0}),
 					Color:    readF32x4(r, colV, [4]float32{1, 1, 1, 1}),
@@ -946,12 +932,12 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 		}
 		if shv, ok := propVal(r, lo, keyShadow); ok && shv.IsObject() {
 			sho := shv.AsObject()
-			sType := hk.ShadowPCF
+			sType := scene3d.ShadowPCF
 			if propStrKey(r, sho, keyType, "pcf") == "vsm" {
-				sType = hk.ShadowVSM
+				sType = scene3d.ShadowVSM
 			}
 			lvp, _ := propVal(r, sho, keyLightViewProj)
-			f.Lights.Shadow = hk.ShadowConfig3D{
+			f.Lights.Shadow = scene3d.ShadowConfig{
 				Enabled:       propBoolKey(r, sho, keyEnabled, true),
 				Type:          sType,
 				LightIndex:    int(propF64(r, sho, keyLightIndex, 0)),
@@ -972,7 +958,7 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 		do := dv.AsObject()
 		n, _ := r.LengthOfArrayLike(do)
 		f.Draws = make([]hk.DrawCmd3D, 0, n)
-		instArena := make([]hk.Instance3D, 0, max(int(n), 16))
+		instArena := make([]scene3d.Instance, 0, max(int(n), 16))
 		for i := int64(0); i < n; i++ {
 			item, _ := do.Get(r, engine.IndexKey(uint32(i)), dv)
 			if !item.IsObject() {
@@ -1113,13 +1099,13 @@ func (vm *workerVM) decodeScene3DObject(r *engine.Realm, o *engine.Object) (hk.F
 						}
 						slot := hk.TextureSlot3D{FlipY: true, SRGB: true}
 						if ext.TexMeta != nil {
-							slot.WrapS = hk.Wrap3D(ext.TexMeta.WrapS)
-							slot.WrapT = hk.Wrap3D(ext.TexMeta.WrapT)
+							slot.WrapS = scene3d.Wrap(ext.TexMeta.WrapS)
+							slot.WrapT = scene3d.Wrap(ext.TexMeta.WrapT)
 							slot.FlipY = ext.TexMeta.FlipY
 							slot.SRGB = ext.TexMeta.SRGB
 							slot.Nearest = ext.TexMeta.Nearest
 						}
-						slot.Bitmap = vm.resolveAssetBitmap3D(ext.AssetKind, ext.AssetID)
+						slot.Image = vm.resolveAssetBitmap3D(ext.AssetKind, ext.AssetID)
 						mat.ShaderTextures[k] = slot
 					}
 				}
@@ -1144,7 +1130,6 @@ func (vm *workerVM) decodeSparseTextures(
 ) error {
 	to := tv.AsObject()
 	n, _ := r.LengthOfArrayLike(to)
-	dstSlots := [9]*hk.TextureSlot3D{&m.Map, &m.NormalMap, &m.RoughnessMap, &m.MetalnessMap, &m.EmissiveMap, &m.AOMap, &m.AlphaMap, &m.ToonMap, &m.SphereMap}
 	defSRGB := [9]bool{true, false, false, false, true, false, false, true, true}
 
 	for i := int64(0); i+1 < n; i += 2 {
@@ -1162,8 +1147,8 @@ func (vm *workerVM) decodeSparseTextures(
 		offV, _ := propVal(r, so, keyOffset)
 		ctrV, _ := propVal(r, so, keyCenter)
 		slot := hk.TextureSlot3D{
-			WrapS:    hk.Wrap3D(int(propF64(r, so, keyWrapS, 0))),
-			WrapT:    hk.Wrap3D(int(propF64(r, so, keyWrapT, 0))),
+			WrapS:    scene3d.Wrap(int(propF64(r, so, keyWrapS, 0))),
+			WrapT:    scene3d.Wrap(int(propF64(r, so, keyWrapT, 0))),
 			Repeat:   readF32x2(r, repV, [2]float32{1, 1}),
 			Offset:   readF32x2(r, offV, [2]float32{0, 0}),
 			Center:   readF32x2(r, ctrV, [2]float32{0, 0}),
@@ -1212,9 +1197,9 @@ func (vm *workerVM) decodeSparseTextures(
 			})
 		} else if kind := propStrKey(r, so, keyAssetKind3D, ""); kind != "" {
 			aid := int64(propF64(r, so, keyAssetID3D, 0))
-			slot.Bitmap = vm.resolveAssetBitmap3D(kind, aid)
+			slot.Image = vm.resolveAssetBitmap3D(kind, aid)
 		}
-		*dstSlots[chIdx] = slot
+		*m.TexSlot(chIdx) = slot
 	}
 	return nil
 }
