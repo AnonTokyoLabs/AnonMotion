@@ -65,6 +65,9 @@ func printDoctorReport(w io.Writer, r engine.DoctorReport) {
 	}
 	if r.Renderer.GPUAvailable {
 		fmt.Fprintf(w, "  GPU            [OK]   %s\n", r.Renderer.GPUName)
+		if r.HardwareEncoderEngines > 0 {
+			fmt.Fprintf(w, "  HW Enc Engines [OK]   %d (auto -enc-workers)\n", r.HardwareEncoderEngines)
+		}
 	} else {
 		reason := r.Renderer.GPUError
 		if reason == "" {

@@ -26,6 +26,10 @@ type chunkPlan struct {
 	isWebM, isMP4  bool
 }
 
+const autoChunkMinFrames = 150
+
+var hardwareEncoderEngines = hk.HardwareEncoderEngines
+
 // tryRenderVideoChunkedSystem runs multiple concurrent haruhikage.System sessions
 // with decoupled JS prefetch workers and concatenates chunks via ffmpeg -c:v copy.
 func tryRenderVideoChunkedSystem(ctx context.Context, src Source, outPath string, opts Options) (bool, error) {
@@ -37,14 +41,21 @@ func tryRenderVideoChunkedSystem(ctx context.Context, src Source, outPath string
 	if !isMP4 && ext != ".mov" {
 		return false, nil
 	}
-	ffmpegPath, err := ResolveFFmpegBin(opts.FFmpeg)
-	if err != nil {
-		return false, nil
-	}
 	comp := src.Composition
 	from, to := clampRange(opts.From, opts.To, comp.Frames)
-	encWorkers := chooseEncWorkers(opts.EncWorkers, to-from, 90)
+	var autoCap func() int
+	if opts.Renderer != hk.CPU {
+		codec, _, _ := resolveContainerAndCodec(outPath, opts.Codec, comp.Transparent)
+		if codec == hk.H264 || codec == hk.HEVC {
+			autoCap = hardwareEncoderEngines
+		}
+	}
+	encWorkers := chooseEncWorkers(opts.EncWorkers, to-from, 90, autoChunkMinFrames, autoCap)
 	if encWorkers <= 1 {
+		return false, nil
+	}
+	ffmpegPath, err := ResolveFFmpegBin(opts.FFmpeg)
+	if err != nil {
 		return false, nil
 	}
 	return true, renderVideoChunked(ctx, src, outPath, opts, chunkPlan{
@@ -54,10 +65,22 @@ func tryRenderVideoChunkedSystem(ctx context.Context, src Source, outPath string
 }
 
 // chooseEncWorkers returns how many concurrent encoder sessions to run.
-// Defaults to 1 (single-pass render without chunking) unless requested > 1.
-func chooseEncWorkers(requested, totalFrames, minFrames int) int {
-	if requested <= 1 {
+// requested == 0 auto-detects via autoCap once totalFrames is long enough to
+// amortize chunking (at least 2*autoMinFrames); requested == 1 forces
+// single-pass; requested > 1 forces up to requested chunked sessions.
+func chooseEncWorkers(requested, totalFrames, minFrames, autoMinFrames int, autoCap func() int) int {
+	if requested < 0 || requested == 1 {
 		return 1
+	}
+	if requested == 0 {
+		if autoCap == nil || autoMinFrames <= 0 || totalFrames < autoMinFrames*2 {
+			return 1
+		}
+		cap := autoCap()
+		if cap <= 1 {
+			return 1
+		}
+		return max(1, min(cap, totalFrames/autoMinFrames))
 	}
 	return max(1, min(requested, totalFrames/minFrames))
 }

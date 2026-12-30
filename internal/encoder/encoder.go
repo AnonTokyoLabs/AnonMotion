@@ -120,7 +120,11 @@ func renderVideoFastFFmpeg(ctx context.Context, src Source, outPath string, opts
 	totalFrames := to - from
 	ext := strings.ToLower(filepath.Ext(outPath))
 	if src.CanChunk && (isMP4 || isWebM || ext == ".mov") {
-		if encWorkers := chooseEncWorkers(opts.EncWorkers, totalFrames, 48); encWorkers > 1 {
+		var autoCap func() int
+		if opts.Renderer != hk.CPU && strings.HasSuffix(encName, "_nvenc") {
+			autoCap = hardwareEncoderEngines
+		}
+		if encWorkers := chooseEncWorkers(opts.EncWorkers, totalFrames, 48, autoChunkMinFrames, autoCap); encWorkers > 1 {
 			return renderVideoChunked(ctx, src, outPath, opts, chunkPlan{
 				from: from, to: to, encWorkers: encWorkers, totalJSWorkers: defaultWorkers(opts.Workers),
 				enc: hk.FFmpeg, ffmpegPath: ffmpegPath,

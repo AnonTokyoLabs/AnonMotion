@@ -65,21 +65,22 @@ type CacheInfo struct {
 
 // DoctorReport contains the full environment health check output.
 type DoctorReport struct {
-	Status      string          `json:"status"` // "ok", "warn", "error"
-	OS          string          `json:"os"`
-	Arch        string          `json:"arch"`
-	GoVersion   string          `json:"goVersion"`
-	CPUs        int             `json:"cpus"`
-	GOMAXPROCS  int             `json:"gomaxprocs"`
-	Renderer    RendererStatus  `json:"renderer"`
-	FFmpeg      BinaryStatus    `json:"ffmpeg"`
-	FFprobe     BinaryStatus    `json:"ffprobe"`
-	VAAPIDevice string          `json:"vaapiDevice,omitempty"`
-	DefaultH264 string          `json:"defaultH264,omitempty"`
-	DefaultHEVC string          `json:"defaultHEVC,omitempty"`
-	Encoders    []EncoderStatus `json:"encoders,omitempty"`
-	Cache       CacheInfo       `json:"cache"`
-	Warnings    []string        `json:"warnings,omitempty"`
+	Status                 string          `json:"status"` // "ok", "warn", "error"
+	OS                     string          `json:"os"`
+	Arch                   string          `json:"arch"`
+	GoVersion              string          `json:"goVersion"`
+	CPUs                   int             `json:"cpus"`
+	GOMAXPROCS             int             `json:"gomaxprocs"`
+	Renderer               RendererStatus  `json:"renderer"`
+	HardwareEncoderEngines int             `json:"hardwareEncoderEngines,omitempty"`
+	FFmpeg                 BinaryStatus    `json:"ffmpeg"`
+	FFprobe                BinaryStatus    `json:"ffprobe"`
+	VAAPIDevice            string          `json:"vaapiDevice,omitempty"`
+	DefaultH264            string          `json:"defaultH264,omitempty"`
+	DefaultHEVC            string          `json:"defaultHEVC,omitempty"`
+	Encoders               []EncoderStatus `json:"encoders,omitempty"`
+	Cache                  CacheInfo       `json:"cache"`
+	Warnings               []string        `json:"warnings,omitempty"`
 }
 
 // DoctorOptions configures RunDoctor.
@@ -106,6 +107,9 @@ func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
 	}
 
 	report.Renderer = probeRenderers(ctx)
+	if report.Renderer.GPUAvailable {
+		report.HardwareEncoderEngines = hk.HardwareEncoderEngines()
+	}
 	report.FFmpeg = probeBinary(ctx, "ffmpeg")
 	report.FFprobe = probeBinary(ctx, "ffprobe")
 

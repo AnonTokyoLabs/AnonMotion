@@ -3,7 +3,7 @@ module github.com/AnonTokyoLabs/AnonMotion
 go 1.27.3
 
 require (
-	github.com/AnonTokyoLabs/haruhikage v0.0.0-20261230142007-82a1dbcf2039
+	github.com/AnonTokyoLabs/haruhikage v0.0.0-20261230175311-209041fc1fd3
 	github.com/MoeForge/moejs v0.1.1
 	github.com/egoist/mygo v1.0.0-beta.15
 	github.com/evanw/esbuild v0.28.2

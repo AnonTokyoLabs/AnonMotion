@@ -91,7 +91,8 @@ anonmotion render -renderer cpu -ffmpeg -hwenc none -o out/ci.mp4 src/index.tsx
 - `-codec NAME` — `h264`, `hevc`, `prores`, `prores4444`, `vp9`.
 - `-renderer NAME` — `auto`, `gpu`, `cpu`.
 - `-workers N` — Parallel frame prefetch workers (`0` = auto).
-- `-enc-workers N` — Concurrent encoder sessions (`> 1` enables chunked
-  parallel video encoding).
+- `-enc-workers N` — Concurrent encoder sessions (`0` = auto-detect hardware
+  encoder engines, `1` = single-pass, `> 1` = explicit chunked parallel video
+  encoding).
 - `-ffmpeg` / `-hwenc MODE` — Async FFmpeg pipeline (`auto`, `nvenc`, `qsv`,
   `vaapi`, `amf`, `videotoolbox`, `none`) + `-preset NAME` (`fast`, `medium`, etc.).
